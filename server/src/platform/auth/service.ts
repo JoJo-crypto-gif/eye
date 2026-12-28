@@ -1,6 +1,8 @@
-import { eq } from 'drizzle-orm';
+import { ADMIN_ROLE_SLUG } from '@eye-clinic/shared';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { AuditService } from '../audit/index.js';
-import { sessions, users, type DbExecutor, type PlatformDb } from '../db/index.js';
+import { roles, sessions, userRoles, users, type DbExecutor, type PlatformDb } from '../db/index.js';
+import { AppError } from '../http/errors.js';
 
 export type DisableUserResult = {
   disabled: boolean;
@@ -30,6 +32,65 @@ export function createPlatformUserService(
   return {
     async disableUserAndDeleteSessions(userId, actorUserId, options = {}) {
       const execute = async (tx: DbExecutor): Promise<DisableUserResult> => {
+        // Lock the admin role row so concurrent disable-admin calls serialize safely
+        // and cannot race to leave zero active Admins.
+        const [adminRole] = await tx
+          .select({ id: roles.id })
+          .from(roles)
+          .where(eq(roles.slug, ADMIN_ROLE_SLUG))
+          .for('update');
+
+        if (adminRole) {
+          const targetAdminAssignments = await tx
+            .select({ id: userRoles.id })
+            .from(userRoles)
+            .where(and(eq(userRoles.userId, userId), eq(userRoles.roleId, adminRole.id)))
+            .limit(1);
+
+          if (targetAdminAssignments.length > 0) {
+            if (!actorUserId) {
+              throw AppError.forbidden('Only an Admin can disable an Admin');
+            }
+
+            const actorGlobalAdmin = await tx
+              .select({ id: users.id })
+              .from(users)
+              .innerJoin(userRoles, eq(userRoles.userId, users.id))
+              .where(
+                and(
+                  eq(users.id, actorUserId),
+                  eq(users.isActive, true),
+                  eq(userRoles.roleId, adminRole.id),
+                  isNull(userRoles.branchId),
+                ),
+              )
+              .limit(1);
+
+            if (actorGlobalAdmin.length === 0) {
+              throw AppError.forbidden('Only an Admin can disable an Admin');
+            }
+
+            const activeAdmins = await tx
+              .selectDistinct({ userId: users.id })
+              .from(users)
+              .innerJoin(userRoles, eq(userRoles.userId, users.id))
+              .where(
+                and(
+                  eq(users.isActive, true),
+                  eq(userRoles.roleId, adminRole.id),
+                  isNull(userRoles.branchId),
+                ),
+              );
+
+            const targetIsActiveAdmin = activeAdmins.some((row) => row.userId === userId);
+            const remainingActiveAdmins = activeAdmins.filter((row) => row.userId !== userId);
+
+            if (targetIsActiveAdmin && remainingActiveAdmins.length === 0) {
+              throw AppError.conflict('Cannot disable the last active Admin');
+            }
+          }
+        }
+
         const now = new Date();
         const updatedUsers = await tx
           .update(users)

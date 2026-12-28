@@ -8,4 +8,5 @@ export type DbExecutor = PlatformDb | PlatformTransaction;
 
 export { createDatabase, type Database } from './client.js';
 export { MIGRATIONS_FOLDER, runMigrations } from './migrate.js';
+export { assertTestDatabaseUrl } from './test-guard.js';
 export * from './schema/index.js';

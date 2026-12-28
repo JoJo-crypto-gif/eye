@@ -75,34 +75,57 @@ export type RoleAssignmentPolicyInput = {
   actor: AuthenticatedPrincipal;
   targetUserId: string;
   targetRoleSlug: string;
+  /** Every permission granted by the target role */
+  targetRolePermissions: readonly Permission[];
   /** `null` means all-branches assignment */
   targetBranchId: string | null;
 };
 
 /**
- * Enforces non-negotiable role-assignment security rules:
+ * Enforces non-negotiable role-assignment/revocation security rules:
  * 1. Nobody can change their own role.
- * 2. Only a global Admin can grant the Admin role.
- * 3. Only a global Admin can create an all-branches assignment (`branchId === null`).
+ * 2. Only a global Admin can assign or revoke the Admin role.
+ * 3. Only a global Admin can assign or revoke an all-branches assignment (`branchId === null`).
  * 4. Actor must hold `auth.roles.manage` for the target branch (or all branches).
+ * 5. Actor must hold every permission of the target role in that same target branch
+ *    (prevents privilege escalation or stripping higher-privileged roles).
  */
-export function assertCanAssignRole(input: RoleAssignmentPolicyInput): void {
-  const { actor, targetUserId, targetRoleSlug, targetBranchId } = input;
+export function assertCanModifyRoleAssignment(
+  action: 'assign' | 'revoke',
+  input: RoleAssignmentPolicyInput,
+): void {
+  const { actor, targetUserId, targetRoleSlug, targetRolePermissions, targetBranchId } = input;
 
   if (actor.userId === targetUserId) {
     throw AppError.forbidden('You cannot change your own role');
   }
 
   if (targetRoleSlug === ADMIN_ROLE_SLUG && !isGlobalAdmin(actor)) {
-    throw AppError.forbidden('Only an Admin can grant the Admin role');
+    throw AppError.forbidden(`Only an Admin can ${action} the Admin role`);
   }
 
   if (targetBranchId === null && !isGlobalAdmin(actor)) {
-    throw AppError.forbidden('Only an Admin can create an all-branches role assignment');
+    throw AppError.forbidden(`Only an Admin can ${action} an all-branches role assignment`);
   }
 
   const requiredBranch: TargetBranchRequirement = targetBranchId === null ? 'all' : targetBranchId;
   if (!hasPermission(actor, PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE, requiredBranch)) {
-    throw AppError.forbidden('You do not have permission to assign roles for this branch');
+    throw AppError.forbidden(`You do not have permission to ${action} roles for this branch`);
   }
+
+  for (const permission of targetRolePermissions) {
+    if (!hasPermission(actor, permission, requiredBranch)) {
+      throw AppError.forbidden(
+        `You cannot ${action} a role with permission "${permission}" that you do not hold in this branch`,
+      );
+    }
+  }
+}
+
+export function assertCanAssignRole(input: RoleAssignmentPolicyInput): void {
+  assertCanModifyRoleAssignment('assign', input);
+}
+
+export function assertCanRevokeRole(input: RoleAssignmentPolicyInput): void {
+  assertCanModifyRoleAssignment('revoke', input);
 }

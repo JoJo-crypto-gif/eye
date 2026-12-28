@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import {
   assertCanAssignRole,
+  assertCanRevokeRole,
   getAuthorizedBranchScope,
   hasPermission,
   requirePermission,
@@ -15,7 +16,7 @@ const BRANCH_B = '01900000-0000-7000-8000-00000000000b';
 
 const testConfig = parseConfig({
   NODE_ENV: 'test',
-  DATABASE_URL: 'postgres://eye_clinic:eye_clinic_dev@127.0.0.1:5433/eye_clinic_test',
+  DATABASE_URL: 'postgres://eye_clinic_app:eye_clinic_app_dev@127.0.0.1:5433/eye_clinic_test',
 });
 
 const receptionistBranchA: AuthenticatedPrincipal = {
@@ -47,6 +48,13 @@ const hrManagerBranchA: AuthenticatedPrincipal = {
         PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE,
       ],
     },
+    // Holds audit.logs.read ONLY in Branch B, NOT in Branch A
+    {
+      roleId: '01900000-0000-7000-8000-000000000304',
+      roleSlug: 'branch_auditor',
+      branchId: BRANCH_B,
+      permissions: [PLATFORM_PERMISSIONS.AUDIT_LOGS_READ],
+    },
   ],
 };
 
@@ -62,7 +70,14 @@ const globalAdmin: AuthenticatedPrincipal = {
       permissions: [
         HR_PERMISSIONS.STAFF_READ,
         HR_PERMISSIONS.STAFF_WRITE,
+        HR_PERMISSIONS.STAFF_DEACTIVATE,
+        PLATFORM_PERMISSIONS.AUTH_USERS_READ,
+        PLATFORM_PERMISSIONS.AUTH_USERS_WRITE,
+        PLATFORM_PERMISSIONS.AUTH_ROLES_READ,
         PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE,
+        PLATFORM_PERMISSIONS.AUDIT_LOGS_READ,
+        PLATFORM_PERMISSIONS.BRANCHES_READ,
+        PLATFORM_PERMISSIONS.BRANCHES_MANAGE,
       ],
     },
   ],
@@ -121,63 +136,153 @@ describe('platform auth policy and default-deny guards', () => {
     expect(hasPermission(multiRoleUser, HR_PERMISSIONS.STAFF_WRITE, BRANCH_B)).toBe(false);
   });
 
-  it('enforces role assignment rules (no self-change, admin-only admin grant, admin-only all-branches)', () => {
-    // Nobody can change their own role (even global Admin)
+  it('enforces role assign/revoke rules including no delegation of unheld permissions in that branch', () => {
+    // 1. Nobody can change or revoke their own role (even global Admin)
     expect(() =>
       assertCanAssignRole({
         actor: globalAdmin,
         targetUserId: globalAdmin.userId,
         targetRoleSlug: 'hr_manager',
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ],
         targetBranchId: BRANCH_A,
       }),
     ).toThrow(/own role/i);
 
-    // Non-admin cannot grant admin role
+    expect(() =>
+      assertCanRevokeRole({
+        actor: globalAdmin,
+        targetUserId: globalAdmin.userId,
+        targetRoleSlug: 'hr_manager',
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ],
+        targetBranchId: BRANCH_A,
+      }),
+    ).toThrow(/own role/i);
+
+    // 2. Non-admin cannot assign or revoke the Admin role
     expect(() =>
       assertCanAssignRole({
         actor: hrManagerBranchA,
         targetUserId: receptionistBranchA.userId,
         targetRoleSlug: ADMIN_ROLE_SLUG,
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ],
         targetBranchId: BRANCH_A,
       }),
     ).toThrow(/Admin/i);
 
-    // Non-admin cannot create an all-branches assignment
+    expect(() =>
+      assertCanRevokeRole({
+        actor: hrManagerBranchA,
+        targetUserId: receptionistBranchA.userId,
+        targetRoleSlug: ADMIN_ROLE_SLUG,
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ],
+        targetBranchId: BRANCH_A,
+      }),
+    ).toThrow(/Admin/i);
+
+    // 3. Non-admin cannot assign or revoke an all-branches assignment
     expect(() =>
       assertCanAssignRole({
         actor: hrManagerBranchA,
         targetUserId: receptionistBranchA.userId,
         targetRoleSlug: 'receptionist',
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ],
         targetBranchId: null,
       }),
     ).toThrow(/all-branches/i);
 
-    // Branch A manager cannot assign roles in Branch B
+    expect(() =>
+      assertCanRevokeRole({
+        actor: hrManagerBranchA,
+        targetUserId: receptionistBranchA.userId,
+        targetRoleSlug: 'receptionist',
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ],
+        targetBranchId: null,
+      }),
+    ).toThrow(/all-branches/i);
+
+    // 4. Branch A manager cannot assign or revoke roles in Branch B
     expect(() =>
       assertCanAssignRole({
         actor: hrManagerBranchA,
         targetUserId: receptionistBranchA.userId,
         targetRoleSlug: 'receptionist',
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ],
         targetBranchId: BRANCH_B,
       }),
     ).toThrow(/permission/i);
 
-    // Branch A manager can assign non-admin role in Branch A
+    // 5. Cannot assign a role containing a permission the actor does NOT hold in Branch A
+    // (even though actor has auth.roles.manage in Branch A and holds audit.logs.read in Branch B!)
+    expect(() =>
+      assertCanAssignRole({
+        actor: hrManagerBranchA,
+        targetUserId: receptionistBranchA.userId,
+        targetRoleSlug: 'branch_auditor',
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ, PLATFORM_PERMISSIONS.AUDIT_LOGS_READ],
+        targetBranchId: BRANCH_A,
+      }),
+    ).toThrow(/do not hold in this branch/i);
+
+    // 6. Cannot revoke a role containing a permission the actor does NOT hold in Branch A
+    expect(() =>
+      assertCanRevokeRole({
+        actor: hrManagerBranchA,
+        targetUserId: receptionistBranchA.userId,
+        targetRoleSlug: 'branch_auditor',
+        targetRolePermissions: [PLATFORM_PERMISSIONS.AUDIT_LOGS_READ],
+        targetBranchId: BRANCH_A,
+      }),
+    ).toThrow(/do not hold in this branch/i);
+
+    // 7. Cannot assign a role with hr.staff.deactivate when actor lacks hr.staff.deactivate
+    expect(() =>
+      assertCanAssignRole({
+        actor: hrManagerBranchA,
+        targetUserId: receptionistBranchA.userId,
+        targetRoleSlug: 'hr_director',
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ, HR_PERMISSIONS.STAFF_DEACTIVATE],
+        targetBranchId: BRANCH_A,
+      }),
+    ).toThrow(/do not hold in this branch/i);
+
+    // 8. Branch A manager CAN assign and revoke a role whose permissions they hold in Branch A
     expect(() =>
       assertCanAssignRole({
         actor: hrManagerBranchA,
         targetUserId: receptionistBranchA.userId,
         targetRoleSlug: 'receptionist',
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ],
         targetBranchId: BRANCH_A,
       }),
     ).not.toThrow();
 
-    // Global Admin can grant Admin & all-branches to another user
+    expect(() =>
+      assertCanRevokeRole({
+        actor: hrManagerBranchA,
+        targetUserId: receptionistBranchA.userId,
+        targetRoleSlug: 'receptionist',
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ],
+        targetBranchId: BRANCH_A,
+      }),
+    ).not.toThrow();
+
+    // 9. Global Admin holding all target permissions can assign/revoke Admin & all-branches to another user
     expect(() =>
       assertCanAssignRole({
         actor: globalAdmin,
         targetUserId: hrManagerBranchA.userId,
         targetRoleSlug: ADMIN_ROLE_SLUG,
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ, PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE],
+        targetBranchId: null,
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      assertCanRevokeRole({
+        actor: globalAdmin,
+        targetUserId: hrManagerBranchA.userId,
+        targetRoleSlug: ADMIN_ROLE_SLUG,
+        targetRolePermissions: [HR_PERMISSIONS.STAFF_READ, PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE],
         targetBranchId: null,
       }),
     ).not.toThrow();

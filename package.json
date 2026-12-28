@@ -13,7 +13,7 @@
   },
   "scripts": {
     "build": "npm run build --workspace=@eye-clinic/shared && npm run build --workspace=@eye-clinic/server && npm run build --workspace=@eye-clinic/web",
-    "typecheck": "npm run typecheck --workspace=@eye-clinic/shared && npm run typecheck --workspace=@eye-clinic/server && npm run typecheck --workspace=@eye-clinic/web",
+    "typecheck": "npm run build --workspace=@eye-clinic/shared && npm run typecheck --workspace=@eye-clinic/server && npm run typecheck --workspace=@eye-clinic/web",
     "test": "vitest run",
     "test:watch": "vitest",
     "dev:server": "npm run dev --workspace=@eye-clinic/server",

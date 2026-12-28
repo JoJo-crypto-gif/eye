@@ -1,13 +1,14 @@
+import { ADMIN_ROLE_SLUG } from '@eye-clinic/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { staff } from '../src/modules/hr/schema.js';
 import { createAuditService } from '../src/platform/audit/index.js';
 import { createPlatformUserService } from '../src/platform/auth/index.js';
 import {
+  assertTestDatabaseUrl,
   auditLogs,
   branches,
   createDatabase,
-  rolePermissions,
   roles,
   runMigrations,
   sessions,
@@ -18,21 +19,44 @@ import {
 } from '../src/platform/db/index.js';
 import * as platformSchema from '../src/platform/db/schema/index.js';
 
-const TEST_DATABASE_URL =
+// Both test URLs must explicitly end with `_test` before touching PostgreSQL.
+const TEST_APP_DATABASE_URL = assertTestDatabaseUrl(
   process.env.TEST_DATABASE_URL ??
-  'postgres://eye_clinic:eye_clinic_dev@127.0.0.1:5433/eye_clinic_test';
+    'postgres://eye_clinic_app:eye_clinic_app_dev@127.0.0.1:5433/eye_clinic_test',
+  'TEST_DATABASE_URL',
+);
+const TEST_MIGRATION_DATABASE_URL = assertTestDatabaseUrl(
+  process.env.TEST_MIGRATION_DATABASE_URL ??
+    'postgres://eye_clinic:eye_clinic_dev@127.0.0.1:5433/eye_clinic_test',
+  'TEST_MIGRATION_DATABASE_URL',
+);
 
 const UUID_V7_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-describe('database schema, migrations, and audit immutability (PostgreSQL 18)', () => {
-  let database: Database<PlatformSchema>;
+describe('database schema, non-owner role privileges, and admin protections (PostgreSQL 18)', () => {
+  // App runtime connection uses the non-owner role (`eye_clinic_app`)
+  let appDb: Database<PlatformSchema>;
+  // Owner connection is used ONLY for migrations and isolated test resets
+  let ownerDb: Database<PlatformSchema>;
 
   beforeAll(async () => {
-    await runMigrations(TEST_DATABASE_URL);
-    database = createDatabase(
+    await runMigrations(TEST_MIGRATION_DATABASE_URL);
+
+    appDb = createDatabase(
       {
-        DATABASE_URL: TEST_DATABASE_URL,
+        DATABASE_URL: TEST_APP_DATABASE_URL,
         DB_POOL_MAX: 5,
+        DB_POOL_IDLE_TIMEOUT_MS: 10000,
+        DB_POOL_CONNECTION_TIMEOUT_MS: 5000,
+        DB_STATEMENT_TIMEOUT_MS: 10000,
+      },
+      platformSchema,
+    );
+
+    ownerDb = createDatabase(
+      {
+        DATABASE_URL: TEST_MIGRATION_DATABASE_URL,
+        DB_POOL_MAX: 3,
         DB_POOL_IDLE_TIMEOUT_MS: 10000,
         DB_POOL_CONNECTION_TIMEOUT_MS: 5000,
         DB_STATEMENT_TIMEOUT_MS: 10000,
@@ -42,19 +66,26 @@ describe('database schema, migrations, and audit immutability (PostgreSQL 18)', 
   });
 
   beforeEach(async () => {
-    // Reset the isolated test database cleanly between test cases.
-    // Row-level UPDATE/DELETE on audit_logs remains strictly blocked by trigger.
-    await database.db.execute(
+    // Only the owner role resets the isolated `_test` database between test cases.
+    await ownerDb.db.execute(
       sql`TRUNCATE TABLE staff, sessions, user_roles, role_permissions, roles, audit_logs, users, branches RESTART IDENTITY CASCADE`,
     );
   });
 
   afterAll(async () => {
-    await database.close();
+    await appDb.close();
+    await ownerDb.close();
   });
 
-  it('generates native PostgreSQL 18 UUIDv7 primary keys', async () => {
-    const [branch] = await database.db
+  it('runs application queries as non-owner role eye_clinic_app with native UUIDv7 primary keys', async () => {
+    const roleCheck = await appDb.pool.query<{ current_user: string; tableowner: string }>(
+      `SELECT current_user, (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'audit_logs') AS tableowner`,
+    );
+    expect(roleCheck.rows[0]!.current_user).toBe('eye_clinic_app');
+    expect(roleCheck.rows[0]!.tableowner).toBe('eye_clinic');
+    expect(roleCheck.rows[0]!.current_user).not.toBe(roleCheck.rows[0]!.tableowner);
+
+    const [branch] = await appDb.db
       .insert(branches)
       .values({ code: 'MAIN', name: 'Main Clinic' })
       .returning();
@@ -64,21 +95,20 @@ describe('database schema, migrations, and audit immutability (PostgreSQL 18)', 
   });
 
   it('enforces UNIQUE NULLS NOT DISTINCT and no-self-assignment on user_roles', async () => {
-    const [adminUser] = await database.db
+    const [adminUser] = await appDb.db
       .insert(users)
       .values({ email: 'admin@clinic.example' })
       .returning();
-    const [targetUser] = await database.db
+    const [targetUser] = await appDb.db
       .insert(users)
       .values({ email: 'doctor@clinic.example' })
       .returning();
-    const [role] = await database.db
+    const [role] = await appDb.db
       .insert(roles)
       .values({ slug: 'doctor', name: 'Doctor' })
       .returning();
 
-    // First all-branches assignment succeeds
-    await database.db.insert(userRoles).values({
+    await appDb.db.insert(userRoles).values({
       userId: targetUser!.id,
       roleId: role!.id,
       branchId: null,
@@ -87,7 +117,7 @@ describe('database schema, migrations, and audit immutability (PostgreSQL 18)', 
 
     // Duplicate all-branches assignment (branch_id IS NULL) is rejected
     await expect(
-      database.db.insert(userRoles).values({
+      appDb.db.insert(userRoles).values({
         userId: targetUser!.id,
         roleId: role!.id,
         branchId: null,
@@ -97,7 +127,7 @@ describe('database schema, migrations, and audit immutability (PostgreSQL 18)', 
 
     // Self-assignment (assigned_by = user_id) is rejected by CHECK constraint
     await expect(
-      database.db.insert(userRoles).values({
+      appDb.db.insert(userRoles).values({
         userId: adminUser!.id,
         roleId: role!.id,
         branchId: null,
@@ -107,23 +137,21 @@ describe('database schema, migrations, and audit immutability (PostgreSQL 18)', 
   });
 
   it('enforces case-insensitive unique user emails and 1-to-0..1 staff-user link', async () => {
-    const [branch] = await database.db
+    const [branch] = await appDb.db
       .insert(branches)
       .values({ code: 'NORTH', name: 'North Branch' })
       .returning();
 
-    const [user] = await database.db
+    const [user] = await appDb.db
       .insert(users)
       .values({ email: 'Jane.Doe@clinic.example' })
       .returning();
 
-    // Case-insensitive duplicate user email rejected
     await expect(
-      database.db.insert(users).values({ email: 'jane.doe@clinic.example' }),
+      appDb.db.insert(users).values({ email: 'jane.doe@clinic.example' }),
     ).rejects.toThrow();
 
-    // Staff without a login (default: userId = null) is allowed
-    const [noLoginStaff] = await database.db
+    const [noLoginStaff] = await appDb.db
       .insert(staff)
       .values({
         branchId: branch!.id,
@@ -135,8 +163,7 @@ describe('database schema, migrations, and audit immutability (PostgreSQL 18)', 
       .returning();
     expect(noLoginStaff!.userId).toBeNull();
 
-    // Staff linked to a user succeeds
-    await database.db.insert(staff).values({
+    await appDb.db.insert(staff).values({
       branchId: branch!.id,
       userId: user!.id,
       employeeCode: 'EMP-002',
@@ -145,9 +172,8 @@ describe('database schema, migrations, and audit immutability (PostgreSQL 18)', 
       jobTitle: 'Optometrist',
     });
 
-    // Second staff linked to the same user is rejected by UNIQUE(user_id)
     await expect(
-      database.db.insert(staff).values({
+      appDb.db.insert(staff).values({
         branchId: branch!.id,
         userId: user!.id,
         employeeCode: 'EMP-003',
@@ -158,8 +184,8 @@ describe('database schema, migrations, and audit immutability (PostgreSQL 18)', 
     ).rejects.toThrow();
   });
 
-  it('enforces append-only audit_logs at the database layer and redacts sensitive metadata', async () => {
-    const auditService = createAuditService(database.db);
+  it('prevents the non-owner app role from UPDATE, DELETE, TRUNCATE, or DDL on audit_logs', async () => {
+    const auditService = createAuditService(appDb.db);
     const entry = await auditService.record({
       action: 'auth.login.failed',
       outcome: 'failure',
@@ -177,34 +203,45 @@ describe('database schema, migrations, and audit immutability (PostgreSQL 18)', 
       nested: { token: '[REDACTED]' },
     });
 
-    // UPDATE must be rejected by PostgreSQL trigger
+    // Non-owner app role cannot UPDATE audit_logs
     await expect(
-      database.db
-        .update(auditLogs)
-        .set({ action: 'tampered' })
-        .where(eq(auditLogs.id, entry.id)),
+      appDb.db.update(auditLogs).set({ action: 'tampered' }).where(eq(auditLogs.id, entry.id)),
     ).rejects.toThrow();
 
-    // DELETE must be rejected by PostgreSQL trigger
+    // Non-owner app role cannot DELETE audit_logs
+    await expect(appDb.db.delete(auditLogs).where(eq(auditLogs.id, entry.id))).rejects.toThrow();
+
+    // Non-owner app role cannot TRUNCATE audit_logs
+    await expect(appDb.db.execute(sql`TRUNCATE TABLE audit_logs`)).rejects.toThrow();
+
+    // Non-owner app role cannot DROP the append-only trigger
     await expect(
-      database.db.delete(auditLogs).where(eq(auditLogs.id, entry.id)),
+      appDb.db.execute(sql`DROP TRIGGER audit_logs_append_only_trg ON audit_logs`),
+    ).rejects.toThrow();
+
+    // Even the owner role is still blocked from row-level UPDATE/DELETE by trigger
+    await expect(
+      ownerDb.db.update(auditLogs).set({ action: 'owner-tamper' }).where(eq(auditLogs.id, entry.id)),
+    ).rejects.toThrow();
+    await expect(
+      ownerDb.db.delete(auditLogs).where(eq(auditLogs.id, entry.id)),
     ).rejects.toThrow();
   });
 
-  it('disables a user, deletes all their sessions, and writes an audit entry via PlatformUserService', async () => {
-    const auditService = createAuditService(database.db);
-    const platformUserService = createPlatformUserService(database.db, auditService);
+  it('disables a regular user, deletes all their sessions, and writes an audit entry', async () => {
+    const auditService = createAuditService(appDb.db);
+    const platformUserService = createPlatformUserService(appDb.db, auditService);
 
-    const [actor] = await database.db
+    const [actor] = await appDb.db
       .insert(users)
       .values({ email: 'hr@clinic.example' })
       .returning();
-    const [target] = await database.db
+    const [target] = await appDb.db
       .insert(users)
       .values({ email: 'departing@clinic.example' })
       .returning();
 
-    await database.db.insert(sessions).values([
+    await appDb.db.insert(sessions).values([
       {
         userId: target!.id,
         tokenHash: 'hash-session-1',
@@ -217,31 +254,94 @@ describe('database schema, migrations, and audit immutability (PostgreSQL 18)', 
       },
     ]);
 
-    const result = await platformUserService.disableUserAndDeleteSessions(
-      target!.id,
-      actor!.id,
-      { reason: 'staff_deactivated' },
-    );
+    const result = await platformUserService.disableUserAndDeleteSessions(target!.id, actor!.id, {
+      reason: 'staff_deactivated',
+    });
 
     expect(result).toEqual({ disabled: true, deletedSessions: 2 });
 
-    const [updatedUser] = await database.db
-      .select()
-      .from(users)
-      .where(eq(users.id, target!.id));
+    const [updatedUser] = await appDb.db.select().from(users).where(eq(users.id, target!.id));
     expect(updatedUser!.isActive).toBe(false);
     expect(updatedUser!.disabledAt).not.toBeNull();
 
-    const remainingSessions = await database.db
+    const remainingSessions = await appDb.db
       .select()
       .from(sessions)
       .where(eq(sessions.userId, target!.id));
     expect(remainingSessions).toHaveLength(0);
 
-    const auditEntries = await database.db
+    const auditEntries = await appDb.db
       .select()
       .from(auditLogs)
       .where(eq(auditLogs.targetId, target!.id));
     expect(auditEntries.some((row) => row.action === 'auth.user.disabled')).toBe(true);
+  });
+
+  it('enforces that only an Admin can disable an Admin and never the last active Admin', async () => {
+    const auditService = createAuditService(appDb.db);
+    const platformUserService = createPlatformUserService(appDb.db, auditService);
+
+    const [adminRole] = await appDb.db
+      .insert(roles)
+      .values({ slug: ADMIN_ROLE_SLUG, name: 'Administrator', isSystem: true })
+      .returning();
+
+    const [hrUser] = await appDb.db
+      .insert(users)
+      .values({ email: 'hr-only@clinic.example' })
+      .returning();
+    const [admin1] = await appDb.db
+      .insert(users)
+      .values({ email: 'admin1@clinic.example' })
+      .returning();
+    const [admin2] = await appDb.db
+      .insert(users)
+      .values({ email: 'admin2@clinic.example' })
+      .returning();
+
+    await appDb.db.insert(userRoles).values([
+      { userId: admin1!.id, roleId: adminRole!.id, branchId: null, assignedBy: null },
+      { userId: admin2!.id, roleId: adminRole!.id, branchId: null, assignedBy: admin1!.id },
+    ]);
+
+    await appDb.db.insert(sessions).values({
+      userId: admin2!.id,
+      tokenHash: 'admin2-session',
+      expiresAt: new Date(Date.now() + 3600_000),
+    });
+
+    // 1. Non-Admin (HR) cannot disable an Admin
+    await expect(
+      platformUserService.disableUserAndDeleteSessions(admin2!.id, hrUser!.id),
+    ).rejects.toThrow(/Only an Admin can disable an Admin/);
+
+    // 2. Unauthenticated/null actor cannot disable an Admin
+    await expect(
+      platformUserService.disableUserAndDeleteSessions(admin2!.id, null),
+    ).rejects.toThrow(/Only an Admin can disable an Admin/);
+
+    // 3. Admin 1 CAN disable Admin 2 while Admin 1 remains active
+    const disableSecond = await platformUserService.disableUserAndDeleteSessions(
+      admin2!.id,
+      admin1!.id,
+    );
+    expect(disableSecond).toEqual({ disabled: true, deletedSessions: 1 });
+
+    // 4. Disabled Admin 2 cannot disable Admin 1
+    await expect(
+      platformUserService.disableUserAndDeleteSessions(admin1!.id, admin2!.id),
+    ).rejects.toThrow(/Only an Admin can disable an Admin/);
+
+    // 5. Last active Admin (Admin 1) CANNOT be disabled (even by themselves)
+    await expect(
+      platformUserService.disableUserAndDeleteSessions(admin1!.id, admin1!.id),
+    ).rejects.toThrow(/last active Admin/i);
+
+    // Confirm Admin 1 is still active
+    const [stillActiveAdmin] = await appDb.db
+      .select()
+      .from(users)
+      .where(eq(users.id, admin1!.id));
+    expect(stillActiveAdmin!.isActive).toBe(true);
   });
 });

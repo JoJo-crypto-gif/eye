@@ -22,6 +22,13 @@
       "when": 1798491742967,
       "tag": "0002_gifted_supreme_intelligence",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798493195661,
+      "tag": "0003_app_role_privileges",
+      "breakpoints": true
     }
   ]
 }

@@ -7,11 +7,13 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-eye_clinic}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-eye_clinic_dev}
       POSTGRES_DB: ${POSTGRES_DB:-eye_clinic}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-eye_clinic_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-eye_clinic_app_dev}
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - eye_clinic_pgdata:/var/lib/postgresql
-      - ./docker/postgres/init-test-db.sql:/docker-entrypoint-initdb.d/01-init-test-db.sql:ro
+      - ./docker/postgres/init-db.sh:/docker-entrypoint-initdb.d/01-init-db.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-eye_clinic} -d ${POSTGRES_DB:-eye_clinic}"]
       interval: 5s

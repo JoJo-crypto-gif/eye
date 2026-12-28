@@ -4,7 +4,10 @@ import {
   type ErrorCode,
   type HealthResponse,
 } from '@eye-clinic/shared';
-import type { z } from 'zod';
+
+export type ResponseParser<TResponse> = {
+  parse(input: unknown): TResponse;
+};
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -30,7 +33,7 @@ export class ApiClientError extends Error {
 export type ApiRequestOptions<TResponse> = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
-  schema: z.ZodType<TResponse>;
+  schema: ResponseParser<TResponse>;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 };
