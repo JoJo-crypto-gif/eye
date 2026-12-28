@@ -2,17 +2,29 @@ import type { Permission } from '@eye-clinic/shared';
 import type { FastifyInstance, FastifyRequest, preHandlerHookHandler } from 'fastify';
 import { AppError } from '../http/errors.js';
 import { hasPermission } from './policy.js';
-import type { AuthenticatedPrincipal } from './types.js';
+import type { AuthenticatedPrincipal, RequestSessionContext } from './types.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
+    /**
+     * Validated server-side session context (including MFA-pending sessions).
+     * Must only be populated after PostgreSQL validates token hash, expiry,
+     * idle timeout, revocation, and user active status.
+     */
+    authSession: RequestSessionContext | null;
+    /**
+     * Fully authenticated principal (`mfaStatus === 'verified'` only).
+     * Remains `null` for anonymous and MFA-pending requests so normal routes fail closed.
+     */
     principal: AuthenticatedPrincipal | null;
   }
 }
 
 export function registerAuthContext(app: FastifyInstance): void {
+  app.decorateRequest('authSession', null);
   app.decorateRequest('principal', null);
   app.addHook('onRequest', async (request) => {
+    request.authSession = null;
     request.principal = null;
   });
 }

@@ -1,4 +1,5 @@
 import type { Permission } from '@eye-clinic/shared';
+import type { SessionMfaStatus } from '../db/schema/sessions.js';
 
 export type RoleAssignment = {
   roleId: string;
@@ -8,6 +9,23 @@ export type RoleAssignment = {
    */
   branchId: string | null;
   permissions: readonly Permission[];
+};
+
+/**
+ * Server-side session context resolved for the current request.
+ *
+ * Security invariant: MUST only be populated after PostgreSQL validates the session
+ * (hashed token match, absolute expiry, idle timeout, non-revoked status, and active user).
+ * Never populate from an unverified cookie.
+ *
+ * Includes both fully verified sessions (`mfaStatus === 'verified'`) and MFA-pending
+ * sessions (`'pending_challenge' | 'pending_setup'`) so central CSRF enforcement binds
+ * tokens to MFA-pending sessions while `request.principal` remains `null`.
+ */
+export type RequestSessionContext = {
+  sessionId: string;
+  userId: string;
+  mfaStatus: SessionMfaStatus;
 };
 
 export type AuthenticatedPrincipal = {

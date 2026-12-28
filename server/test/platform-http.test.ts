@@ -291,6 +291,7 @@ describe('platform config & http core', () => {
     const badReq = await appToClose.inject({
       method: 'POST',
       url: '/api/v1/test-validate',
+      headers: { origin: testConfig.CORS_ORIGIN },
       payload: { name: 'a' },
     });
     expect(badReq.statusCode).toBe(400);

@@ -4,6 +4,8 @@ import { buildApp } from '../src/app.js';
 import {
   assertCanAssignRole,
   assertCanRevokeRole,
+  CSRF_HEADER_NAME,
+  generateCsrfToken,
   getAuthorizedBranchScope,
   hasPermission,
   requirePermission,
@@ -300,11 +302,17 @@ describe('platform auth policy and default-deny guards', () => {
       admin: globalAdmin,
     };
 
-    // Test-only principal injector simulating verified session resolution
+    // Test-only principal injector simulating PostgreSQL-verified session resolution
     appToClose.addHook('onRequest', async (request) => {
       const testActor = request.headers['x-test-actor'];
       if (typeof testActor === 'string' && principals[testActor]) {
-        request.principal = principals[testActor];
+        const principal = principals[testActor];
+        request.authSession = {
+          sessionId: principal.sessionId,
+          userId: principal.userId,
+          mfaStatus: 'verified',
+        };
+        request.principal = principal;
       }
     });
 
@@ -319,10 +327,20 @@ describe('platform auth policy and default-deny guards', () => {
       async (request) => ({ ok: true, branchId: request.params.branchId }),
     );
 
+    const authHeaders = (actorKey: keyof typeof principals) => ({
+      origin: testConfig.CORS_ORIGIN,
+      'x-test-actor': actorKey,
+      [CSRF_HEADER_NAME]: generateCsrfToken(
+        principals[actorKey]!.sessionId,
+        testConfig.CSRF_SECRET,
+      ),
+    });
+
     // 1. Unauthenticated -> 401
     const unauth = await appToClose.inject({
       method: 'POST',
       url: `/api/v1/branches/${BRANCH_A}/staff`,
+      headers: { origin: testConfig.CORS_ORIGIN },
     });
     expect(unauth.statusCode).toBe(401);
     expect(unauth.json().error.code).toBe('UNAUTHORIZED');
@@ -331,7 +349,7 @@ describe('platform auth policy and default-deny guards', () => {
     const wrongRole = await appToClose.inject({
       method: 'POST',
       url: `/api/v1/branches/${BRANCH_A}/staff`,
-      headers: { 'x-test-actor': 'receptionist' },
+      headers: authHeaders('receptionist'),
     });
     expect(wrongRole.statusCode).toBe(403);
     expect(wrongRole.json().error.code).toBe('FORBIDDEN');
@@ -340,7 +358,7 @@ describe('platform auth policy and default-deny guards', () => {
     const wrongBranch = await appToClose.inject({
       method: 'POST',
       url: `/api/v1/branches/${BRANCH_B}/staff`,
-      headers: { 'x-test-actor': 'hrBranchA' },
+      headers: authHeaders('hrBranchA'),
     });
     expect(wrongBranch.statusCode).toBe(403);
     expect(wrongBranch.json().error.code).toBe('FORBIDDEN');
@@ -349,7 +367,7 @@ describe('platform auth policy and default-deny guards', () => {
     const allowedBranch = await appToClose.inject({
       method: 'POST',
       url: `/api/v1/branches/${BRANCH_A}/staff`,
-      headers: { 'x-test-actor': 'hrBranchA' },
+      headers: authHeaders('hrBranchA'),
     });
     expect(allowedBranch.statusCode).toBe(200);
 
@@ -357,7 +375,7 @@ describe('platform auth policy and default-deny guards', () => {
     const allowedAdmin = await appToClose.inject({
       method: 'POST',
       url: `/api/v1/branches/${BRANCH_B}/staff`,
-      headers: { 'x-test-actor': 'admin' },
+      headers: authHeaders('admin'),
     });
     expect(allowedAdmin.statusCode).toBe(200);
   });

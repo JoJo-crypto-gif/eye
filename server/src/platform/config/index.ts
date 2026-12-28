@@ -96,6 +96,7 @@ const envSchema = z
       .default('info'),
     CORS_ORIGIN: httpOriginSchema.optional(),
     APP_ORIGIN: httpOriginSchema.optional(),
+    CSRF_TRUST_APP_ORIGIN: booleanFromEnv.default(false),
     REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
     CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
     TRUST_PROXY: trustProxySchema,
