@@ -26,6 +26,7 @@ export type RequestSessionContext = {
   sessionId: string;
   userId: string;
   mfaStatus: SessionMfaStatus;
+  reauthenticatedAt?: Date | null;
 };
 
 export type AuthenticatedPrincipal = {

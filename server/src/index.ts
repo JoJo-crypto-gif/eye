@@ -1,13 +1,18 @@
 import { buildApp } from './app.js';
 import { parseConfig } from './platform/config/index.js';
 import { createDatabase } from './platform/db/client.js';
+import * as platformSchema from './platform/db/schema/index.js';
+import { createEmailService } from './platform/email/index.js';
 
 async function main(): Promise<void> {
   const config = parseConfig(process.env);
-  const database = createDatabase(config);
+  const database = createDatabase(config, platformSchema);
+  const emailService = createEmailService(config);
   const app = await buildApp({
     config,
     checkDatabaseHealth: database.checkHealth,
+    db: database.db,
+    emailService,
   });
 
   const shutdown = async (signal: string) => {

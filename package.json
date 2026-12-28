@@ -19,7 +19,8 @@
     "dev:server": "npm run dev --workspace=@eye-clinic/server",
     "dev:web": "npm run dev --workspace=@eye-clinic/web",
     "db:generate": "npm run db:generate --workspace=@eye-clinic/server",
-    "db:migrate": "npm run db:migrate --workspace=@eye-clinic/server"
+    "db:migrate": "npm run db:migrate --workspace=@eye-clinic/server",
+    "cli:create-admin": "npm run cli:create-admin --workspace=@eye-clinic/server"
   },
   "devDependencies": {
     "tsx": "^4.19.0",

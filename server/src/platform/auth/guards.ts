@@ -29,11 +29,38 @@ export function registerAuthContext(app: FastifyInstance): void {
   });
 }
 
+export const requireSession: preHandlerHookHandler = async (request) => {
+  if (!request.authSession) {
+    throw AppError.unauthorized();
+  }
+};
+
 export const requireAuthenticated: preHandlerHookHandler = async (request) => {
   if (!request.principal) {
     throw AppError.unauthorized();
   }
 };
+
+export function requireFreshReauthentication(
+  windowMs: number,
+  now: () => Date = () => new Date(),
+): preHandlerHookHandler {
+  return async (request) => {
+    if (!request.principal) {
+      throw AppError.unauthorized();
+    }
+
+    const reauthenticatedAt = request.authSession?.reauthenticatedAt;
+    if (!reauthenticatedAt) {
+      throw AppError.forbidden('Recent re-authentication required');
+    }
+
+    const elapsedMs = now().getTime() - reauthenticatedAt.getTime();
+    if (elapsedMs < 0 || elapsedMs > windowMs) {
+      throw AppError.forbidden('Recent re-authentication required');
+    }
+  };
+}
 
 export type BranchScopeResolver =
   | 'all'

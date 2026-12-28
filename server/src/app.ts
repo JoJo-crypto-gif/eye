@@ -3,8 +3,17 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
-import { createCsrfPreHandler, registerAuthContext } from './platform/auth/index.js';
+import { createAuditService } from './platform/audit/index.js';
+import {
+  authRoutesPlugin,
+  createCsrfPreHandler,
+  createRateLimiter,
+  registerAuthContext,
+  registerSessionResolver,
+} from './platform/auth/index.js';
 import type { AppConfig, TrustProxyConfig } from './platform/config/index.js';
+import type { PlatformDb } from './platform/db/index.js';
+import { createEmailService, type EmailService } from './platform/email/index.js';
 import {
   buildLoggerOptions,
   healthPlugin,
@@ -31,10 +40,13 @@ function buildCsrfAllowedOrigins(config: AppConfig): string[] {
 export type BuildAppOptions = {
   config: AppConfig;
   checkDatabaseHealth: () => Promise<boolean>;
+  db?: PlatformDb;
+  emailService?: EmailService;
+  now?: () => Date;
 };
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
-  const { config, checkDatabaseHealth } = options;
+  const { config, checkDatabaseHealth, db, emailService, now } = options;
 
   const app = Fastify({
     logger: buildLoggerOptions(config),
@@ -60,11 +72,14 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(cookie);
 
   // 2. Auth context decoration/reset (onRequest)
-  //    Phase 2 Step 3 session resolution will register in onRequest directly after this,
-  //    populating authSession only after PostgreSQL validation.
   registerAuthContext(app);
 
-  // 3. Central CSRF enforcement (preValidation — runs after onRequest session resolution
+  // 3. PostgreSQL session resolution (onRequest — runs before preValidation CSRF guard)
+  if (db) {
+    registerSessionResolver(app, { db, config, now });
+  }
+
+  // 4. Central CSRF enforcement (preValidation — runs after onRequest session resolution
   //    and body parsing, before Zod validation and route preHandlers, inherited by all
   //    subsequently registered child feature plugins).
   app.addHook(
@@ -78,6 +93,18 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   registerErrorHandlers(app);
 
   await app.register(healthPlugin, { checkDatabaseHealth });
+
+  if (db) {
+    const resolvedEmailService = emailService ?? createEmailService(config);
+    await app.register(authRoutesPlugin, {
+      db,
+      config,
+      auditService: createAuditService(db),
+      rateLimiter: createRateLimiter(db),
+      emailService: resolvedEmailService,
+      now,
+    });
+  }
 
   return app;
 }
