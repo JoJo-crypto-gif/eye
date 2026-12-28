@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:18
+    container_name: eye-clinic-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-eye_clinic}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-eye_clinic_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-eye_clinic}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - eye_clinic_pgdata:/var/lib/postgresql
+      - ./docker/postgres/init-test-db.sql:/docker-entrypoint-initdb.d/01-init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-eye_clinic} -d ${POSTGRES_DB:-eye_clinic}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  eye_clinic_pgdata:
