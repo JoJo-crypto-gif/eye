@@ -69,4 +69,12 @@ describe('database safety guards & local hardening', () => {
     ) as { dependencies?: Record<string, string> };
     expect(serverPkg.dependencies?.zod).toBeDefined();
   });
+
+  it('enforces LF line endings for shell scripts via .gitattributes and init-db.sh', () => {
+    const gitattributes = fs.readFileSync(path.join(repoRoot, '.gitattributes'), 'utf8');
+    expect(gitattributes).toContain('*.sh text eol=lf');
+
+    const initScriptBytes = fs.readFileSync(path.join(repoRoot, 'docker/postgres/init-db.sh'));
+    expect(initScriptBytes.includes(0x0d)).toBe(false);
+  });
 });

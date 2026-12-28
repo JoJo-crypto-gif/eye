@@ -29,6 +29,20 @@
       "when": 1798493195661,
       "tag": "0003_app_role_privileges",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798493974121,
+      "tag": "0004_confused_doctor_doom",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798493980250,
+      "tag": "0005_phase2_app_role_grants",
+      "breakpoints": true
     }
   ]
 }

@@ -2,13 +2,25 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { buildApp } from '../src/app.js';
-import { parseConfig } from '../src/platform/config/index.js';
+import {
+  DEV_ONLY_CSRF_SECRET,
+  DEV_ONLY_MFA_ENCRYPTION_KEY,
+  parseConfig,
+} from '../src/platform/config/index.js';
 import { AppError } from '../src/platform/http/index.js';
 
 const testConfig = parseConfig({
   NODE_ENV: 'test',
-  DATABASE_URL: 'postgres://eye_clinic:eye_clinic_dev@127.0.0.1:5433/eye_clinic_test',
+  DATABASE_URL: 'postgres://eye_clinic_app:eye_clinic_app_dev@127.0.0.1:5433/eye_clinic_test',
 });
+
+const validProdEnv = {
+  NODE_ENV: 'production',
+  DATABASE_URL: 'postgres://eye_clinic_app:strong@127.0.0.1:5433/eye_clinic',
+  CSRF_SECRET: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4',
+  MFA_ENCRYPTION_KEY: '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
+  EMAIL_TRANSPORT: 'smtp',
+};
 
 describe('platform config & http core', () => {
   let appToClose: Awaited<ReturnType<typeof buildApp>> | undefined;
@@ -25,13 +37,118 @@ describe('platform config & http core', () => {
     expect(() => parseConfig({ DATABASE_URL: 'mysql://localhost/db' })).toThrow(/DATABASE_URL/);
   });
 
-  it('defaults COOKIE_SECURE to true in production and false in development/test', () => {
-    const prod = parseConfig({
-      NODE_ENV: 'production',
-      DATABASE_URL: 'postgres://user:pass@localhost:5432/db',
-    });
-    expect(prod.COOKIE_SECURE).toBe(true);
+  it('enforces session timeouts, trusted proxy parsing, and fail-closed production settings', () => {
+    // Defaults: 12h max, 30m idle, 5m reauth, trustProxy=false
+    expect(testConfig.SESSION_MAX_AGE_MS).toBe(12 * 60 * 60 * 1000);
+    expect(testConfig.SESSION_IDLE_TIMEOUT_MS).toBe(30 * 60 * 1000);
+    expect(testConfig.REAUTH_WINDOW_MS).toBe(5 * 60 * 1000);
+    expect(testConfig.TRUST_PROXY).toBe(false);
     expect(testConfig.COOKIE_SECURE).toBe(false);
+
+    // Idle timeout cannot exceed max age
+    expect(() =>
+      parseConfig({
+        DATABASE_URL: 'postgres://u:p@127.0.0.1:5433/eye_clinic_test',
+        SESSION_MAX_AGE_MS: '600000',
+        SESSION_IDLE_TIMEOUT_MS: '900000',
+      }),
+    ).toThrow(/SESSION_IDLE_TIMEOUT_MS/);
+
+    // TRUST_PROXY supports hop count and IP/CIDR list
+    expect(
+      parseConfig({
+        DATABASE_URL: 'postgres://u:p@127.0.0.1:5433/eye_clinic_test',
+        TRUST_PROXY: '1',
+      }).TRUST_PROXY,
+    ).toBe(1);
+    expect(
+      parseConfig({
+        DATABASE_URL: 'postgres://u:p@127.0.0.1:5433/eye_clinic_test',
+        TRUST_PROXY: '127.0.0.1, 10.0.0.0/8',
+      }).TRUST_PROXY,
+    ).toEqual(['127.0.0.1', '10.0.0.0/8']);
+
+    // Valid production config passes and defaults COOKIE_SECURE=true
+    const prod = parseConfig(validProdEnv);
+    expect(prod.COOKIE_SECURE).toBe(true);
+    expect(prod.EMAIL_TRANSPORT).toBe('smtp');
+
+    // Production refuses dev_capture email transport
+    expect(() =>
+      parseConfig({ ...validProdEnv, EMAIL_TRANSPORT: 'dev_capture' }),
+    ).toThrow(/EMAIL_TRANSPORT/);
+    expect(() =>
+      parseConfig({ ...validProdEnv, EMAIL_TRANSPORT: undefined }),
+    ).toThrow(/EMAIL_TRANSPORT/);
+
+    // Production refuses missing or dev-placeholder CSRF_SECRET / MFA_ENCRYPTION_KEY
+    expect(() =>
+      parseConfig({ ...validProdEnv, CSRF_SECRET: DEV_ONLY_CSRF_SECRET }),
+    ).toThrow(/CSRF_SECRET/);
+    expect(() =>
+      parseConfig({ ...validProdEnv, MFA_ENCRYPTION_KEY: DEV_ONLY_MFA_ENCRYPTION_KEY }),
+    ).toThrow(/MFA_ENCRYPTION_KEY/);
+
+    // Production refuses COOKIE_SECURE=false
+    expect(() =>
+      parseConfig({ ...validProdEnv, COOKIE_SECURE: 'false' }),
+    ).toThrow(/COOKIE_SECURE/);
+  });
+
+  it('ignores spoofed X-Forwarded-For unless TRUST_PROXY is configured', async () => {
+    // 1. Default TRUST_PROXY=false -> ignores X-Forwarded-For
+    appToClose = await buildApp({
+      config: testConfig,
+      checkDatabaseHealth: async () => true,
+    });
+    appToClose.get('/api/v1/test-ip', async (req) => ({ ip: req.ip }));
+
+    const untrusted = await appToClose.inject({
+      method: 'GET',
+      url: '/api/v1/test-ip',
+      headers: { 'x-forwarded-for': '203.0.113.55' },
+    });
+    expect(untrusted.json().ip).not.toBe('203.0.113.55');
+    await appToClose.close();
+
+    // 2. TRUST_PROXY=1 -> trusts only 1 proxy hop (cannot be spoofed by leftmost X-Forwarded-For)
+    const proxyConfig = parseConfig({
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgres://eye_clinic_app:eye_clinic_app_dev@127.0.0.1:5433/eye_clinic_test',
+      TRUST_PROXY: '1',
+    });
+    appToClose = await buildApp({
+      config: proxyConfig,
+      checkDatabaseHealth: async () => true,
+    });
+    appToClose.get('/api/v1/test-ip', async (req) => ({ ip: req.ip }));
+
+    const trusted = await appToClose.inject({
+      method: 'GET',
+      url: '/api/v1/test-ip',
+      headers: { 'x-forwarded-for': '198.51.100.9, 203.0.113.55' },
+    });
+    expect(trusted.json().ip).toBe('203.0.113.55');
+    await appToClose.close();
+
+    // 3. TRUST_PROXY=127.0.0.1 -> trusts loopback proxy address explicitly
+    const ipListConfig = parseConfig({
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgres://eye_clinic_app:eye_clinic_app_dev@127.0.0.1:5433/eye_clinic_test',
+      TRUST_PROXY: '127.0.0.1',
+    });
+    appToClose = await buildApp({
+      config: ipListConfig,
+      checkDatabaseHealth: async () => true,
+    });
+    appToClose.get('/api/v1/test-ip', async (req) => ({ ip: req.ip }));
+
+    const trustedByIp = await appToClose.inject({
+      method: 'GET',
+      url: '/api/v1/test-ip',
+      headers: { 'x-forwarded-for': '203.0.113.77' },
+    });
+    expect(trustedByIp.json().ip).toBe('203.0.113.77');
   });
 
   it('returns 200 on GET /api/v1/health when database is up and sets security headers', async () => {

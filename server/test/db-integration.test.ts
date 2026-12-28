@@ -7,13 +7,19 @@ import { createPlatformUserService } from '../src/platform/auth/index.js';
 import {
   assertTestDatabaseUrl,
   auditLogs,
+  authTokens,
   branches,
   createDatabase,
+  rateLimitBuckets,
   roles,
   runMigrations,
   sessions,
+  userPasskeys,
+  userRecoveryCodes,
   userRoles,
+  userTotp,
   users,
+  webauthnChallenges,
   type Database,
   type PlatformSchema,
 } from '../src/platform/db/index.js';
@@ -68,7 +74,7 @@ describe('database schema, non-owner role privileges, and admin protections (Pos
   beforeEach(async () => {
     // Only the owner role resets the isolated `_test` database between test cases.
     await ownerDb.db.execute(
-      sql`TRUNCATE TABLE staff, sessions, user_roles, role_permissions, roles, audit_logs, users, branches RESTART IDENTITY CASCADE`,
+      sql`TRUNCATE TABLE staff, sessions, auth_tokens, user_totp, user_passkeys, user_recovery_codes, webauthn_challenges, rate_limit_buckets, user_roles, role_permissions, roles, audit_logs, users, branches RESTART IDENTITY CASCADE`,
     );
   });
 
@@ -94,6 +100,110 @@ describe('database schema, non-owner role privileges, and admin protections (Pos
     expect(branch!.id).toMatch(UUID_V7_REGEX);
   });
 
+  it('fails closed on sessions.mfa_status (no default) and enforces Phase 2 auth table constraints and non-owner grants', async () => {
+    const [user] = await appDb.db
+      .insert(users)
+      .values({ email: 'mfa-test@clinic.example' })
+      .returning();
+
+    // 1. Inserting a session without mfa_status must fail at PostgreSQL level (no default!)
+    await expect(
+      appDb.pool.query(
+        `INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, NOW() + interval '1 hour')`,
+        [user!.id, 'no-mfa-status-token'],
+      ),
+    ).rejects.toThrow();
+
+    // 2. Invalid mfa_status value is rejected by CHECK constraint
+    await expect(
+      appDb.pool.query(
+        `INSERT INTO sessions (user_id, token_hash, mfa_status, expires_at) VALUES ($1, $2, 'bypassed', NOW() + interval '1 hour')`,
+        [user!.id, 'bad-mfa-status-token'],
+      ),
+    ).rejects.toThrow();
+
+    // 3. auth_tokens CHECK requires pending_email iff purpose = 'email_change'
+    await expect(
+      appDb.db.insert(authTokens).values({
+        userId: user!.id,
+        purpose: 'email_change',
+        tokenHash: 'missing-pending-email',
+        pendingEmail: null,
+        expiresAt: new Date(Date.now() + 3600_000),
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      appDb.db.insert(authTokens).values({
+        userId: user!.id,
+        purpose: 'password_reset',
+        tokenHash: 'unexpected-pending-email',
+        pendingEmail: 'new@clinic.example',
+        expiresAt: new Date(Date.now() + 3600_000),
+      }),
+    ).rejects.toThrow();
+
+    // 4. Non-owner eye_clinic_app can operate on all 6 new Phase 2 tables
+    const [emailToken] = await appDb.db
+      .insert(authTokens)
+      .values({
+        userId: user!.id,
+        purpose: 'email_change',
+        tokenHash: 'valid-email-change-hash',
+        pendingEmail: 'new-address@clinic.example',
+        expiresAt: new Date(Date.now() + 3600_000),
+      })
+      .returning();
+    expect(emailToken!.id).toMatch(UUID_V7_REGEX);
+
+    await appDb.db.insert(userTotp).values({
+      userId: user!.id,
+      secretEncrypted: 'v1:iv:tag:cipher',
+      lastUsedStep: 59900000,
+    });
+
+    const [passkey] = await appDb.db
+      .insert(userPasskeys)
+      .values({
+        userId: user!.id,
+        credentialId: 'cred-1',
+        publicKey: 'pk-base64url',
+        counter: 1,
+        transports: ['internal'],
+        deviceType: 'multiDevice',
+        backedUp: true,
+        label: 'Work Laptop',
+      })
+      .returning();
+    expect(passkey!.id).toMatch(UUID_V7_REGEX);
+
+    const [recovery] = await appDb.db
+      .insert(userRecoveryCodes)
+      .values({
+        userId: user!.id,
+        codeHash: 'recovery-hash-1',
+      })
+      .returning();
+    expect(recovery!.id).toMatch(UUID_V7_REGEX);
+
+    const [challenge] = await appDb.db
+      .insert(webauthnChallenges)
+      .values({
+        userId: user!.id,
+        challenge: 'challenge-random-1',
+        purpose: 'register',
+        expiresAt: new Date(Date.now() + 300_000),
+      })
+      .returning();
+    expect(challenge!.id).toMatch(UUID_V7_REGEX);
+
+    await appDb.db.insert(rateLimitBuckets).values({
+      bucketKey: 'login:ip:127.0.0.1',
+      hitCount: 1,
+      resetAt: new Date(Date.now() + 60_000),
+    });
+  });
+
   it('enforces UNIQUE NULLS NOT DISTINCT and no-self-assignment on user_roles', async () => {
     const [adminUser] = await appDb.db
       .insert(users)
@@ -115,7 +225,6 @@ describe('database schema, non-owner role privileges, and admin protections (Pos
       assignedBy: adminUser!.id,
     });
 
-    // Duplicate all-branches assignment (branch_id IS NULL) is rejected
     await expect(
       appDb.db.insert(userRoles).values({
         userId: targetUser!.id,
@@ -125,7 +234,6 @@ describe('database schema, non-owner role privileges, and admin protections (Pos
       }),
     ).rejects.toThrow();
 
-    // Self-assignment (assigned_by = user_id) is rejected by CHECK constraint
     await expect(
       appDb.db.insert(userRoles).values({
         userId: adminUser!.id,
@@ -203,29 +311,25 @@ describe('database schema, non-owner role privileges, and admin protections (Pos
       nested: { token: '[REDACTED]' },
     });
 
-    // Non-owner app role cannot UPDATE audit_logs
     await expect(
       appDb.db.update(auditLogs).set({ action: 'tampered' }).where(eq(auditLogs.id, entry.id)),
     ).rejects.toThrow();
 
-    // Non-owner app role cannot DELETE audit_logs
     await expect(appDb.db.delete(auditLogs).where(eq(auditLogs.id, entry.id))).rejects.toThrow();
 
-    // Non-owner app role cannot TRUNCATE audit_logs
     await expect(appDb.db.execute(sql`TRUNCATE TABLE audit_logs`)).rejects.toThrow();
 
-    // Non-owner app role cannot DROP the append-only trigger
     await expect(
       appDb.db.execute(sql`DROP TRIGGER audit_logs_append_only_trg ON audit_logs`),
     ).rejects.toThrow();
 
-    // Even the owner role is still blocked from row-level UPDATE/DELETE by trigger
     await expect(
-      ownerDb.db.update(auditLogs).set({ action: 'owner-tamper' }).where(eq(auditLogs.id, entry.id)),
+      ownerDb.db
+        .update(auditLogs)
+        .set({ action: 'owner-tamper' })
+        .where(eq(auditLogs.id, entry.id)),
     ).rejects.toThrow();
-    await expect(
-      ownerDb.db.delete(auditLogs).where(eq(auditLogs.id, entry.id)),
-    ).rejects.toThrow();
+    await expect(ownerDb.db.delete(auditLogs).where(eq(auditLogs.id, entry.id))).rejects.toThrow();
   });
 
   it('disables a regular user, deletes all their sessions, and writes an audit entry', async () => {
@@ -245,11 +349,13 @@ describe('database schema, non-owner role privileges, and admin protections (Pos
       {
         userId: target!.id,
         tokenHash: 'hash-session-1',
+        mfaStatus: 'verified',
         expiresAt: new Date(Date.now() + 3600_000),
       },
       {
         userId: target!.id,
         tokenHash: 'hash-session-2',
+        mfaStatus: 'verified',
         expiresAt: new Date(Date.now() + 3600_000),
       },
     ]);
@@ -307,37 +413,32 @@ describe('database schema, non-owner role privileges, and admin protections (Pos
     await appDb.db.insert(sessions).values({
       userId: admin2!.id,
       tokenHash: 'admin2-session',
+      mfaStatus: 'verified',
       expiresAt: new Date(Date.now() + 3600_000),
     });
 
-    // 1. Non-Admin (HR) cannot disable an Admin
     await expect(
       platformUserService.disableUserAndDeleteSessions(admin2!.id, hrUser!.id),
     ).rejects.toThrow(/Only an Admin can disable an Admin/);
 
-    // 2. Unauthenticated/null actor cannot disable an Admin
     await expect(
       platformUserService.disableUserAndDeleteSessions(admin2!.id, null),
     ).rejects.toThrow(/Only an Admin can disable an Admin/);
 
-    // 3. Admin 1 CAN disable Admin 2 while Admin 1 remains active
     const disableSecond = await platformUserService.disableUserAndDeleteSessions(
       admin2!.id,
       admin1!.id,
     );
     expect(disableSecond).toEqual({ disabled: true, deletedSessions: 1 });
 
-    // 4. Disabled Admin 2 cannot disable Admin 1
     await expect(
       platformUserService.disableUserAndDeleteSessions(admin1!.id, admin2!.id),
     ).rejects.toThrow(/Only an Admin can disable an Admin/);
 
-    // 5. Last active Admin (Admin 1) CANNOT be disabled (even by themselves)
     await expect(
       platformUserService.disableUserAndDeleteSessions(admin1!.id, admin1!.id),
     ).rejects.toThrow(/last active Admin/i);
 
-    // Confirm Admin 1 is still active
     const [stillActiveAdmin] = await appDb.db
       .select()
       .from(users)
