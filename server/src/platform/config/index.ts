@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 
 export const DEV_ONLY_CSRF_SECRET =
@@ -6,6 +7,31 @@ export const DEV_ONLY_MFA_ENCRYPTION_KEY =
   '0000000000000000000000000000000000000000000000000000000000000000';
 
 const HEX_32_BYTES_REGEX = /^[0-9a-fA-F]{64}$/;
+const DOMAIN_LABEL_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const RESERVED_NON_PUBLIC_SUFFIXES = [
+  '.localhost',
+  '.local',
+  '.internal',
+  '.test',
+  '.example',
+  '.invalid',
+];
+
+export function isRealPublicDomain(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/\.$/, '');
+  if (normalized.length === 0 || normalized.length > 253) return false;
+  if (normalized === 'localhost') return false;
+  if (isIP(normalized.replace(/^\[|\]$/g, '')) !== 0) return false;
+  if (RESERVED_NON_PUBLIC_SUFFIXES.some((suffix) => normalized.endsWith(suffix))) return false;
+
+  const labels = normalized.split('.');
+  if (labels.length < 2) return false;
+  if (!labels.every((label) => DOMAIN_LABEL_REGEX.test(label))) return false;
+
+  const tld = labels[labels.length - 1]!;
+  // Real public TLDs are alphabetic (>=2 chars) or punycode (`xn--...`)
+  return /^[a-z]{2,}$/.test(tld) || /^xn--[a-z0-9-]{2,}$/.test(tld);
+}
 
 const booleanFromEnv = z
   .enum(['true', 'false'])
@@ -61,14 +87,15 @@ const httpOriginSchema = z
 
 const envSchema = z
   .object({
-    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    // Required: never silently fall back to development
+    NODE_ENV: z.enum(['development', 'test', 'production']),
     HOST: z.string().min(1).default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
-    CORS_ORIGIN: httpOriginSchema.default('http://localhost:5173'),
-    APP_ORIGIN: httpOriginSchema.default('http://localhost:5173'),
+    CORS_ORIGIN: httpOriginSchema.optional(),
+    APP_ORIGIN: httpOriginSchema.optional(),
     REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
     CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
     TRUST_PROXY: trustProxySchema,
@@ -111,7 +138,7 @@ const envSchema = z
       .regex(HEX_32_BYTES_REGEX, 'MFA_ENCRYPTION_KEY must be a 64-character hex string (32 bytes)')
       .optional(),
 
-    WEBAUTHN_RP_ID: z.string().trim().min(1).default('localhost'),
+    WEBAUTHN_RP_ID: z.string().trim().min(1).optional(),
     WEBAUTHN_RP_NAME: z.string().trim().min(1).default('Eye Clinic ERP'),
 
     EMAIL_TRANSPORT: z.enum(['dev_capture', 'smtp']).optional(),
@@ -127,6 +154,75 @@ const envSchema = z
     }
 
     if (data.NODE_ENV === 'production') {
+      if (data.TRUST_PROXY === true) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['TRUST_PROXY'],
+          message:
+            'TRUST_PROXY=true is prohibited in production; specify an explicit hop count or trusted proxy IP/CIDR list',
+        });
+      }
+
+      if (!data.APP_ORIGIN) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['APP_ORIGIN'],
+          message: 'APP_ORIGIN is required in production and must be a real https:// origin',
+        });
+      } else {
+        const parsed = new URL(data.APP_ORIGIN);
+        if (parsed.protocol !== 'https:' || !isRealPublicDomain(parsed.hostname)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['APP_ORIGIN'],
+            message: 'APP_ORIGIN must be an https:// URL with a real public domain in production',
+          });
+        }
+      }
+
+      if (!data.CORS_ORIGIN) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CORS_ORIGIN'],
+          message: 'CORS_ORIGIN is required in production and must be a real https:// origin',
+        });
+      } else {
+        const parsed = new URL(data.CORS_ORIGIN);
+        if (parsed.protocol !== 'https:' || !isRealPublicDomain(parsed.hostname)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['CORS_ORIGIN'],
+            message: 'CORS_ORIGIN must be an https:// URL with a real public domain in production',
+          });
+        }
+      }
+
+      if (!data.WEBAUTHN_RP_ID) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['WEBAUTHN_RP_ID'],
+          message: 'WEBAUTHN_RP_ID is required in production and must be a real domain',
+        });
+      } else {
+        const rpId = data.WEBAUTHN_RP_ID.toLowerCase();
+        if (!isRealPublicDomain(rpId) || rpId !== data.WEBAUTHN_RP_ID) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['WEBAUTHN_RP_ID'],
+            message: 'WEBAUTHN_RP_ID must be a real lowercase public domain in production',
+          });
+        } else if (data.APP_ORIGIN) {
+          const appHost = new URL(data.APP_ORIGIN).hostname.toLowerCase();
+          if (appHost !== rpId && !appHost.endsWith(`.${rpId}`)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['WEBAUTHN_RP_ID'],
+              message: `WEBAUTHN_RP_ID ("${rpId}") must match or be a parent domain of APP_ORIGIN host ("${appHost}")`,
+            });
+          }
+        }
+      }
+
       if (!data.CSRF_SECRET || data.CSRF_SECRET === DEV_ONLY_CSRF_SECRET) {
         ctx.addIssue({
           code: 'custom',
@@ -162,6 +258,9 @@ const envSchema = z
   })
   .transform((parsed) => ({
     ...parsed,
+    CORS_ORIGIN: parsed.CORS_ORIGIN ?? 'http://localhost:5173',
+    APP_ORIGIN: parsed.APP_ORIGIN ?? 'http://localhost:5173',
+    WEBAUTHN_RP_ID: parsed.WEBAUTHN_RP_ID ?? 'localhost',
     COOKIE_SECURE: parsed.COOKIE_SECURE ?? parsed.NODE_ENV === 'production',
     CSRF_SECRET: parsed.CSRF_SECRET ?? DEV_ONLY_CSRF_SECRET,
     MFA_ENCRYPTION_KEY: parsed.MFA_ENCRYPTION_KEY ?? DEV_ONLY_MFA_ENCRYPTION_KEY,

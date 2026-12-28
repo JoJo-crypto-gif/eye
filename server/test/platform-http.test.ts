@@ -17,6 +17,9 @@ const testConfig = parseConfig({
 const validProdEnv = {
   NODE_ENV: 'production',
   DATABASE_URL: 'postgres://eye_clinic_app:strong@127.0.0.1:5433/eye_clinic',
+  APP_ORIGIN: 'https://erp.clinic.com',
+  CORS_ORIGIN: 'https://erp.clinic.com',
+  WEBAUTHN_RP_ID: 'erp.clinic.com',
   CSRF_SECRET: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4',
   MFA_ENCRYPTION_KEY: '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
   EMAIL_TRANSPORT: 'smtp',
@@ -32,12 +35,19 @@ describe('platform config & http core', () => {
     }
   });
 
-  it('rejects missing or invalid DATABASE_URL', () => {
-    expect(() => parseConfig({})).toThrow(/DATABASE_URL/);
-    expect(() => parseConfig({ DATABASE_URL: 'mysql://localhost/db' })).toThrow(/DATABASE_URL/);
+  it('requires NODE_ENV (no silent fallback to development) and valid DATABASE_URL', () => {
+    expect(() =>
+      parseConfig({
+        DATABASE_URL: 'postgres://eye_clinic_app:pw@127.0.0.1:5433/eye_clinic_test',
+      }),
+    ).toThrow(/NODE_ENV/);
+    expect(() => parseConfig({ NODE_ENV: 'test' })).toThrow(/DATABASE_URL/);
+    expect(() =>
+      parseConfig({ NODE_ENV: 'test', DATABASE_URL: 'mysql://localhost/db' }),
+    ).toThrow(/DATABASE_URL/);
   });
 
-  it('enforces session timeouts, trusted proxy parsing, and fail-closed production settings', () => {
+  it('enforces session timeouts, trusted proxy rules, and fail-closed production settings', () => {
     // Defaults: 12h max, 30m idle, 5m reauth, trustProxy=false
     expect(testConfig.SESSION_MAX_AGE_MS).toBe(12 * 60 * 60 * 1000);
     expect(testConfig.SESSION_IDLE_TIMEOUT_MS).toBe(30 * 60 * 1000);
@@ -48,6 +58,7 @@ describe('platform config & http core', () => {
     // Idle timeout cannot exceed max age
     expect(() =>
       parseConfig({
+        NODE_ENV: 'test',
         DATABASE_URL: 'postgres://u:p@127.0.0.1:5433/eye_clinic_test',
         SESSION_MAX_AGE_MS: '600000',
         SESSION_IDLE_TIMEOUT_MS: '900000',
@@ -57,12 +68,14 @@ describe('platform config & http core', () => {
     // TRUST_PROXY supports hop count and IP/CIDR list
     expect(
       parseConfig({
+        NODE_ENV: 'test',
         DATABASE_URL: 'postgres://u:p@127.0.0.1:5433/eye_clinic_test',
         TRUST_PROXY: '1',
       }).TRUST_PROXY,
     ).toBe(1);
     expect(
       parseConfig({
+        NODE_ENV: 'test',
         DATABASE_URL: 'postgres://u:p@127.0.0.1:5433/eye_clinic_test',
         TRUST_PROXY: '127.0.0.1, 10.0.0.0/8',
       }).TRUST_PROXY,
@@ -72,6 +85,65 @@ describe('platform config & http core', () => {
     const prod = parseConfig(validProdEnv);
     expect(prod.COOKIE_SECURE).toBe(true);
     expect(prod.EMAIL_TRANSPORT).toBe('smtp');
+    expect(prod.APP_ORIGIN).toBe('https://erp.clinic.com');
+    expect(prod.WEBAUTHN_RP_ID).toBe('erp.clinic.com');
+
+    // Parent domain RP ID also valid in production
+    expect(parseConfig({ ...validProdEnv, WEBAUTHN_RP_ID: 'clinic.com' }).WEBAUTHN_RP_ID).toBe(
+      'clinic.com',
+    );
+
+    // Explicit hop count or IP/CIDR TRUST_PROXY allowed in production
+    expect(parseConfig({ ...validProdEnv, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
+    expect(parseConfig({ ...validProdEnv, TRUST_PROXY: '10.0.0.1' }).TRUST_PROXY).toEqual([
+      '10.0.0.1',
+    ]);
+
+    // Production REJECTS TRUST_PROXY=true
+    expect(() => parseConfig({ ...validProdEnv, TRUST_PROXY: 'true' })).toThrow(/TRUST_PROXY/);
+
+    // Production REJECTS missing, http://, localhost, .local, or IP APP_ORIGIN / CORS_ORIGIN
+    expect(() => parseConfig({ ...validProdEnv, APP_ORIGIN: undefined })).toThrow(/APP_ORIGIN/);
+    expect(() => parseConfig({ ...validProdEnv, APP_ORIGIN: 'http://erp.clinic.com' })).toThrow(
+      /APP_ORIGIN/,
+    );
+    expect(() => parseConfig({ ...validProdEnv, APP_ORIGIN: 'https://localhost' })).toThrow(
+      /APP_ORIGIN/,
+    );
+    expect(() => parseConfig({ ...validProdEnv, APP_ORIGIN: 'https://127.0.0.1' })).toThrow(
+      /APP_ORIGIN/,
+    );
+    expect(() => parseConfig({ ...validProdEnv, APP_ORIGIN: 'https://clinic.local' })).toThrow(
+      /APP_ORIGIN/,
+    );
+
+    expect(() => parseConfig({ ...validProdEnv, CORS_ORIGIN: undefined })).toThrow(/CORS_ORIGIN/);
+    expect(() => parseConfig({ ...validProdEnv, CORS_ORIGIN: 'http://erp.clinic.com' })).toThrow(
+      /CORS_ORIGIN/,
+    );
+    expect(() => parseConfig({ ...validProdEnv, CORS_ORIGIN: 'https://localhost:5173' })).toThrow(
+      /CORS_ORIGIN/,
+    );
+    expect(() => parseConfig({ ...validProdEnv, CORS_ORIGIN: 'https://10.0.0.5' })).toThrow(
+      /CORS_ORIGIN/,
+    );
+
+    // Production REJECTS missing, localhost, IP, .local, or mismatched WEBAUTHN_RP_ID
+    expect(() => parseConfig({ ...validProdEnv, WEBAUTHN_RP_ID: undefined })).toThrow(
+      /WEBAUTHN_RP_ID/,
+    );
+    expect(() => parseConfig({ ...validProdEnv, WEBAUTHN_RP_ID: 'localhost' })).toThrow(
+      /WEBAUTHN_RP_ID/,
+    );
+    expect(() => parseConfig({ ...validProdEnv, WEBAUTHN_RP_ID: '127.0.0.1' })).toThrow(
+      /WEBAUTHN_RP_ID/,
+    );
+    expect(() => parseConfig({ ...validProdEnv, WEBAUTHN_RP_ID: 'clinic.local' })).toThrow(
+      /WEBAUTHN_RP_ID/,
+    );
+    expect(() => parseConfig({ ...validProdEnv, WEBAUTHN_RP_ID: 'other-domain.com' })).toThrow(
+      /WEBAUTHN_RP_ID/,
+    );
 
     // Production refuses dev_capture email transport
     expect(() =>
@@ -96,7 +168,6 @@ describe('platform config & http core', () => {
   });
 
   it('ignores spoofed X-Forwarded-For unless TRUST_PROXY is configured', async () => {
-    // 1. Default TRUST_PROXY=false -> ignores X-Forwarded-For
     appToClose = await buildApp({
       config: testConfig,
       checkDatabaseHealth: async () => true,
@@ -111,7 +182,6 @@ describe('platform config & http core', () => {
     expect(untrusted.json().ip).not.toBe('203.0.113.55');
     await appToClose.close();
 
-    // 2. TRUST_PROXY=1 -> trusts only 1 proxy hop (cannot be spoofed by leftmost X-Forwarded-For)
     const proxyConfig = parseConfig({
       NODE_ENV: 'test',
       DATABASE_URL: 'postgres://eye_clinic_app:eye_clinic_app_dev@127.0.0.1:5433/eye_clinic_test',
@@ -131,7 +201,6 @@ describe('platform config & http core', () => {
     expect(trusted.json().ip).toBe('203.0.113.55');
     await appToClose.close();
 
-    // 3. TRUST_PROXY=127.0.0.1 -> trusts loopback proxy address explicitly
     const ipListConfig = parseConfig({
       NODE_ENV: 'test',
       DATABASE_URL: 'postgres://eye_clinic_app:eye_clinic_app_dev@127.0.0.1:5433/eye_clinic_test',
@@ -189,7 +258,7 @@ describe('platform config & http core', () => {
     });
   });
 
-  it('returns consistent error envelope for 404, validation errors, AppError, and unexpected errors', async () => {
+  it('returns consistent error envelope for 404, validation errors, AppError, 429 Retry-After, and unexpected errors', async () => {
     appToClose = await buildApp({
       config: testConfig,
       checkDatabaseHealth: async () => true,
@@ -207,6 +276,9 @@ describe('platform config & http core', () => {
     );
     appToClose.get('/api/v1/test-forbidden', async () => {
       throw AppError.forbidden('Denied for test');
+    });
+    appToClose.get('/api/v1/test-rate-limit', async () => {
+      throw AppError.rateLimited('Slow down', { retryAfterSeconds: 42 });
     });
     appToClose.get('/api/v1/test-crash', async () => {
       throw new Error('Sensitive internal crash message');
@@ -231,6 +303,11 @@ describe('platform config & http core', () => {
       code: 'FORBIDDEN',
       message: 'Denied for test',
     });
+
+    const limited = await appToClose.inject({ method: 'GET', url: '/api/v1/test-rate-limit' });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers['retry-after']).toBe('42');
+    expect(limited.json().error.code).toBe('RATE_LIMITED');
 
     const crash = await appToClose.inject({ method: 'GET', url: '/api/v1/test-crash' });
     expect(crash.statusCode).toBe(500);

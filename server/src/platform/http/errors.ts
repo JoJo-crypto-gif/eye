@@ -38,8 +38,11 @@ export class AppError extends Error {
     return new AppError(409, 'CONFLICT', message);
   }
 
-  static rateLimited(message = 'Too many requests. Please try again later.'): AppError {
-    return new AppError(429, 'RATE_LIMITED', message);
+  static rateLimited(
+    message = 'Too many requests. Please try again later.',
+    details?: { retryAfterSeconds?: number },
+  ): AppError {
+    return new AppError(429, 'RATE_LIMITED', message, details);
   }
 }
 
@@ -56,6 +59,18 @@ export function registerErrorHandlers(app: FastifyInstance): void {
 
   app.setErrorHandler((error: FastifyError | Error, request: FastifyRequest, reply: FastifyReply) => {
     if (error instanceof AppError) {
+      if (
+        error.code === 'RATE_LIMITED' &&
+        error.details !== null &&
+        typeof error.details === 'object' &&
+        'retryAfterSeconds' in error.details &&
+        typeof (error.details as { retryAfterSeconds?: unknown }).retryAfterSeconds === 'number'
+      ) {
+        reply.header(
+          'Retry-After',
+          String((error.details as { retryAfterSeconds: number }).retryAfterSeconds),
+        );
+      }
       return reply.status(error.statusCode).send({
         error: {
           code: error.code,

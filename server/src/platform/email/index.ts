@@ -1,0 +1,78 @@
+import type { AppConfig } from '../config/index.js';
+
+export type EmailCategory =
+  | 'set_password'
+  | 'password_reset'
+  | 'email_change_verify'
+  | 'email_change_notice';
+
+export type EmailMessage = {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+  category: EmailCategory;
+};
+
+export interface EmailService {
+  send(message: EmailMessage): Promise<void>;
+}
+
+export type CapturedEmail = EmailMessage & {
+  from: string;
+  sentAt: Date;
+};
+
+export interface DevCaptureEmailService extends EmailService {
+  getCaptured(): readonly CapturedEmail[];
+  clear(): void;
+}
+
+/**
+ * Local development & test email capture transport.
+ * Strictly prohibited when `NODE_ENV === 'production'`.
+ */
+export function createDevCaptureEmailService(options: {
+  nodeEnv: AppConfig['NODE_ENV'];
+  from: string;
+}): DevCaptureEmailService {
+  if (options.nodeEnv === 'production') {
+    throw new Error('DevCaptureEmailService cannot be used in production');
+  }
+
+  const inbox: CapturedEmail[] = [];
+
+  return {
+    async send(message: EmailMessage): Promise<void> {
+      inbox.push({
+        ...message,
+        from: options.from,
+        sentAt: new Date(),
+      });
+    },
+    getCaptured(): readonly CapturedEmail[] {
+      return [...inbox];
+    },
+    clear(): void {
+      inbox.length = 0;
+    },
+  };
+}
+
+export function createEmailService(
+  config: Pick<AppConfig, 'NODE_ENV' | 'EMAIL_TRANSPORT' | 'EMAIL_FROM'>,
+): EmailService {
+  if (config.EMAIL_TRANSPORT === 'dev_capture') {
+    if (config.NODE_ENV === 'production') {
+      throw new Error('EMAIL_TRANSPORT=dev_capture is prohibited in production');
+    }
+    return createDevCaptureEmailService({
+      nodeEnv: config.NODE_ENV,
+      from: config.EMAIL_FROM,
+    });
+  }
+
+  throw new Error(
+    'SMTP email transport is not yet configured. Wire SMTP credentials before serving real users.',
+  );
+}
