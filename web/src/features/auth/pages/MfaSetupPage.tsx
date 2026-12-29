@@ -1,7 +1,7 @@
 import type { AuthMeResponse } from '@eye-clinic/shared';
 import { useState } from 'react';
-import { logout } from '../../../api/auth.js';
 import { MfaSetupFlow } from '../components/MfaSetupFlow.js';
+import { performSignOut } from '../sign-out.js';
 
 export type MfaSetupPageProps = {
   me: AuthMeResponse;
@@ -12,13 +12,20 @@ export type MfaSetupPageProps = {
 export function MfaSetupPage({ me, onEnrolled, onSignedOut }: MfaSetupPageProps) {
   const [signingOut, setSigningOut] = useState(false);
   const [enrolled, setEnrolled] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   async function handleSignOut() {
     setSigningOut(true);
+    setSignOutError(null);
     try {
-      await logout();
+      const result = await performSignOut();
+      if (result.signedOut) {
+        onSignedOut();
+      } else {
+        setSignOutError(result.errorMessage);
+      }
     } finally {
-      onSignedOut();
+      setSigningOut(false);
     }
   }
 
@@ -42,6 +49,12 @@ export function MfaSetupPage({ me, onEnrolled, onSignedOut }: MfaSetupPageProps)
           Enrol an authenticator app or passkey to continue. Completing enrolment signs out any
           other open sessions on your account.
         </p>
+
+        {signOutError ? (
+          <div className="alert alert--error" role="alert">
+            {signOutError}
+          </div>
+        ) : null}
 
         <MfaSetupFlow
           mode="pending_setup"

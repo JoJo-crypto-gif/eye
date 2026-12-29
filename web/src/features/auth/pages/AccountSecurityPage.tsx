@@ -23,6 +23,7 @@ import { PasswordField } from '../components/PasswordField.js';
 import { ReauthDialog } from '../components/ReauthDialog.js';
 import { RecoveryCodesBox } from '../components/RecoveryCodesBox.js';
 import { formatAuthError, isReauthRequiredError } from '../errors.js';
+import { performSignOut } from '../sign-out.js';
 
 export type AccountSecurityPageProps = {
   me: AuthMeResponse;
@@ -164,14 +165,14 @@ export function AccountSecurityPage({
   async function handleSignOut(allDevices: boolean) {
     setBusyAction(allDevices ? 'logout-all' : 'logout');
     try {
-      if (allDevices) {
-        await logoutAll();
+      const result = await performSignOut({
+        logoutFn: () => (allDevices ? logoutAll() : logout()),
+      });
+      if (result.signedOut) {
+        onSignedOut();
       } else {
-        await logout();
+        setBanner({ kind: 'error', text: result.errorMessage });
       }
-      onSignedOut();
-    } catch (err: unknown) {
-      setBanner({ kind: 'error', text: formatAuthError(err, 'Unable to sign out.') });
     } finally {
       setBusyAction(null);
     }

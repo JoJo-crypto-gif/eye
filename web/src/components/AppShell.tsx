@@ -1,6 +1,6 @@
 import type { AuthMeResponse, HealthResponse } from '@eye-clinic/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { logout } from '../api/auth.js';
+import { performSignOut } from '../features/auth/sign-out.js';
 
 export type ShellHealthState =
   | { kind: 'loading' }
@@ -26,6 +26,10 @@ export type AppShellProps = {
   pageSubtitle?: string;
   onNavigate: (path: string) => void;
   onSignedOut: () => void;
+  /** Optional sign-out handler override (used by tests). */
+  logoutFn?: () => Promise<unknown>;
+  /** Initial sign-out error message (used by render tests). */
+  initialSignOutError?: string | null;
   children: React.ReactNode;
 };
 
@@ -83,10 +87,13 @@ export function AppShell({
   pageSubtitle,
   onNavigate,
   onSignedOut,
+  logoutFn,
+  initialSignOutError = null,
   children,
 }: AppShellProps) {
   const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(initialSignOutError);
 
   const drawerRef = useRef<HTMLDialogElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -204,10 +211,16 @@ export function AppShell({
 
   async function handleSignOut() {
     setSigningOut(true);
+    setSignOutError(null);
     try {
-      await logout();
+      const result = await performSignOut({ logoutFn });
+      if (result.signedOut) {
+        onSignedOut();
+      } else {
+        setSignOutError(result.errorMessage);
+      }
     } finally {
-      onSignedOut();
+      setSigningOut(false);
     }
   }
 
@@ -289,6 +302,11 @@ export function AppShell({
         >
           {signingOut ? 'Signing out…' : 'Sign out'}
         </button>
+        {signOutError ? (
+          <p className="field-error" role="alert">
+            {signOutError}
+          </p>
+        ) : null}
       </div>
     </div>
   );
@@ -360,7 +378,14 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="app-main">{children}</main>
+        <main className="app-main">
+          {signOutError ? (
+            <div className="alert alert--error" role="alert">
+              Sign-out failed: {signOutError}
+            </div>
+          ) : null}
+          {children}
+        </main>
       </div>
     </div>
   );

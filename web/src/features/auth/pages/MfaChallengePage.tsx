@@ -2,12 +2,12 @@ import type { AuthMeResponse } from '@eye-clinic/shared';
 import { useRef, useState } from 'react';
 import {
   getPasskeyMfaOptions,
-  logout,
   verifyMfaChallenge,
   verifyPasskeyMfa,
 } from '../../../api/auth.js';
 import { SlidingTabs } from '../components/SlidingTabs.js';
 import { formatAuthError } from '../errors.js';
+import { performSignOut } from '../sign-out.js';
 import {
   authenticateWithPasskeyCredential,
   formatWebAuthnError,
@@ -81,10 +81,16 @@ export function MfaChallengePage({ me, onVerified, onSignedOut }: MfaChallengePa
 
   async function handleSignOut() {
     setBusy(true);
+    setError(null);
     try {
-      await logout();
+      const result = await performSignOut();
+      if (result.signedOut) {
+        onSignedOut();
+      } else {
+        setError(result.errorMessage);
+      }
     } finally {
-      onSignedOut();
+      setBusy(false);
     }
   }
 
