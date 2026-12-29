@@ -378,13 +378,15 @@ export function verifyPasskeyReauth(
 }
 
 export function adminResetUserMfa(
-  userId: string,
-  body?: AdminResetMfaRequest,
+  body: AdminResetMfaRequest,
   options?: CallOptions,
 ): Promise<AdminResetMfaResponse> {
-  return apiRequest(`/auth/admin/users/${encodeURIComponent(userId)}/mfa/reset`, {
+  return apiRequest('/auth/admin/mfa/reset', {
     method: 'POST',
-    body: body && body.reason ? body : undefined,
+    body: {
+      email: body.email,
+      ...(body.reason ? { reason: body.reason } : {}),
+    },
     schema: adminResetMfaResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,

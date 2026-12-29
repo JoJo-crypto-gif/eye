@@ -783,9 +783,9 @@ describe('Phase 2 Step 4: TOTP, recovery codes, passkeys, session rotation, and 
       (
         await app.inject({
           method: 'POST',
-          url: `/api/v1/auth/admin/users/${targetUser!.id}/mfa/reset`,
+          url: '/api/v1/auth/admin/mfa/reset',
           headers: { origin: TEST_ORIGIN, cookie: hrCookie.pair, [CSRF_HEADER_NAME]: hrCsrf },
-          payload: { reason: 'Attempt by HR' },
+          payload: { email: 'lost-phone@clinic.example', reason: 'Attempt by HR' },
         })
       ).statusCode,
     ).toBe(403);
@@ -798,35 +798,62 @@ describe('Phase 2 Step 4: TOTP, recovery codes, passkeys, session rotation, and 
       (
         await app.inject({
           method: 'POST',
-          url: `/api/v1/auth/admin/users/${targetUser!.id}/mfa/reset`,
+          url: '/api/v1/auth/admin/mfa/reset',
           headers: { origin: TEST_ORIGIN, cookie: adminCookie.pair, [CSRF_HEADER_NAME]: adminCsrf },
-          payload: { reason: 'No reauth' },
+          payload: { email: 'lost-phone@clinic.example', reason: 'No reauth' },
         })
       ).statusCode,
     ).toBe(403);
 
-    // 3. Reauth Admin -> self-reset REFUSED (403)
+    // 3. Reauth Admin -> self-reset REFUSED (403), raw UUID rejected (400), unknown email returns 404
     expect((await reauthPassword(app, adminCookie.pair, adminCsrf)).statusCode).toBe(200);
     expect(
       (
         await app.inject({
           method: 'POST',
-          url: `/api/v1/auth/admin/users/${adminUser!.id}/mfa/reset`,
+          url: '/api/v1/auth/admin/mfa/reset',
           headers: { origin: TEST_ORIGIN, cookie: adminCookie.pair, [CSRF_HEADER_NAME]: adminCsrf },
-          payload: { reason: 'Self reset attempt' },
+          payload: { email: 'ADMIN@Clinic.Example', reason: 'Self reset attempt' },
         })
       ).statusCode,
     ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/admin/mfa/reset',
+          headers: { origin: TEST_ORIGIN, cookie: adminCookie.pair, [CSRF_HEADER_NAME]: adminCsrf },
+          payload: { email: targetUser!.id, reason: 'UUID instead of email' },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/admin/mfa/reset',
+          headers: { origin: TEST_ORIGIN, cookie: adminCookie.pair, [CSRF_HEADER_NAME]: adminCsrf },
+          payload: { email: 'nobody@clinic.example' },
+        })
+      ).statusCode,
+    ).toBe(404);
 
-    // 4. Admin resets target user's lost MFA -> clears TOTP, passkeys, recovery codes, sessions & writes audit
+    // 4. Admin resets target user's lost MFA by email (case-insensitive) -> clears TOTP, passkeys, recovery codes, sessions & writes audit
     const resetRes = await app.inject({
       method: 'POST',
-      url: `/api/v1/auth/admin/users/${targetUser!.id}/mfa/reset`,
+      url: '/api/v1/auth/admin/mfa/reset',
       headers: { origin: TEST_ORIGIN, cookie: adminCookie.pair, [CSRF_HEADER_NAME]: adminCsrf },
-      payload: { reason: 'Lost authenticator device verified in person' },
+      payload: {
+        email: 'Lost-Phone@Clinic.Example',
+        reason: 'Lost authenticator device verified in person',
+      },
     });
     expect(resetRes.statusCode).toBe(200);
-    expect(resetRes.json().deletedSessions).toBe(1);
+    expect(resetRes.json()).toEqual({
+      message: 'User MFA has been reset',
+      email: 'lost-phone@clinic.example',
+      deletedSessions: 1,
+    });
 
     expect(
       await appDb.db.select().from(userTotp).where(eq(userTotp.userId, targetUser!.id)),
@@ -1428,25 +1455,34 @@ describe('Phase 2 Step 4: TOTP, recovery codes, passkeys, session rotation, and 
     expect(afterOpResetLogin.json().status).toBe('mfa_setup_required');
   });
 
-  it('rate-limits anonymous passkey login options per IP and cleans up expired WebAuthn challenges', async () => {
+  it('rate-limits anonymous passkey login options per shared branch IP (200/15m) and cleans up expired WebAuthn challenges', async () => {
     const app = await setupApp();
     const limit = RATE_LIMIT_POLICIES.passkeyOptions.ipMaxHits;
+    expect(limit).toBe(200);
+    expect(RATE_LIMIT_POLICIES.passkeyOptions.windowMs).toBe(15 * 60 * 1000);
 
-    // 1. Up to `limit` anonymous requests from one IP succeed and store challenge rows
-    for (let i = 0; i < limit; i += 1) {
-      const res = await app.inject({
-        method: 'POST',
-        url: '/api/v1/auth/passkeys/login/options',
-        headers: { origin: TEST_ORIGIN },
-        remoteAddress: '198.51.100.44',
-      });
-      expect(res.statusCode).toBe(200);
+    // 1. Up to 200 anonymous requests from one shared branch IP succeed and store challenge rows
+    const batchSize = 20;
+    for (let start = 0; start < limit; start += batchSize) {
+      const batch = await Promise.all(
+        Array.from({ length: Math.min(batchSize, limit - start) }, () =>
+          app.inject({
+            method: 'POST',
+            url: '/api/v1/auth/passkeys/login/options',
+            headers: { origin: TEST_ORIGIN },
+            remoteAddress: '198.51.100.44',
+          }),
+        ),
+      );
+      for (const res of batch) {
+        expect(res.statusCode).toBe(200);
+      }
     }
 
     const storedBeforeLimit = await appDb.db.select().from(webauthnChallenges);
     expect(storedBeforeLimit).toHaveLength(limit);
 
-    // 2. Request (limit + 1) from the same IP is rejected with 429 and stores NO extra row
+    // 2. Request (201) from the same IP is rejected with 429 and stores NO extra row
     const blocked = await app.inject({
       method: 'POST',
       url: '/api/v1/auth/passkeys/login/options',
@@ -1479,5 +1515,5 @@ describe('Phase 2 Step 4: TOTP, recovery codes, passkeys, session rotation, and 
     const pruned = await cleanupExpiredWebAuthnChallenges(appDb.db, getNow());
     expect(pruned).toBe(1);
     expect(await appDb.db.select().from(webauthnChallenges)).toHaveLength(0);
-  });
+  }, 15_000);
 });

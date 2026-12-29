@@ -187,12 +187,14 @@ export const passkeyVerifyRequestSchema = z.object({
 export type PasskeyVerifyRequest = z.infer<typeof passkeyVerifyRequestSchema>;
 
 export const adminResetMfaRequestSchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
   reason: z.string().trim().min(1).max(500).optional(),
 });
 export type AdminResetMfaRequest = z.infer<typeof adminResetMfaRequestSchema>;
 
 export const adminResetMfaResponseSchema = z.object({
   message: z.string(),
+  email: z.string().email(),
   deletedSessions: z.number().int().min(0),
 });
 export type AdminResetMfaResponse = z.infer<typeof adminResetMfaResponseSchema>;

@@ -68,7 +68,7 @@ export function AccountSecurityPage({
   // Forms state
   const [newPassword, setNewPassword] = useState('');
   const [newEmail, setNewEmail] = useState('');
-  const [adminTargetUserId, setAdminTargetUserId] = useState('');
+  const [adminTargetEmail, setAdminTargetEmail] = useState('');
   const [adminReason, setAdminReason] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -89,8 +89,10 @@ export function AccountSecurityPage({
     setReauthenticatedUntil(me.reauthenticatedUntil);
   }, [me.reauthenticatedUntil]);
 
-  const loadSecurityDetails = useCallback(async () => {
-    setLoadingDetails(true);
+  const loadSecurityDetails = useCallback(async (options?: { silent?: boolean }) => {
+    if (!options?.silent) {
+      setLoadingDetails(true);
+    }
     try {
       const [pkRes, rcRes] = await Promise.all([
         fetchPasskeys(),
@@ -290,25 +292,28 @@ export function AccountSecurityPage({
 
   function handleAdminResetMfaSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const targetId = adminTargetUserId.trim();
+    const targetEmail = adminTargetEmail.trim();
     const reason = adminReason.trim();
-    if (!targetId) return;
+    if (!targetEmail) return;
 
     setConfirmState({
       title: 'Reset user MFA?',
-      description: `This removes all TOTP secrets, passkeys, recovery codes, and active sessions for user ${targetId}, and writes an audit entry.`,
+      description: `This removes all TOTP secrets, passkeys, recovery codes, and active sessions for ${targetEmail}, and writes an audit entry.`,
       confirmLabel: 'Reset user MFA',
       danger: true,
       onConfirm: async () => {
         runWithReauth('Confirm your identity before resetting another user’s MFA.', async () => {
           setBusyAction('admin-reset-mfa');
           try {
-            const res = await adminResetUserMfa(targetId, reason ? { reason } : undefined);
-            setAdminTargetUserId('');
+            const res = await adminResetUserMfa({
+              email: targetEmail,
+              ...(reason ? { reason } : {}),
+            });
+            setAdminTargetEmail('');
             setAdminReason('');
             setBanner({
               kind: 'success',
-              text: `${res.message} (${res.deletedSessions} active session${res.deletedSessions === 1 ? '' : 's'} ended).`,
+              text: `${res.message} for ${res.email} (${res.deletedSessions} active session${res.deletedSessions === 1 ? '' : 's'} ended).`,
             });
           } finally {
             setBusyAction(null);
@@ -405,7 +410,25 @@ export function AccountSecurityPage({
             rejected automatically.
           </p>
 
-          {me.mfa.totpEnabled ? (
+          {activeInlineSetup === 'totp' ? (
+            <MfaSetupFlow
+              mode="manage"
+              allowTotp
+              allowPasskey={false}
+              cancelLabel="Cancel setup"
+              onCancel={() => setActiveInlineSetup('none')}
+              onEnrolled={async ({ recoveryCodes }) => {
+                if (recoveryCodes) {
+                  setRecoveryRemaining(recoveryCodes.length);
+                }
+                await Promise.all([onRefreshMe(), loadSecurityDetails({ silent: true })]);
+              }}
+              onCompleted={() => {
+                setActiveInlineSetup('none');
+                setBanner({ kind: 'success', text: 'Authenticator app enabled.' });
+              }}
+            />
+          ) : me.mfa.totpEnabled ? (
             <button
               type="button"
               className="btn btn--danger btn--sm t-press t-focus-ring"
@@ -414,27 +437,6 @@ export function AccountSecurityPage({
             >
               Disable authenticator app
             </button>
-          ) : activeInlineSetup === 'totp' ? (
-            <div>
-              <MfaSetupFlow
-                mode="manage"
-                allowTotp
-                allowPasskey={false}
-                onCompleted={async () => {
-                  setActiveInlineSetup('none');
-                  await Promise.all([onRefreshMe(), loadSecurityDetails()]);
-                  setBanner({ kind: 'success', text: 'Authenticator app enabled.' });
-                }}
-              />
-              <button
-                type="button"
-                className="btn btn--link t-focus-ring"
-                style={{ marginBlockStart: '0.5rem' }}
-                onClick={() => setActiveInlineSetup('none')}
-              >
-                Cancel setup
-              </button>
-            </div>
           ) : (
             <button
               type="button"
@@ -496,26 +498,23 @@ export function AccountSecurityPage({
           )}
 
           {activeInlineSetup === 'passkey' ? (
-            <div>
-              <MfaSetupFlow
-                mode="manage"
-                allowTotp={false}
-                allowPasskey
-                onCompleted={async () => {
-                  setActiveInlineSetup('none');
-                  await Promise.all([onRefreshMe(), loadSecurityDetails()]);
-                  setBanner({ kind: 'success', text: 'Passkey registered.' });
-                }}
-              />
-              <button
-                type="button"
-                className="btn btn--link t-focus-ring"
-                style={{ marginBlockStart: '0.5rem' }}
-                onClick={() => setActiveInlineSetup('none')}
-              >
-                Cancel registration
-              </button>
-            </div>
+            <MfaSetupFlow
+              mode="manage"
+              allowTotp={false}
+              allowPasskey
+              cancelLabel="Cancel registration"
+              onCancel={() => setActiveInlineSetup('none')}
+              onEnrolled={async ({ recoveryCodes }) => {
+                if (recoveryCodes) {
+                  setRecoveryRemaining(recoveryCodes.length);
+                }
+                await Promise.all([onRefreshMe(), loadSecurityDetails({ silent: true })]);
+              }}
+              onCompleted={() => {
+                setActiveInlineSetup('none');
+                setBanner({ kind: 'success', text: 'Passkey registered.' });
+              }}
+            />
           ) : (
             <button
               type="button"
@@ -665,17 +664,17 @@ export function AccountSecurityPage({
             </p>
             <form onSubmit={handleAdminResetMfaSubmit} aria-labelledby="admin-mfa-reset-heading">
               <div className="field">
-                <label htmlFor="admin-reset-user-id">
-                  Target user ID (UUID) <span aria-hidden="true">*</span>
+                <label htmlFor="admin-reset-email">
+                  Target user email <span aria-hidden="true">*</span>
                 </label>
                 <input
-                  id="admin-reset-user-id"
-                  name="userId"
-                  type="text"
-                  className="input-control input-control--code t-focus-ring"
-                  value={adminTargetUserId}
-                  onChange={(event) => setAdminTargetUserId(event.target.value)}
-                  placeholder="019..."
+                  id="admin-reset-email"
+                  name="email"
+                  type="email"
+                  className="input-control t-focus-ring"
+                  value={adminTargetEmail}
+                  onChange={(event) => setAdminTargetEmail(event.target.value)}
+                  placeholder="staff@clinic.example"
                   autoComplete="off"
                   autoCorrect="off"
                   autoCapitalize="none"

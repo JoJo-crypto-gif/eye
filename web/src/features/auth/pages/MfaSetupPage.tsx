@@ -11,6 +11,7 @@ export type MfaSetupPageProps = {
 
 export function MfaSetupPage({ me, onEnrolled, onSignedOut }: MfaSetupPageProps) {
   const [signingOut, setSigningOut] = useState(false);
+  const [enrolled, setEnrolled] = useState(false);
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -46,13 +47,20 @@ export function MfaSetupPage({ me, onEnrolled, onSignedOut }: MfaSetupPageProps)
           mode="pending_setup"
           allowTotp
           allowPasskey
+          onEnrolled={() => {
+            setEnrolled(true);
+          }}
           onCompleted={async () => {
             await onEnrolled();
           }}
         />
 
         <div className="auth-footer">
-          <span>You will receive 10 one-time recovery codes upon completion.</span>
+          <span>
+            {enrolled
+              ? 'Save your 10 one-time recovery codes before continuing.'
+              : 'You will receive 10 one-time recovery codes upon completion.'}
+          </span>
           <button
             type="button"
             className="btn btn--link t-focus-ring"

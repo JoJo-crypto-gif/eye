@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  adminResetUserMfa,
   changePassword,
   confirmPasswordReset,
   confirmTotpSetup,
@@ -213,5 +214,40 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
       { fetchImpl: async () => jsonResponse({ message: 'Password has been updated' }) },
     );
     expect(getCsrfToken()).toBeNull();
+  });
+
+  it('sends email address (not UUID) to POST /api/v1/auth/admin/mfa/reset with CSRF header', async () => {
+    setCsrfToken('admin-csrf-token');
+    let capturedUrl = '';
+    let capturedBody = '';
+    let capturedCsrf: string | undefined;
+
+    const res = await adminResetUserMfa(
+      { email: 'lost-phone@clinic.example', reason: 'Lost phone at reception' },
+      {
+        fetchImpl: async (input, init) => {
+          capturedUrl = String(input);
+          capturedBody = String(init?.body ?? '');
+          capturedCsrf = (init?.headers as Record<string, string>)[CSRF_HEADER_NAME];
+          return jsonResponse({
+            message: 'User MFA has been reset',
+            email: 'lost-phone@clinic.example',
+            deletedSessions: 2,
+          });
+        },
+      },
+    );
+
+    expect(capturedUrl).toBe('/api/v1/auth/admin/mfa/reset');
+    expect(JSON.parse(capturedBody)).toEqual({
+      email: 'lost-phone@clinic.example',
+      reason: 'Lost phone at reception',
+    });
+    expect(capturedCsrf).toBe('admin-csrf-token');
+    expect(res).toEqual({
+      message: 'User MFA has been reset',
+      email: 'lost-phone@clinic.example',
+      deletedSessions: 2,
+    });
   });
 });

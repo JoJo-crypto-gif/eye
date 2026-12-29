@@ -38,8 +38,8 @@ export const RATE_LIMIT_POLICIES = {
   passkeyOptions: {
     name: 'passkey_options',
     windowMs: 15 * 60 * 1000,
-    ipMaxHits: 20,
-    accountMaxHits: 20,
+    ipMaxHits: 200,
+    accountMaxHits: 200,
   },
 } as const satisfies Record<string, RateLimitPolicy>;
 

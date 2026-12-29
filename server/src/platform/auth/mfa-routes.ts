@@ -20,7 +20,7 @@ import type {
   AuthenticationResponseJSON,
   RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { and, count, eq, isNull, lt, ne, or } from 'drizzle-orm';
+import { and, count, eq, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -102,10 +102,6 @@ function extractCredentialId(response: Record<string, unknown>): string | null {
 
 const passkeyIdParamsSchema = z.object({
   passkeyId: z.string().uuid(),
-});
-
-const adminUserIdParamsSchema = z.object({
-  userId: z.string().uuid(),
 });
 
 export type MfaRoutesOptions = {
@@ -1688,18 +1684,17 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
     },
   );
 
-  // ── Admin MFA reset for another user ────────────────────────────────────────
+  // ── Admin MFA reset for another user (by email) ─────────────────────────────
 
   typedApp.post(
-    '/api/v1/auth/admin/users/:userId/mfa/reset',
+    '/api/v1/auth/admin/mfa/reset',
     {
       preHandler: [
         requireGlobalAdmin,
         requireFreshReauthentication(config.REAUTH_WINDOW_MS, now),
       ],
       schema: {
-        params: adminUserIdParamsSchema,
-        body: adminResetMfaRequestSchema.optional(),
+        body: adminResetMfaRequestSchema,
         response: {
           200: adminResetMfaResponseSchema,
         },
@@ -1707,46 +1702,50 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
     },
     async (request, reply) => {
       const principal = request.principal!;
-      const targetUserId = request.params.userId;
+      const normalizedEmail = request.body.email.trim().toLowerCase();
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      if (targetUserId === principal.userId) {
+      if (normalizedEmail === principal.email.toLowerCase()) {
         throw AppError.forbidden('You cannot reset your own MFA through the admin reset endpoint');
       }
 
-      const deletedSessions = await db.transaction(async (tx) => {
+      const resetResult = await db.transaction(async (tx) => {
         const [targetUser] = await tx
           .select({ id: users.id, email: users.email })
           .from(users)
-          .where(eq(users.id, targetUserId))
-          .limit(1);
+          .where(sql`lower(${users.email}) = ${normalizedEmail}`)
+          .for('update');
 
         if (!targetUser) {
           throw AppError.notFound('User not found');
         }
 
+        if (targetUser.id === principal.userId) {
+          throw AppError.forbidden('You cannot reset your own MFA through the admin reset endpoint');
+        }
+
         const deletedTotp = await tx
           .delete(userTotp)
-          .where(eq(userTotp.userId, targetUserId))
+          .where(eq(userTotp.userId, targetUser.id))
           .returning({ userId: userTotp.userId });
 
         const deletedPasskeys = await tx
           .delete(userPasskeys)
-          .where(eq(userPasskeys.userId, targetUserId))
+          .where(eq(userPasskeys.userId, targetUser.id))
           .returning({ id: userPasskeys.id });
 
         const deletedRecoveryCodes = await tx
           .delete(userRecoveryCodes)
-          .where(eq(userRecoveryCodes.userId, targetUserId))
+          .where(eq(userRecoveryCodes.userId, targetUser.id))
           .returning({ id: userRecoveryCodes.id });
 
         await tx
           .delete(webauthnChallenges)
-          .where(eq(webauthnChallenges.userId, targetUserId));
+          .where(eq(webauthnChallenges.userId, targetUser.id));
 
         const removedSessions = await tx
           .delete(sessions)
-          .where(eq(sessions.userId, targetUserId))
+          .where(eq(sessions.userId, targetUser.id))
           .returning({ id: sessions.id });
 
         await auditService.record(
@@ -1754,7 +1753,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
             actorUserId: principal.userId,
             action: 'auth.mfa.admin_reset',
             targetType: 'user',
-            targetId: targetUserId,
+            targetId: targetUser.id,
             outcome: 'success',
             metadata: {
               targetEmail: targetUser.email,
@@ -1762,7 +1761,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
               deletedPasskeys: deletedPasskeys.length,
               clearedBackupCodes: deletedRecoveryCodes.length,
               deletedSessions: removedSessions.length,
-              ...(request.body?.reason ? { reason: request.body.reason } : {}),
+              ...(request.body.reason ? { reason: request.body.reason } : {}),
             },
             ipAddress: request.ip,
             userAgent,
@@ -1771,12 +1770,16 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
           tx,
         );
 
-        return removedSessions.length;
+        return {
+          email: targetUser.email,
+          deletedSessions: removedSessions.length,
+        };
       });
 
       return reply.status(200).send({
         message: 'User MFA has been reset',
-        deletedSessions,
+        email: resetResult.email,
+        deletedSessions: resetResult.deletedSessions,
       });
     },
   );

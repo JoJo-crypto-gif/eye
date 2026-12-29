@@ -21,19 +21,80 @@ import { TotpQrCode } from './TotpQrCode.js';
 
 type SetupTab = 'totp' | 'passkey';
 
+export type MfaEnrolmentEvent = {
+  factor: 'totp' | 'passkey';
+  recoveryCodes: string[] | null;
+  rotatedToVerified: boolean;
+};
+
+/**
+ * Shared post-enrolment handler for TOTP and passkey setup.
+ * Immediately surfaces recovery codes (hiding any Cancel button) and invokes `onEnrolled`
+ * so parent MFA status and recovery-code counts update at once, while deferring `onCompleted`
+ * until the user acknowledges saving one-time recovery codes.
+ */
+export async function applyMfaEnrolmentResult(params: {
+  factor: 'totp' | 'passkey';
+  recoveryCodes: string[] | null | undefined;
+  csrfToken?: string;
+  showRecoveryCodes: (codes: string[], rotated: boolean) => void;
+  resetInlineFields?: () => void;
+  onEnrolled?: (info: MfaEnrolmentEvent) => void | Promise<void>;
+  onCompleted: (info: { rotatedToVerified: boolean }) => void | Promise<void>;
+}): Promise<void> {
+  const rotated = Boolean(params.csrfToken);
+  const codes =
+    params.recoveryCodes && params.recoveryCodes.length > 0 ? params.recoveryCodes : null;
+
+  if (codes) {
+    params.showRecoveryCodes(codes, rotated);
+  }
+
+  await params.onEnrolled?.({
+    factor: params.factor,
+    recoveryCodes: codes,
+    rotatedToVerified: rotated,
+  });
+
+  if (!codes) {
+    params.resetInlineFields?.();
+    await params.onCompleted({ rotatedToVerified: rotated });
+  }
+}
+
 export type MfaSetupFlowProps = {
   mode: 'pending_setup' | 'manage';
   allowTotp?: boolean;
   allowPasskey?: boolean;
+  /**
+   * Fires immediately once the server confirms MFA enrolment (even while recovery codes
+   * are still displayed) so parent security status and recovery code counts refresh at once.
+   */
+  onEnrolled?: (info: MfaEnrolmentEvent) => void | Promise<void>;
+  /**
+   * Fires when the enrolment flow finishes (immediately if no recovery codes were issued,
+   * or after the user acknowledges saving their one-time recovery codes).
+   */
   onCompleted: (info: { rotatedToVerified: boolean }) => void | Promise<void>;
-  onErrorReauthNeeded?: () => void;
+  /**
+   * Optional cancel callback rendered only before enrolment completes.
+   * Automatically hidden while one-time recovery codes are displayed.
+   */
+  onCancel?: () => void;
+  cancelLabel?: string;
+  /** Initial recovery codes (used by unit tests verifying recovery-code presentation state). */
+  initialRecoveryCodes?: string[] | null;
 };
 
 export function MfaSetupFlow({
   mode,
   allowTotp = true,
   allowPasskey = true,
+  onEnrolled,
   onCompleted,
+  onCancel,
+  cancelLabel = 'Cancel setup',
+  initialRecoveryCodes = null,
 }: MfaSetupFlowProps) {
   const passkeySupported = isWebAuthnSupported();
   const initialTab: SetupTab = allowTotp ? 'totp' : 'passkey';
@@ -44,7 +105,9 @@ export function MfaSetupFlow({
   const [passkeyLabel, setPasskeyLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pendingRecoveryCodes, setPendingRecoveryCodes] = useState<string[] | null>(null);
+  const [pendingRecoveryCodes, setPendingRecoveryCodes] = useState<string[] | null>(
+    initialRecoveryCodes,
+  );
   const [pendingRotated, setPendingRotated] = useState(false);
 
   async function handleStartTotp() {
@@ -67,15 +130,21 @@ export function MfaSetupFlow({
     setBusy(true);
     try {
       const result = await confirmTotpSetup(totpCode.trim());
-      const rotated = Boolean(result.csrfToken);
-      if (result.recoveryCodes && result.recoveryCodes.length > 0) {
-        setPendingRecoveryCodes(result.recoveryCodes);
-        setPendingRotated(rotated);
-      } else {
-        setTotpSetup(null);
-        setTotpCode('');
-        await onCompleted({ rotatedToVerified: rotated });
-      }
+      await applyMfaEnrolmentResult({
+        factor: 'totp',
+        recoveryCodes: result.recoveryCodes,
+        csrfToken: result.csrfToken,
+        showRecoveryCodes: (codes, rotated) => {
+          setPendingRecoveryCodes(codes);
+          setPendingRotated(rotated);
+        },
+        resetInlineFields: () => {
+          setTotpSetup(null);
+          setTotpCode('');
+        },
+        onEnrolled,
+        onCompleted,
+      });
     } catch (err: unknown) {
       setError(formatAuthError(err, 'Invalid authenticator code. Please try again.'));
     } finally {
@@ -111,14 +180,18 @@ export function MfaSetupFlow({
         label,
         response: credentialResponse,
       });
-      const rotated = Boolean(result.csrfToken);
       setPasskeyLabel('');
-      if (result.recoveryCodes && result.recoveryCodes.length > 0) {
-        setPendingRecoveryCodes(result.recoveryCodes);
-        setPendingRotated(rotated);
-      } else {
-        await onCompleted({ rotatedToVerified: rotated });
-      }
+      await applyMfaEnrolmentResult({
+        factor: 'passkey',
+        recoveryCodes: result.recoveryCodes,
+        csrfToken: result.csrfToken,
+        showRecoveryCodes: (codes, rotated) => {
+          setPendingRecoveryCodes(codes);
+          setPendingRotated(rotated);
+        },
+        onEnrolled,
+        onCompleted,
+      });
     } catch (err: unknown) {
       await signalUnknownCredentialSafe(rpId, credentialResponse.id);
       setError(formatAuthError(err, 'Could not register passkey on the server.'));
@@ -293,6 +366,18 @@ export function MfaSetupFlow({
             localhost, or set up an authenticator app instead.
           </div>
         )
+      ) : null}
+
+      {onCancel ? (
+        <button
+          type="button"
+          className="btn btn--link t-focus-ring"
+          style={{ marginBlockStart: '0.5rem' }}
+          onClick={onCancel}
+          disabled={busy}
+        >
+          {cancelLabel}
+        </button>
       ) : null}
     </div>
   );
