@@ -102,6 +102,7 @@ describe('MFA enrolment UI state & email-based Admin MFA reset form', () => {
           roleId: '01950000-0000-7000-8000-000000000010',
           roleSlug: ADMIN_ROLE_SLUG,
           branchId: null,
+          branchName: null,
           permissions: ['auth.roles.manage'],
         },
       ],

@@ -1,10 +1,12 @@
 import type { FastifyPluginAsync } from 'fastify';
 
+export { createHrBranchStaffService, type HrBranchStaffService } from './service.js';
+
 /**
  * HR module Fastify plugin placeholder.
  * Schema (`staff`) is defined in `./schema.ts`.
- * Routes and services will be added in the HR module phase.
+ * Staff HTTP routes will be added in Phase 3 Step 3.
  */
 export const hrModulePlugin: FastifyPluginAsync = async () => {
-  // Intentionally empty in Phase 1 (project foundation).
+  // Staff routes are added in Phase 3 Step 3.
 };

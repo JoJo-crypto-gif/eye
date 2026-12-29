@@ -8,6 +8,10 @@ export type RoleAssignment = {
    * `null` indicates an all-branches assignment (can only be created by an Admin).
    */
   branchId: string | null;
+  /**
+   * Display name of the assigned branch, or `null` for an all-branches assignment.
+   */
+  branchName: string | null;
   permissions: readonly Permission[];
 };
 

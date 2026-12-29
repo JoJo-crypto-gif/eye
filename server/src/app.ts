@@ -3,6 +3,7 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
+import { createHrBranchStaffService } from './modules/hr/index.js';
 import { createAuditService } from './platform/audit/index.js';
 import {
   authRoutesPlugin,
@@ -13,6 +14,7 @@ import {
   registerSessionResolver,
   roleRoutesPlugin,
 } from './platform/auth/index.js';
+import { branchRoutesPlugin, createBranchService } from './platform/branches/index.js';
 import type { AppConfig, TrustProxyConfig } from './platform/config/index.js';
 import type { PlatformDb } from './platform/db/index.js';
 import { createEmailService, type EmailService } from './platform/email/index.js';
@@ -122,6 +124,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     });
 
     await app.register(roleRoutesPlugin);
+
+    const hrBranchStaffService = createHrBranchStaffService(db);
+    const branchService = createBranchService(db, auditService, hrBranchStaffService, now);
+    await app.register(branchRoutesPlugin, { branchService });
   }
 
   return app;

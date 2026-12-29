@@ -1,9 +1,4 @@
-import {
-  ADMIN_ROLE_SLUG,
-  type AuthMeResponse,
-  type HealthResponse,
-  type PasskeySummary,
-} from '@eye-clinic/shared';
+import type { AuthMeResponse, HealthResponse, PasskeySummary } from '@eye-clinic/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   adminResetUserMfa,
@@ -17,6 +12,7 @@ import {
   regenerateRecoveryCodes,
   requestEmailChange,
 } from '../../../api/auth.js';
+import { formatAssignmentBranch, isGlobalAdminUser } from '../access.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { MfaSetupFlow } from '../components/MfaSetupFlow.js';
 import { PasswordField } from '../components/PasswordField.js';
@@ -84,9 +80,7 @@ export function AccountSecurityPage({
   const [confirmState, setConfirmState] = useState<ConfirmRequest | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
-  const isGlobalAdmin = me.assignments.some(
-    (assignment) => assignment.roleSlug === ADMIN_ROLE_SLUG && assignment.branchId === null,
-  );
+  const isGlobalAdmin = isGlobalAdminUser(me);
 
   useEffect(() => {
     setReauthenticatedUntil(me.reauthenticatedUntil);
@@ -341,7 +335,7 @@ export function AccountSecurityPage({
               <ul className="role-chip-list" aria-label="Assigned roles">
                 {me.assignments.map((a) => (
                   <li key={`${a.roleId}-${a.branchId ?? 'all'}`} className="role-chip">
-                    {a.roleSlug} · {a.branchId ? `Branch ${a.branchId.slice(0, 8)}` : 'All branches'}
+                    {a.roleSlug} · {formatAssignmentBranch(a)}
                   </li>
                 ))}
               </ul>
@@ -390,7 +384,7 @@ export function AccountSecurityPage({
               <ul className="role-chip-list" aria-label="Assigned roles">
                 {me.assignments.map((a) => (
                   <li key={`${a.roleId}-${a.branchId ?? 'all'}`} className="role-chip">
-                    {a.roleSlug} · {a.branchId ? `Branch ${a.branchId.slice(0, 8)}` : 'All branches'}
+                    {a.roleSlug} · {formatAssignmentBranch(a)}
                   </li>
                 ))}
               </ul>

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { fetchAuthMe } from '../../api/auth.js';
 import { clearCsrfToken, fetchHealth } from '../../api/client.js';
 import { AppShell } from '../../components/AppShell.js';
+import { BranchesPage } from '../branches/BranchesPage.js';
 import { DashboardPage } from '../dashboard/DashboardPage.js';
 import { AccountSecurityPage } from './pages/AccountSecurityPage.js';
 import { ConfirmEmailPage } from './pages/ConfirmEmailPage.js';
@@ -191,23 +192,38 @@ export function AuthApp() {
       navigate('/login');
     };
 
-    const isAccountRoute = route.pathname === '/account';
+    const activeRoute =
+      route.pathname === '/account'
+        ? '/account'
+        : route.pathname === '/branches'
+          ? '/branches'
+          : '/';
+
+    const pageTitle =
+      activeRoute === '/account'
+        ? 'Account & Security'
+        : activeRoute === '/branches'
+          ? 'Branches'
+          : 'Dashboard';
+
+    const pageSubtitle =
+      activeRoute === '/account'
+        ? 'Manage MFA, passkeys, recovery codes, password, and email.'
+        : activeRoute === '/branches'
+          ? 'Clinic branch directory and branch status'
+          : 'Eye Clinic ERP workspace overview';
 
     return (
       <AppShell
         me={session.me}
         health={health}
-        currentPath={isAccountRoute ? '/account' : '/'}
-        pageTitle={isAccountRoute ? 'Account & Security' : 'Dashboard'}
-        pageSubtitle={
-          isAccountRoute
-            ? 'Manage MFA, passkeys, recovery codes, password, and email.'
-            : 'Eye Clinic ERP workspace overview'
-        }
+        currentPath={activeRoute}
+        pageTitle={pageTitle}
+        pageSubtitle={pageSubtitle}
         onNavigate={navigate}
         onSignedOut={handleSignedOut}
       >
-        {isAccountRoute ? (
+        {activeRoute === '/account' ? (
           <AccountSecurityPage
             me={session.me}
             health={health}
@@ -217,6 +233,8 @@ export function AuthApp() {
             }}
             onSignedOut={handleSignedOut}
           />
+        ) : activeRoute === '/branches' ? (
+          <BranchesPage me={session.me} onNavigate={navigate} />
         ) : (
           <DashboardPage me={session.me} health={health} onNavigate={navigate} />
         )}

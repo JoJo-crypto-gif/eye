@@ -10,6 +10,7 @@ import {
   logout,
   verifyMfaChallenge,
 } from './auth.js';
+import { createBranch, fetchBranchById, fetchBranches, updateBranch } from './branches.js';
 import {
   ApiClientError,
   clearCsrfToken,
@@ -272,5 +273,71 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
     expect(capturedUrl).toBe('/api/v1/permissions');
     expect(res.permissions).toHaveLength(1);
     expect(res.permissions[0]?.key).toBe('hr.staff.read');
+  });
+
+  it('calls branches GET/POST/PATCH endpoints with query parameters and CSRF headers on writes', async () => {
+    setCsrfToken('branches-csrf-token');
+    const branchId = '01950000-0000-7000-8000-000000000099';
+    const sampleBranch = {
+      id: branchId,
+      code: 'MAIN',
+      name: 'Main Eye Clinic',
+      address: '100 Vision Way',
+      phone: '+1 555-0100',
+      isActive: true,
+      createdAt: '2026-12-29T10:00:00.000Z',
+      updatedAt: '2026-12-29T10:00:00.000Z',
+    };
+
+    const calls: Array<{ url: string; method: string; csrf?: string; body?: string }> = [];
+    const makeFetch = (payload: unknown): typeof fetch => async (input, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        csrf: headers[CSRF_HEADER_NAME],
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      return jsonResponse(payload);
+    };
+
+    const listRes = await fetchBranches(
+      { page: 2, pageSize: 10, isActive: true, search: 'Main' },
+      {
+        fetchImpl: makeFetch({
+          items: [sampleBranch],
+          pagination: { page: 2, pageSize: 10, total: 11, totalPages: 2 },
+        }),
+      },
+    );
+    expect(listRes.items[0]?.name).toBe('Main Eye Clinic');
+    expect(calls.at(-1)).toEqual({
+      url: '/api/v1/branches?page=2&pageSize=10&isActive=true&search=Main',
+      method: 'GET',
+      csrf: undefined,
+      body: undefined,
+    });
+
+    const detailRes = await fetchBranchById(branchId, { fetchImpl: makeFetch(sampleBranch) });
+    expect(detailRes.code).toBe('MAIN');
+    expect(calls.at(-1)?.csrf).toBeUndefined();
+
+    await createBranch(
+      { code: 'MAIN', name: 'Main Eye Clinic', address: '100 Vision Way', phone: '+1 555-0100' },
+      { fetchImpl: makeFetch(sampleBranch) },
+    );
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe('/api/v1/branches');
+    expect(calls.at(-1)?.csrf).toBe('branches-csrf-token');
+
+    await updateBranch(
+      branchId,
+      { isActive: false },
+      { fetchImpl: makeFetch({ ...sampleBranch, isActive: false }) },
+    );
+    expect(calls.at(-1)?.method).toBe('PATCH');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/branches/${branchId}`);
+    expect(calls.at(-1)?.csrf).toBe('branches-csrf-token');
+    expect(JSON.parse(calls.at(-1)?.body ?? '{}')).toEqual({ isActive: false });
   });
 });

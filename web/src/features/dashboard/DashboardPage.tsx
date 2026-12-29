@@ -1,5 +1,6 @@
-import type { AuthMeResponse } from '@eye-clinic/shared';
+import { PLATFORM_PERMISSIONS, type AuthMeResponse } from '@eye-clinic/shared';
 import type { ShellHealthState } from '../../components/AppShell.js';
+import { formatAssignmentBranch, hasAnyPermission } from '../auth/access.js';
 
 export type DashboardPageProps = {
   me: AuthMeResponse;
@@ -9,6 +10,7 @@ export type DashboardPageProps = {
 
 export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
   const hasAnyMfa = me.mfa.totpEnabled || me.mfa.passkeyCount > 0;
+  const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
 
   return (
     <div className="dashboard-stack">
@@ -32,6 +34,15 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
           >
             Manage account &amp; security
           </button>
+          {canReadBranches ? (
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm t-press t-focus-ring"
+              onClick={() => onNavigate('/branches')}
+            >
+              View clinic branches
+            </button>
+          ) : null}
         </div>
       </section>
 
@@ -50,8 +61,7 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
                   key={`${assignment.roleId}-${assignment.branchId ?? 'all'}`}
                   className="role-chip"
                 >
-                  {assignment.roleSlug} ·{' '}
-                  {assignment.branchId ? `Branch ${assignment.branchId.slice(0, 8)}` : 'All branches'}
+                  {assignment.roleSlug} · {formatAssignmentBranch(assignment)}
                 </li>
               ))}
             </ul>
@@ -105,7 +115,7 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
           <ul className="item-list" style={{ marginBlockEnd: 0 }}>
             <li className="item-list-row">
               <strong>Branches</strong>
-              <span className="item-list-meta">Step 2 · Clinic branch directory &amp; management</span>
+              <span className="item-list-meta">Available · Clinic branch directory &amp; management</span>
             </li>
             <li className="item-list-row">
               <strong>Staff Directory &amp; Invites</strong>

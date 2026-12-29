@@ -13,6 +13,7 @@ export const authRoleAssignmentSchema = z.object({
   roleId: z.string().uuid(),
   roleSlug: z.string(),
   branchId: z.string().uuid().nullable(),
+  branchName: z.string().nullable(),
   permissions: z.array(z.string()),
 });
 export type AuthRoleAssignment = z.infer<typeof authRoleAssignmentSchema>;

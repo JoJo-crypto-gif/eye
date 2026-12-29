@@ -1,4 +1,4 @@
-import { ADMIN_ROLE_SLUG, type AuthMeResponse } from '@eye-clinic/shared';
+import { ADMIN_ROLE_SLUG, PLATFORM_PERMISSIONS, type AuthMeResponse } from '@eye-clinic/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -20,12 +20,68 @@ const sampleAdminMe: AuthMeResponse = {
       roleId: '01950000-0000-7000-8000-000000000010',
       roleSlug: ADMIN_ROLE_SLUG,
       branchId: null,
-      permissions: ['auth.roles.read', 'auth.roles.manage'],
+      branchName: null,
+      permissions: [
+        PLATFORM_PERMISSIONS.BRANCHES_READ,
+        PLATFORM_PERMISSIONS.BRANCHES_MANAGE,
+        PLATFORM_PERMISSIONS.AUTH_ROLES_READ,
+        PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE,
+      ],
     },
   ],
   mfa: {
     totpEnabled: true,
     passkeyCount: 1,
+    mfaRequiredByRole: false,
+  },
+  reauthenticatedUntil: null,
+  csrfToken: 'test-csrf-token',
+};
+
+const sampleBranchHrMe: AuthMeResponse = {
+  authenticated: true,
+  mfaStatus: 'verified',
+  user: {
+    id: '01950000-0000-7000-8000-000000000002',
+    email: 'hr@clinic.example',
+  },
+  assignments: [
+    {
+      roleId: '01950000-0000-7000-8000-000000000011',
+      roleSlug: 'hr',
+      branchId: '01950000-0000-7000-8000-0000000000aa',
+      branchName: 'Downtown Eye Clinic',
+      permissions: [PLATFORM_PERMISSIONS.BRANCHES_READ],
+    },
+  ],
+  mfa: {
+    totpEnabled: false,
+    passkeyCount: 0,
+    mfaRequiredByRole: false,
+  },
+  reauthenticatedUntil: null,
+  csrfToken: 'test-csrf-token',
+};
+
+const sampleStaffMe: AuthMeResponse = {
+  authenticated: true,
+  mfaStatus: 'verified',
+  user: {
+    id: '01950000-0000-7000-8000-000000000003',
+    email: 'staff@clinic.example',
+  },
+  assignments: [
+    {
+      roleId: '01950000-0000-7000-8000-000000000012',
+      roleSlug: 'staff',
+      branchId: '01950000-0000-7000-8000-0000000000aa',
+      branchName: 'Downtown Eye Clinic',
+      permissions: [],
+    },
+  ],
+  mfa: {
+    totpEnabled: false,
+    passkeyCount: 0,
     mfaRequiredByRole: false,
   },
   reauthenticatedUntil: null,
@@ -69,11 +125,77 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(html).toContain('aria-controls="mobile-nav-drawer"');
     expect(html).toContain('aria-label="Open navigation menu"');
     expect(html).toContain('href="/"');
+    expect(html).toContain('href="/branches"');
     expect(html).toContain('href="/account"');
     expect(html).toContain('aria-current="page"');
     expect(html).toContain('Welcome back');
     expect(html).toContain('admin@clinic.example');
     expect(html).toContain('Sign out');
+  });
+
+  it('shows Branches nav link only when user has platform.branches.read and displays branch names instead of IDs', () => {
+    const hrDashboardHtml = renderToStaticMarkup(
+      createElement(AppShell, {
+        me: sampleBranchHrMe,
+        health: sampleHealth,
+        currentPath: '/',
+        pageTitle: 'Dashboard',
+        onNavigate: () => {},
+        onSignedOut: () => {},
+        children: createElement(DashboardPage, {
+          me: sampleBranchHrMe,
+          health: sampleHealth,
+          onNavigate: () => {},
+        }),
+      }),
+    );
+
+    expect(hrDashboardHtml).toContain('href="/branches"');
+    expect(hrDashboardHtml).toContain('hr · Downtown Eye Clinic');
+    expect(hrDashboardHtml).not.toContain('01950000');
+
+    const hrAccountEmbeddedHtml = renderToStaticMarkup(
+      createElement(AccountSecurityPage, {
+        me: sampleBranchHrMe,
+        health: sampleHealth,
+        embeddedInShell: true,
+        onRefreshMe: async () => {},
+        onSignedOut: () => {},
+      }),
+    );
+    expect(hrAccountEmbeddedHtml).toContain('hr · Downtown Eye Clinic');
+    expect(hrAccountEmbeddedHtml).not.toContain('01950000');
+
+    const hrAccountStandaloneHtml = renderToStaticMarkup(
+      createElement(AccountSecurityPage, {
+        me: sampleBranchHrMe,
+        health: sampleHealth,
+        embeddedInShell: false,
+        onRefreshMe: async () => {},
+        onSignedOut: () => {},
+      }),
+    );
+    expect(hrAccountStandaloneHtml).toContain('hr · Downtown Eye Clinic');
+    expect(hrAccountStandaloneHtml).not.toContain('01950000');
+
+    const staffHtml = renderToStaticMarkup(
+      createElement(AppShell, {
+        me: sampleStaffMe,
+        health: sampleHealth,
+        currentPath: '/',
+        pageTitle: 'Dashboard',
+        onNavigate: () => {},
+        onSignedOut: () => {},
+        children: createElement(DashboardPage, {
+          me: sampleStaffMe,
+          health: sampleHealth,
+          onNavigate: () => {},
+        }),
+      }),
+    );
+    expect(staffHtml).not.toContain('href="/branches"');
+    expect(staffHtml).toContain('staff · Downtown Eye Clinic');
+    expect(staffHtml).not.toContain('01950000');
   });
 
   it('renders Account Security cleanly inside AppShell without duplicate standalone shell header', () => {

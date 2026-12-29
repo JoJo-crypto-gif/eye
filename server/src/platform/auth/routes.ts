@@ -332,6 +332,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
             roleId: assignment.roleId,
             roleSlug: assignment.roleSlug,
             branchId: assignment.branchId,
+            branchName: assignment.branchName,
             permissions: [...assignment.permissions],
           }))
         : [];

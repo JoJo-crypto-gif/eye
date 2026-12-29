@@ -3,6 +3,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { AppConfig } from '../config/index.js';
 import {
+  branches,
   rolePermissions,
   roles,
   sessions,
@@ -102,14 +103,25 @@ export async function loadUserAssignments(
       roleId: roles.id,
       roleSlug: roles.slug,
       branchId: userRoles.branchId,
+      branchName: branches.name,
       permission: rolePermissions.permission,
     })
     .from(userRoles)
     .innerJoin(roles, eq(roles.id, userRoles.roleId))
+    .leftJoin(branches, eq(branches.id, userRoles.branchId))
     .leftJoin(rolePermissions, eq(rolePermissions.roleId, roles.id))
     .where(eq(userRoles.userId, userId));
 
-  const grouped = new Map<string, { roleId: string; roleSlug: string; branchId: string | null; permissions: Permission[] }>();
+  const grouped = new Map<
+    string,
+    {
+      roleId: string;
+      roleSlug: string;
+      branchId: string | null;
+      branchName: string | null;
+      permissions: Permission[];
+    }
+  >();
 
   for (const row of rows) {
     let entry = grouped.get(row.assignmentId);
@@ -118,6 +130,7 @@ export async function loadUserAssignments(
         roleId: row.roleId,
         roleSlug: row.roleSlug,
         branchId: row.branchId,
+        branchName: row.branchName,
         permissions: [],
       };
       grouped.set(row.assignmentId, entry);

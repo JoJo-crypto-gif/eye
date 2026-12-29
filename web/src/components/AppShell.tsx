@@ -1,5 +1,10 @@
-import type { AuthMeResponse, HealthResponse } from '@eye-clinic/shared';
+import {
+  PLATFORM_PERMISSIONS,
+  type AuthMeResponse,
+  type HealthResponse,
+} from '@eye-clinic/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { hasAnyPermission } from '../features/auth/access.js';
 import { performSignOut } from '../features/auth/sign-out.js';
 
 export type ShellHealthState =
@@ -10,13 +15,19 @@ export type ShellHealthState =
 export type AppNavItem = {
   path: string;
   label: string;
-  icon: 'dashboard' | 'account';
+  icon: 'dashboard' | 'branches' | 'account';
 };
 
 export const APP_NAV_ITEMS: readonly AppNavItem[] = [
   { path: '/', label: 'Dashboard', icon: 'dashboard' },
+  { path: '/branches', label: 'Branches', icon: 'branches' },
   { path: '/account', label: 'Account', icon: 'account' },
 ];
+
+export function getVisibleNavItems(me: AuthMeResponse): AppNavItem[] {
+  const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
+  return APP_NAV_ITEMS.filter((item) => item.path !== '/branches' || canReadBranches);
+}
 
 export type AppShellProps = {
   me: AuthMeResponse;
@@ -51,6 +62,26 @@ function NavIcon({ kind }: { kind: AppNavItem['icon'] }) {
         <rect x="11.5" y="2.5" width="6" height="6" rx="1.25" />
         <rect x="2.5" y="11.5" width="6" height="6" rx="1.25" />
         <rect x="11.5" y="11.5" width="6" height="6" rx="1.25" />
+      </svg>
+    );
+  }
+  if (kind === 'branches') {
+    return (
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M3.5 17.5V4.5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v13" />
+        <path d="M12.5 8.5h3a1 1 0 0 1 1 1v8" />
+        <path d="M2 17.5h16" />
+        <path d="M6.5 7h2M6.5 10h2M6.5 13h2" />
       </svg>
     );
   }
@@ -232,7 +263,13 @@ export function AppShell({
   }
 
   const hasAnyMfa = me.mfa.totpEnabled || me.mfa.passkeyCount > 0;
-  const normalizedCurrent = currentPath === '/account' ? '/account' : '/';
+  const visibleNavItems = getVisibleNavItems(me);
+  const normalizedCurrent =
+    currentPath === '/account'
+      ? '/account'
+      : currentPath === '/branches'
+        ? '/branches'
+        : '/';
 
   const renderNavContent = (isMobileDrawer: boolean) => (
     <div className="sidebar-inner">
@@ -261,7 +298,7 @@ export function AppShell({
 
       <nav className="sidebar-nav" aria-label={isMobileDrawer ? 'Mobile navigation' : 'Main navigation'}>
         <ul className="sidebar-nav-list">
-          {APP_NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const isCurrent = normalizedCurrent === item.path;
             return (
               <li key={item.path}>
