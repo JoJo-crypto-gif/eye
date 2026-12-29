@@ -1142,6 +1142,11 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         { ip: request.ip },
         currentTime,
       );
+      await rateLimiter.consume(
+        RATE_LIMIT_POLICIES.passkeyOptions,
+        { ip: request.ip },
+        currentTime,
+      );
 
       const authOptions = await createPasskeyAuthenticationOptions({ config });
       await storeWebAuthnChallenge(db, {

@@ -35,6 +35,12 @@ export const RATE_LIMIT_POLICIES = {
     ipMaxHits: 20,
     accountMaxHits: 8,
   },
+  passkeyOptions: {
+    name: 'passkey_options',
+    windowMs: 15 * 60 * 1000,
+    ipMaxHits: 20,
+    accountMaxHits: 20,
+  },
 } as const satisfies Record<string, RateLimitPolicy>;
 
 export type RateLimitResult = {

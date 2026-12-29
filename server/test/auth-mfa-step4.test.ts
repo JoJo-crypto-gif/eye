@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { buildApp } from '../src/app.js';
 import { createAuditService } from '../src/platform/audit/index.js';
 import {
+  cleanupExpiredWebAuthnChallenges,
   createSession,
   CSRF_HEADER_NAME,
   generateCsrfToken,
@@ -14,6 +15,7 @@ import {
   operatorResetUserMfa,
   parseResetMfaArgs,
   RATE_LIMIT_POLICIES,
+  WEBAUTHN_CHALLENGE_TTL_MS,
 } from '../src/platform/auth/index.js';
 import { parseConfig } from '../src/platform/config/index.js';
 import {
@@ -1424,5 +1426,58 @@ describe('Phase 2 Step 4: TOTP, recovery codes, passkeys, session rotation, and 
     const afterOpResetLogin = await loginPassword(app, 'sole-admin@clinic.example');
     expect(afterOpResetLogin.statusCode).toBe(200);
     expect(afterOpResetLogin.json().status).toBe('mfa_setup_required');
+  });
+
+  it('rate-limits anonymous passkey login options per IP and cleans up expired WebAuthn challenges', async () => {
+    const app = await setupApp();
+    const limit = RATE_LIMIT_POLICIES.passkeyOptions.ipMaxHits;
+
+    // 1. Up to `limit` anonymous requests from one IP succeed and store challenge rows
+    for (let i = 0; i < limit; i += 1) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/passkeys/login/options',
+        headers: { origin: TEST_ORIGIN },
+        remoteAddress: '198.51.100.44',
+      });
+      expect(res.statusCode).toBe(200);
+    }
+
+    const storedBeforeLimit = await appDb.db.select().from(webauthnChallenges);
+    expect(storedBeforeLimit).toHaveLength(limit);
+
+    // 2. Request (limit + 1) from the same IP is rejected with 429 and stores NO extra row
+    const blocked = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/passkeys/login/options',
+      headers: { origin: TEST_ORIGIN },
+      remoteAddress: '198.51.100.44',
+    });
+    expect(blocked.statusCode).toBe(429);
+    expect(blocked.json().error.code).toBe('RATE_LIMITED');
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+
+    const storedAfterBlock = await appDb.db.select().from(webauthnChallenges);
+    expect(storedAfterBlock).toHaveLength(limit);
+
+    // 3. Advancing past WEBAUTHN_CHALLENGE_TTL_MS causes the next options request to purge expired rows
+    currentTimeMs += WEBAUTHN_CHALLENGE_TTL_MS + 1000;
+
+    const freshRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/passkeys/login/options',
+      headers: { origin: TEST_ORIGIN },
+      remoteAddress: '198.51.100.45',
+    });
+    expect(freshRes.statusCode).toBe(200);
+
+    const storedAfterCleanup = await appDb.db.select().from(webauthnChallenges);
+    expect(storedAfterCleanup).toHaveLength(1);
+
+    // 4. Direct cleanup helper also prunes expired rows cleanly
+    currentTimeMs += WEBAUTHN_CHALLENGE_TTL_MS + 1000;
+    const pruned = await cleanupExpiredWebAuthnChallenges(appDb.db, getNow());
+    expect(pruned).toBe(1);
+    expect(await appDb.db.select().from(webauthnChallenges)).toHaveLength(0);
   });
 });

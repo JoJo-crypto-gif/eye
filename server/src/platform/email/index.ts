@@ -32,10 +32,13 @@ export interface DevCaptureEmailService extends EmailService {
 /**
  * Local development & test email capture transport.
  * Strictly prohibited when `NODE_ENV === 'production'`.
+ * Prints captured emails to the console ONLY in `development` so developers can open
+ * set-password, password-reset, and email-change verification links locally.
  */
 export function createDevCaptureEmailService(options: {
   nodeEnv: AppConfig['NODE_ENV'];
   from: string;
+  logToConsole?: (output: string) => void;
 }): DevCaptureEmailService {
   if (options.nodeEnv === 'production') {
     throw new Error('DevCaptureEmailService cannot be used in production');
@@ -45,11 +48,30 @@ export function createDevCaptureEmailService(options: {
 
   return {
     async send(message: EmailMessage): Promise<void> {
-      inbox.push({
+      const captured: CapturedEmail = {
         ...message,
         from: options.from,
         sentAt: new Date(),
-      });
+      };
+      inbox.push(captured);
+
+      if (options.nodeEnv === 'development') {
+        const writeLog = options.logToConsole ?? ((line: string) => console.info(line));
+        writeLog(
+          [
+            '',
+            '── [DEV EMAIL CAPTURED] ────────────────────────────────────',
+            `From:     ${captured.from}`,
+            `To:       ${captured.to}`,
+            `Category: ${captured.category}`,
+            `Subject:  ${captured.subject}`,
+            '',
+            captured.text,
+            '────────────────────────────────────────────────────────────',
+            '',
+          ].join('\n'),
+        );
+      }
     },
     getCaptured(): readonly CapturedEmail[] {
       return [...inbox];

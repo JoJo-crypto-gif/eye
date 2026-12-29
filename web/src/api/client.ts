@@ -5,6 +5,28 @@ import {
   type HealthResponse,
 } from '@eye-clinic/shared';
 
+export const CSRF_HEADER_NAME = 'X-CSRF-Token';
+
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+/**
+ * In-memory CSRF token store.
+ * Security rule (AGENTS.md): NEVER persist session or CSRF tokens in localStorage or sessionStorage.
+ */
+let inMemoryCsrfToken: string | null = null;
+
+export function setCsrfToken(token: string | null): void {
+  inMemoryCsrfToken = token && token.trim().length > 0 ? token.trim() : null;
+}
+
+export function getCsrfToken(): string | null {
+  return inMemoryCsrfToken;
+}
+
+export function clearCsrfToken(): void {
+  inMemoryCsrfToken = null;
+}
+
 export type ResponseParser<TResponse> = {
   parse(input: unknown): TResponse;
 };
@@ -45,9 +67,14 @@ export async function apiRequest<TResponse>(
   options: ApiRequestOptions<TResponse>,
 ): Promise<TResponse> {
   const fetchFn = options.fetchImpl ?? fetch;
+  const method = options.method ?? 'GET';
   const headers: Record<string, string> = {
     Accept: 'application/json',
   };
+
+  if (STATE_CHANGING_METHODS.has(method) && inMemoryCsrfToken !== null) {
+    headers[CSRF_HEADER_NAME] = inMemoryCsrfToken;
+  }
 
   let serializedBody: string | undefined;
   if (options.body !== undefined) {
@@ -56,7 +83,7 @@ export async function apiRequest<TResponse>(
   }
 
   const response = await fetchFn(`${API_BASE}${path}`, {
-    method: options.method ?? 'GET',
+    method,
     credentials: 'include',
     headers,
     body: serializedBody,

@@ -8,7 +8,7 @@ import {
   type CredentialDeviceType,
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, lte } from 'drizzle-orm';
 import type { AppConfig } from '../config/index.js';
 import {
   webauthnChallenges,
@@ -44,6 +44,22 @@ export function extractChallengeFromClientDataJSON(
   }
 }
 
+/**
+ * Removes expired WebAuthn challenges (`expires_at <= now`) using the `expires_at` index
+ * so anonymous/abandoned options requests never accumulate unboundedly.
+ */
+export async function cleanupExpiredWebAuthnChallenges(
+  db: PlatformDb,
+  now: Date = new Date(),
+  executor: DbExecutor = db,
+): Promise<number> {
+  const deleted = await executor
+    .delete(webauthnChallenges)
+    .where(lte(webauthnChallenges.expiresAt, now))
+    .returning({ id: webauthnChallenges.id });
+  return deleted.length;
+}
+
 export async function storeWebAuthnChallenge(
   db: PlatformDb,
   input: {
@@ -54,6 +70,8 @@ export async function storeWebAuthnChallenge(
   },
   executor: DbExecutor = db,
 ): Promise<void> {
+  await cleanupExpiredWebAuthnChallenges(db, input.now, executor);
+
   if (input.userId !== null) {
     await executor
       .update(webauthnChallenges)

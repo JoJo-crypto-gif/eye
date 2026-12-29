@@ -1,0 +1,206 @@
+import type { AuthMeResponse } from '@eye-clinic/shared';
+import { useRef, useState } from 'react';
+import {
+  getPasskeyMfaOptions,
+  logout,
+  verifyMfaChallenge,
+  verifyPasskeyMfa,
+} from '../../../api/auth.js';
+import { SlidingTabs } from '../components/SlidingTabs.js';
+import { formatAuthError } from '../errors.js';
+import {
+  authenticateWithPasskeyCredential,
+  formatWebAuthnError,
+  isWebAuthnSupported,
+} from '../webauthn.js';
+
+type ChallengeMethod = 'totp' | 'passkey' | 'recovery_code';
+
+export type MfaChallengePageProps = {
+  me: AuthMeResponse;
+  onVerified: () => Promise<void>;
+  onSignedOut: () => void;
+};
+
+export function MfaChallengePage({ me, onVerified, onSignedOut }: MfaChallengePageProps) {
+  const canUsePasskey = me.mfa.passkeyCount > 0 && isWebAuthnSupported();
+  const options: Array<{ value: ChallengeMethod; label: string }> = [];
+  if (me.mfa.totpEnabled) options.push({ value: 'totp', label: 'Authenticator app' });
+  if (canUsePasskey) options.push({ value: 'passkey', label: 'Passkey' });
+  options.push({ value: 'recovery_code', label: 'Recovery code' });
+
+  const [method, setMethod] = useState<ChallengeMethod>(options[0]?.value ?? 'recovery_code');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputBoxRef = useRef<HTMLDivElement | null>(null);
+
+  function triggerShake() {
+    const box = inputBoxRef.current;
+    if (!box) return;
+    box.classList.remove('is-shaking');
+    void box.offsetWidth;
+    box.classList.add('is-shaking');
+    window.setTimeout(() => box.classList.remove('is-shaking'), 300);
+  }
+
+  async function handleCodeSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (method === 'passkey') return;
+    setError(null);
+    setBusy(true);
+    try {
+      await verifyMfaChallenge({ method, code: code.trim() });
+      await onVerified();
+    } catch (err: unknown) {
+      setError(formatAuthError(err, 'Invalid verification code.'));
+      triggerShake();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePasskeyVerify() {
+    setError(null);
+    setBusy(true);
+    try {
+      const { options: webauthnOptions } = await getPasskeyMfaOptions();
+      const assertion = await authenticateWithPasskeyCredential(webauthnOptions);
+      await verifyPasskeyMfa(assertion);
+      await onVerified();
+    } catch (err: unknown) {
+      if (err instanceof Error && ['NotAllowedError', 'InvalidStateError', 'SecurityError', 'AbortError'].includes(err.name)) {
+        setError(formatWebAuthnError(err));
+      } else {
+        setError(formatAuthError(err, 'Passkey verification failed.'));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSignOut() {
+    setBusy(true);
+    try {
+      await logout();
+    } finally {
+      onSignedOut();
+    }
+  }
+
+  return (
+    <main className="auth-page">
+      <div className="auth-brand">
+        <span className="auth-brand-mark" aria-hidden="true">
+          EC
+        </span>
+        <span className="auth-brand-name">Eye Clinic ERP</span>
+      </div>
+
+      <section
+        className="auth-card t-panel-slide"
+        data-open="true"
+        aria-labelledby="mfa-challenge-title"
+      >
+        <h1 id="mfa-challenge-title">Two-step verification</h1>
+        <p className="auth-subtitle">
+          Signed in as <strong>{me.user.email}</strong>. Complete verification to finish signing in.
+        </p>
+
+        {options.length > 1 ? (
+          <div style={{ marginBlockEnd: '1.125rem' }}>
+            <SlidingTabs
+              ariaLabel="Verification method"
+              value={method}
+              onChange={(next) => {
+                setMethod(next);
+                setCode('');
+                setError(null);
+              }}
+              options={options}
+            />
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="alert alert--error" role="alert">
+            {error}
+          </div>
+        ) : null}
+
+        {method === 'passkey' && canUsePasskey ? (
+          <div>
+            <p className="field-hint" style={{ marginBlockEnd: '1rem' }}>
+              Verify with a passkey registered on your account (user verification required).
+            </p>
+            <button
+              type="button"
+              className="btn btn--primary btn--full t-press t-focus-ring"
+              onClick={handlePasskeyVerify}
+              disabled={busy}
+              autoFocus
+            >
+              {busy ? 'Waiting for passkey…' : 'Verify with passkey'}
+            </button>
+          </div>
+        ) : (
+          <div ref={inputBoxRef} className={`t-input${error ? ' is-error' : ''}`}>
+            <form onSubmit={handleCodeSubmit} aria-labelledby="mfa-challenge-title">
+              <div className="field">
+                <label htmlFor="mfa-challenge-code">
+                  {method === 'totp' ? '6-digit authenticator code' : 'One-time recovery code'}{' '}
+                  <span aria-hidden="true">*</span>
+                </label>
+                <input
+                  id="mfa-challenge-code"
+                  name="code"
+                  type="text"
+                  className="input-control input-control--code t-focus-ring"
+                  value={code}
+                  onChange={(event) => {
+                    setCode(event.target.value);
+                    if (error) setError(null);
+                  }}
+                  inputMode={method === 'totp' ? 'numeric' : 'text'}
+                  autoComplete={method === 'totp' ? 'one-time-code' : 'off'}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  autoFocus
+                  enterKeyHint="done"
+                  aria-invalid={error ? 'true' : undefined}
+                />
+                <p className="field-hint">
+                  {method === 'totp'
+                    ? 'Enter the current 6-digit code from your authenticator app.'
+                    : 'Enter one of your unused 16-character recovery codes (hyphens optional).'}
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                className="btn btn--primary btn--full t-press t-focus-ring"
+                disabled={busy}
+              >
+                {busy ? 'Verifying…' : 'Verify and continue'}
+              </button>
+            </form>
+          </div>
+        )}
+
+        <div className="auth-footer">
+          <span>Each recovery code works once.</span>
+          <button
+            type="button"
+            className="btn btn--link t-focus-ring"
+            onClick={handleSignOut}
+            disabled={busy}
+          >
+            Sign out
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}

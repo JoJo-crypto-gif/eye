@@ -159,23 +159,47 @@ describe('Step 2 auth crypto, TOTP, CSRF token, and email primitives', () => {
       }),
     ).toThrow(/prohibited in production/i);
 
-    const devEmail = createDevCaptureEmailService({
+    const testLogs: string[] = [];
+    const testEmail = createDevCaptureEmailService({
       nodeEnv: 'test',
       from: 'no-reply@eye-clinic.local',
+      logToConsole: (line) => testLogs.push(line),
+    });
+
+    await testEmail.send({
+      to: 'staff@clinic.example',
+      subject: 'Set your password',
+      text: 'One-time link: http://localhost:5173/reset-password?token=test-only',
+      category: 'set_password',
+    });
+
+    expect(testEmail.getCaptured()).toHaveLength(1);
+    expect(testEmail.getCaptured()[0]).toMatchObject({
+      from: 'no-reply@eye-clinic.local',
+      to: 'staff@clinic.example',
+      category: 'set_password',
+    });
+    // Must stay silent in test mode (prints to console in development only)
+    expect(testLogs).toHaveLength(0);
+
+    const devLogs: string[] = [];
+    const devEmail = createDevCaptureEmailService({
+      nodeEnv: 'development',
+      from: 'no-reply@eye-clinic.local',
+      logToConsole: (line) => devLogs.push(line),
     });
 
     await devEmail.send({
-      to: 'staff@clinic.example',
-      subject: 'Set your password',
-      text: 'One-time link here',
-      category: 'set_password',
+      to: 'doctor@clinic.example',
+      subject: 'Reset your Eye Clinic ERP password',
+      text: 'Use this link: http://localhost:5173/reset-password?token=dev-token-123',
+      category: 'password_reset',
     });
 
     expect(devEmail.getCaptured()).toHaveLength(1);
-    expect(devEmail.getCaptured()[0]).toMatchObject({
-      from: 'no-reply@eye-clinic.local',
-      to: 'staff@clinic.example',
-      category: 'set_password',
-    });
+    expect(devLogs).toHaveLength(1);
+    expect(devLogs[0]).toContain('doctor@clinic.example');
+    expect(devLogs[0]).toContain('password_reset');
+    expect(devLogs[0]).toContain('http://localhost:5173/reset-password?token=dev-token-123');
   });
 });

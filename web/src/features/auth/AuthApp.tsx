@@ -1,0 +1,214 @@
+import type { AuthMeResponse, HealthResponse } from '@eye-clinic/shared';
+import { useCallback, useEffect, useState } from 'react';
+import { fetchAuthMe } from '../../api/auth.js';
+import { clearCsrfToken, fetchHealth } from '../../api/client.js';
+import { AccountSecurityPage } from './pages/AccountSecurityPage.js';
+import { ConfirmEmailPage } from './pages/ConfirmEmailPage.js';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage.js';
+import { LoginPage } from './pages/LoginPage.js';
+import { MfaChallengePage } from './pages/MfaChallengePage.js';
+import { MfaSetupPage } from './pages/MfaSetupPage.js';
+import { ResetPasswordPage } from './pages/ResetPasswordPage.js';
+
+type RouteLocation = {
+  pathname: string;
+  tokenParam: string;
+};
+
+type SessionState =
+  | { kind: 'loading' }
+  | { kind: 'anonymous' }
+  | { kind: 'authenticated'; me: AuthMeResponse }
+  | { kind: 'error'; message: string };
+
+type HealthState =
+  | { kind: 'loading' }
+  | { kind: 'ok'; data: HealthResponse }
+  | { kind: 'error'; message: string };
+
+function readLocation(): RouteLocation {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    pathname: window.location.pathname,
+    tokenParam: params.get('token') ?? '',
+  };
+}
+
+export function AuthApp() {
+  const [route, setRoute] = useState<RouteLocation>(() => readLocation());
+  const [session, setSession] = useState<SessionState>({ kind: 'loading' });
+  const [health, setHealth] = useState<HealthState>({ kind: 'loading' });
+
+  const navigate = useCallback((nextPath: string) => {
+    if (window.location.pathname !== nextPath || window.location.search.length > 0) {
+      window.history.pushState(null, '', nextPath);
+    }
+    setRoute({ pathname: nextPath, tokenParam: '' });
+  }, []);
+
+  const refreshSession = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const me = await fetchAuthMe({ signal });
+      if (signal?.aborted) return;
+      if (me) {
+        setSession({ kind: 'authenticated', me });
+      } else {
+        setSession({ kind: 'anonymous' });
+      }
+    } catch (error: unknown) {
+      if (signal?.aborted) return;
+      const message =
+        error instanceof Error ? error.message : 'Unable to reach authentication server.';
+      setSession({ kind: 'error', message });
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setRoute(readLocation());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshSession(controller.signal);
+
+    fetchHealth({ signal: controller.signal })
+      .then((data) => setHealth({ kind: 'ok', data }))
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        const message = error instanceof Error ? error.message : 'Unable to reach API';
+        setHealth({ kind: 'error', message });
+      });
+
+    return () => controller.abort();
+  }, [refreshSession]);
+
+  // Token-link routes work regardless of whether a user already has a session.
+  if (route.pathname === '/reset-password' || route.pathname === '/set-password') {
+    return (
+      <ResetPasswordPage
+        isSetPasswordFlow={route.pathname === '/set-password'}
+        initialToken={route.tokenParam}
+        onNavigate={navigate}
+        onSessionCleared={() => {
+          clearCsrfToken();
+          setSession({ kind: 'anonymous' });
+        }}
+      />
+    );
+  }
+
+  if (route.pathname === '/confirm-email') {
+    return (
+      <ConfirmEmailPage
+        initialToken={route.tokenParam}
+        isSignedIn={session.kind === 'authenticated' && session.me.mfaStatus === 'verified'}
+        onEmailConfirmed={async () => {
+          await refreshSession();
+        }}
+        onNavigate={navigate}
+      />
+    );
+  }
+
+  if (session.kind === 'loading') {
+    return (
+      <main className="auth-page">
+        <section className="auth-card" aria-busy="true">
+          <h1>Eye Clinic ERP</h1>
+          <p className="auth-subtitle" role="status" aria-live="polite">
+            Checking session…
+          </p>
+        </section>
+      </main>
+    );
+  }
+
+  if (session.kind === 'error') {
+    return (
+      <main className="auth-page">
+        <section className="auth-card">
+          <h1>Eye Clinic ERP</h1>
+          <div className="alert alert--error" role="alert">
+            Unable to connect to the clinic server: {session.message}
+          </div>
+          <button
+            type="button"
+            className="btn btn--primary btn--full t-press t-focus-ring"
+            onClick={() => {
+              setSession({ kind: 'loading' });
+              void refreshSession();
+            }}
+          >
+            Retry connection
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  if (session.kind === 'authenticated') {
+    if (session.me.mfaStatus === 'pending_challenge') {
+      return (
+        <MfaChallengePage
+          me={session.me}
+          onVerified={async () => {
+            await refreshSession();
+            navigate('/account');
+          }}
+          onSignedOut={() => {
+            clearCsrfToken();
+            setSession({ kind: 'anonymous' });
+            navigate('/login');
+          }}
+        />
+      );
+    }
+
+    if (session.me.mfaStatus === 'pending_setup') {
+      return (
+        <MfaSetupPage
+          me={session.me}
+          onEnrolled={async () => {
+            await refreshSession();
+            navigate('/account');
+          }}
+          onSignedOut={() => {
+            clearCsrfToken();
+            setSession({ kind: 'anonymous' });
+            navigate('/login');
+          }}
+        />
+      );
+    }
+
+    return (
+      <AccountSecurityPage
+        me={session.me}
+        health={health}
+        onRefreshMe={async () => {
+          await refreshSession();
+        }}
+        onSignedOut={() => {
+          clearCsrfToken();
+          setSession({ kind: 'anonymous' });
+          navigate('/login');
+        }}
+      />
+    );
+  }
+
+  if (route.pathname === '/forgot-password') {
+    return <ForgotPasswordPage onNavigate={navigate} />;
+  }
+
+  return (
+    <LoginPage
+      onAuthenticated={async () => {
+        await refreshSession();
+      }}
+      onNavigate={navigate}
+    />
+  );
+}
