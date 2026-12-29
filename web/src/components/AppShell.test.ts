@@ -4,9 +4,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, clearCsrfToken, getCsrfToken, setCsrfToken } from '../api/client.js';
 import { AccountSecurityPage } from '../features/auth/pages/AccountSecurityPage.js';
+import { LoginPage } from '../features/auth/pages/LoginPage.js';
 import { performSignOut } from '../features/auth/sign-out.js';
 import { DashboardPage } from '../features/dashboard/DashboardPage.js';
-import { AppShell } from './AppShell.js';
+import { APP_NAV_ITEMS, AppShell } from './AppShell.js';
 
 const sampleAdminMe: AuthMeResponse = {
   authenticated: true,
@@ -131,6 +132,29 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(html).toContain('Welcome back');
     expect(html).toContain('admin@clinic.example');
     expect(html).toContain('Sign out');
+    expect(html).toContain('Jump to a page…');
+    expect(html).not.toContain('Search pages, branches, settings');
+    expect(html).not.toContain('Argon2id');
+    expect(html).not.toContain('Phase 3');
+    expect(html).not.toContain('Session policy');
+
+    // Account is personal (footer), never nested under HR & Access
+    const accountNav = APP_NAV_ITEMS.find((item) => item.path === '/account');
+    expect(accountNav?.group).toBe('footer');
+    const hrNavPaths = APP_NAV_ITEMS.filter((item) => item.group === 'hr').map((item) => item.path);
+    expect(hrNavPaths).not.toContain('/account');
+
+    // Login screen only claims shipped capabilities
+    const loginHtml = renderToStaticMarkup(
+      createElement(LoginPage, {
+        onAuthenticated: async () => {},
+        onNavigate: () => {},
+      }),
+    );
+    expect(loginHtml).toContain('Branches');
+    expect(loginHtml).not.toContain('audit trails today');
+    expect(loginHtml).not.toContain('>Staff<');
+    expect(loginHtml).not.toContain('>Roles<');
   });
 
   it('shows Branches nav link only when user has platform.branches.read and displays branch names instead of IDs', () => {

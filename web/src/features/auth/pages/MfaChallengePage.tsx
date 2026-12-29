@@ -2,7 +2,6 @@ import type { AuthMeResponse } from '@eye-clinic/shared';
 import { useRef, useState } from 'react';
 import {
   getPasskeyMfaOptions,
-  logout,
   verifyMfaChallenge,
   verifyPasskeyMfa,
 } from '../../../api/auth.js';
@@ -12,6 +11,7 @@ import { readMotionTokenMs } from '../../../styles/motion-utils.js';
 import { AuthLayout } from '../components/AuthLayout.js';
 import { SlidingTabs } from '../components/SlidingTabs.js';
 import { formatAuthError } from '../errors.js';
+import { performSignOut } from '../sign-out.js';
 import {
   authenticateWithPasskeyCredential,
   formatWebAuthnError,
@@ -24,9 +24,40 @@ export type MfaChallengePageProps = {
   me: AuthMeResponse;
   onVerified: () => Promise<void>;
   onSignedOut: () => void;
+  /** Optional sign-out handler override (used by tests). */
+  logoutFn?: () => Promise<unknown>;
+  /** Initial error message (used by render tests). */
+  initialError?: string | null;
 };
 
-export function MfaChallengePage({ me, onVerified, onSignedOut }: MfaChallengePageProps) {
+export async function runMfaChallengeSignOut(params: {
+  logoutFn?: () => Promise<unknown>;
+  setBusy: (busy: boolean) => void;
+  setError: (message: string | null) => void;
+  onSignedOut: () => void;
+}): Promise<void> {
+  const { logoutFn, setBusy, setError, onSignedOut } = params;
+  setBusy(true);
+  setError(null);
+  try {
+    const result = await performSignOut({ logoutFn });
+    if (result.signedOut) {
+      onSignedOut();
+    } else {
+      setError(result.errorMessage);
+    }
+  } finally {
+    setBusy(false);
+  }
+}
+
+export function MfaChallengePage({
+  me,
+  onVerified,
+  onSignedOut,
+  logoutFn,
+  initialError = null,
+}: MfaChallengePageProps) {
   const canUsePasskey = me.mfa.passkeyCount > 0 && isWebAuthnSupported();
   const options: Array<{ value: ChallengeMethod; label: string }> = [];
   if (me.mfa.totpEnabled) options.push({ value: 'totp', label: 'Authenticator app' });
@@ -36,7 +67,7 @@ export function MfaChallengePage({ me, onVerified, onSignedOut }: MfaChallengePa
   const [method, setMethod] = useState<ChallengeMethod>(options[0]?.value ?? 'recovery_code');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const inputBoxRef = useRef<HTMLDivElement | null>(null);
 
   function triggerShake() {
@@ -89,12 +120,12 @@ export function MfaChallengePage({ me, onVerified, onSignedOut }: MfaChallengePa
   }
 
   async function handleSignOut() {
-    setBusy(true);
-    try {
-      await logout();
-    } finally {
-      onSignedOut();
-    }
+    await runMfaChallengeSignOut({
+      logoutFn,
+      setBusy,
+      setError,
+      onSignedOut,
+    });
   }
 
   return (

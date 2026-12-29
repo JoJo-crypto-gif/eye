@@ -27,7 +27,7 @@ export type AppNavItem = {
 export const APP_NAV_ITEMS: readonly AppNavItem[] = [
   { path: '/', label: 'Dashboard', icon: 'dashboard', group: 'top' },
   { path: '/branches', label: 'Branches', icon: 'branches', group: 'hr' },
-  { path: '/account', label: 'Account', icon: 'account', group: 'hr' },
+  { path: '/account', label: 'Account', icon: 'account', group: 'footer' },
   { path: '/settings', label: 'Settings', icon: 'settings', group: 'footer' },
 ];
 
@@ -797,7 +797,7 @@ export function AppShell({
                 <circle cx="9" cy="9" r="5.75" />
                 <path d="M13.5 13.5 17 17" />
               </svg>
-              <span>Search pages, branches, settings…</span>
+              <span>Jump to a page…</span>
               <kbd className="topbar-search-kbd">⌘K</kbd>
             </button>
           </div>

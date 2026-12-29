@@ -9,61 +9,37 @@ export type DashboardPageProps = {
   onNavigate: (path: string) => void;
 };
 
-const ROLLOUT_STEPS = [
-  {
-    name: 'Foundation & Authentication',
-    detail: 'Argon2id sessions, TOTP, passkeys, recovery codes, CSRF protection',
-    progress: 100,
-    status: 'Available',
-    state: 'ok' as const,
-  },
-  {
-    name: 'Branches',
-    detail: 'Clinic branch directory, address & phone details, active status guards',
-    progress: 100,
-    status: 'Available',
-    state: 'ok' as const,
-  },
-  {
-    name: 'Staff Directory & Invites',
-    detail: 'Steps 3–4 & 6 · Branch-scoped records, optional emailed logins, deactivation',
-    progress: 25,
-    status: 'Next',
-    state: 'info' as const,
-  },
-  {
-    name: 'Roles & Access',
-    detail: 'Step 5 · Role definitions, per-role MFA requirements & branch assignments',
-    progress: 10,
-    status: 'Planned',
-    state: 'neutral' as const,
-  },
-  {
-    name: 'Audit Log',
-    detail: 'Step 7 · Read-only, branch-filtered security & HR trail',
-    progress: 10,
-    status: 'Planned',
-    state: 'neutral' as const,
-  },
-] as const;
+function summarizeBranchAccess(me: AuthMeResponse): string {
+  if (me.assignments.length === 0) {
+    return 'Personal account access only';
+  }
+  if (me.assignments.some((assignment) => assignment.branchId === null)) {
+    return 'Includes all clinic branches';
+  }
+  const branchNames = new Set(
+    me.assignments.map((assignment) => formatAssignmentBranch(assignment)),
+  );
+  if (branchNames.size === 1) {
+    return [...branchNames][0] ?? 'Assigned clinic branch';
+  }
+  return `${branchNames.size} clinic branches`;
+}
 
 export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
   const hasAnyMfa = me.mfa.totpEnabled || me.mfa.passkeyCount > 0;
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
   const factorCount = (me.mfa.totpEnabled ? 1 : 0) + me.mfa.passkeyCount;
 
-  const uniquePermissions = new Set<string>();
-  for (const assignment of me.assignments) {
-    for (const perm of assignment.permissions) {
-      uniquePermissions.add(perm);
-    }
-  }
+  const mfaDetail = [
+    me.mfa.totpEnabled ? 'Authenticator app active' : 'No authenticator app',
+    `${me.mfa.passkeyCount} passkey${me.mfa.passkeyCount === 1 ? '' : 's'}`,
+  ].join(' · ');
 
   return (
     <div className="dashboard-stack">
       <PageHeader
         title="Welcome back"
-        description={`Signed in as ${me.user.email} — daily snapshot of access scope, MFA security, and system health.`}
+        description={`Signed in as ${me.user.email}.`}
         actions={
           <>
             {canReadBranches ? (
@@ -102,18 +78,21 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
               className="btn btn--primary btn--sm t-press t-focus-ring"
               onClick={() => onNavigate('/account')}
             >
-              <span>Manage account &amp; security</span>
+              <span>Account &amp; Security</span>
             </button>
           </>
         }
       />
 
-      {/* 4-Column Executive KPI Strip */}
-      <div className="kpi-grid" aria-label="Workspace overview metrics">
+      {/* Real-Data Staff Summary Strip */}
+      <div className="kpi-grid kpi-grid--3" aria-label="Account and workspace summary">
         <article className="kpi-card">
           <div className="kpi-card-top">
-            <span className="kpi-label">MFA factors</span>
-            <span className={`kpi-icon ${hasAnyMfa ? 'kpi-icon--ok' : 'kpi-icon--warn'}`} aria-hidden="true">
+            <span className="kpi-label">Two-step verification</span>
+            <span
+              className={`kpi-icon ${hasAnyMfa ? 'kpi-icon--ok' : 'kpi-icon--warn'}`}
+              aria-hidden="true"
+            >
               <svg
                 width="16"
                 height="16"
@@ -129,16 +108,13 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
               </svg>
             </span>
           </div>
-          <p className="kpi-value">{factorCount}</p>
-          <p className="kpi-meta">
-            {me.mfa.totpEnabled ? 'Authenticator active' : 'No authenticator'} · {me.mfa.passkeyCount}{' '}
-            passkey{me.mfa.passkeyCount === 1 ? '' : 's'}
-          </p>
+          <p className="kpi-value">{hasAnyMfa ? 'Protected' : 'Not set up'}</p>
+          <p className="kpi-meta">{mfaDetail}</p>
         </article>
 
         <article className="kpi-card">
           <div className="kpi-card-top">
-            <span className="kpi-label">Assigned roles</span>
+            <span className="kpi-label">Your clinic access</span>
             <span className="kpi-icon kpi-icon--brand" aria-hidden="true">
               <svg
                 width="16"
@@ -157,16 +133,17 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
               </svg>
             </span>
           </div>
-          <p className="kpi-value">{me.assignments.length}</p>
-          <p className="kpi-meta">
-            {uniquePermissions.size} distinct permission{uniquePermissions.size === 1 ? '' : 's'}{' '}
-            in scope
+          <p className="kpi-value">
+            {me.assignments.length === 0
+              ? 'Personal'
+              : `${me.assignments.length} role${me.assignments.length === 1 ? '' : 's'}`}
           </p>
+          <p className="kpi-meta">{summarizeBranchAccess(me)}</p>
         </article>
 
         <article className="kpi-card">
           <div className="kpi-card-top">
-            <span className="kpi-label">System status</span>
+            <span className="kpi-label">Clinic system</span>
             <span
               className={`kpi-icon ${health.kind === 'ok' ? 'kpi-icon--ok' : health.kind === 'error' ? 'kpi-icon--error' : ''}`}
               aria-hidden="true"
@@ -187,77 +164,56 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
           </div>
           <p className="kpi-value">
             {health.kind === 'ok'
-              ? 'Operational'
+              ? 'Online'
               : health.kind === 'error'
                 ? 'Offline'
                 : 'Checking'}
           </p>
           <p className="kpi-meta">
             {health.kind === 'ok'
-              ? `Eye Clinic API · PostgreSQL ${health.data.database.toUpperCase()}`
+              ? 'Connected and ready'
               : health.kind === 'error'
                 ? health.message
-                : 'Verifying API connectivity…'}
+                : 'Checking connection…'}
           </p>
-        </article>
-
-        <article className="kpi-card">
-          <div className="kpi-card-top">
-            <span className="kpi-label">Session policy</span>
-            <span className="kpi-icon" aria-hidden="true">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 20 20"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="10" cy="10" r="7.25" />
-                <path d="M10 6v4l2.75 1.75" />
-              </svg>
-            </span>
-          </div>
-          <p className="kpi-value">12h / 30m</p>
-          <p className="kpi-meta">Max lifetime · idle timeout · 5m re-auth</p>
         </article>
       </div>
 
-      {/* 2-Column Operational Panels */}
+      {/* 2-Column Staff Overview Panels */}
       <div className="panel-grid">
         <section className="security-card" aria-labelledby="dashboard-access-heading">
           <div className="security-card-header">
             <div className="security-card-title-group">
-              <h2 id="dashboard-access-heading">Your access &amp; branch scope</h2>
+              <h2 id="dashboard-access-heading">Your roles &amp; branches</h2>
               <p className="security-card-sub">
-                Roles and clinic branches enforced on every server request
+                Clinic locations and access assigned to your account
               </p>
             </div>
-            <button
-              type="button"
-              className="panel-link t-learn t-focus-ring"
-              onClick={() => onNavigate('/account')}
-            >
-              <span>Open account</span>
-              <span className="t-learn-chevron" aria-hidden="true">
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M3 8h9" />
-                  <path className="t-learn-arm t-learn-arm-top" d="M8.5 4.5 12 8" />
-                  <path className="t-learn-arm t-learn-arm-bot" d="M12 8 8.5 11.5" />
-                </svg>
-              </span>
-            </button>
+            {canReadBranches ? (
+              <button
+                type="button"
+                className="panel-link t-learn t-focus-ring"
+                onClick={() => onNavigate('/branches')}
+              >
+                <span>View branches</span>
+                <span className="t-learn-chevron" aria-hidden="true">
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M3 8h9" />
+                    <path className="t-learn-arm t-learn-arm-top" d="M8.5 4.5 12 8" />
+                    <path className="t-learn-arm t-learn-arm-bot" d="M12 8 8.5 11.5" />
+                  </svg>
+                </span>
+              </button>
+            ) : null}
           </div>
 
           {me.assignments.length > 0 ? (
@@ -273,15 +229,15 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
                   <span
                     className={`role-chip${assignment.branchId === null ? ' role-chip--brand' : ''}`}
                   >
-                    {assignment.branchId === null ? 'Global' : 'Branch'}
+                    {assignment.branchId === null ? 'All branches' : 'Branch'}
                   </span>
                 </li>
               ))}
             </ul>
           ) : (
             <div className="status-inset">
-              No administrative roles are currently assigned to your account. You have access to
-              your own Account &amp; Security settings.
+              No administrative roles are assigned to your account. You can still manage your own
+              Account &amp; Security settings.
             </div>
           )}
         </section>
@@ -289,9 +245,9 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
         <section className="security-card" aria-labelledby="dashboard-security-heading">
           <div className="security-card-header">
             <div className="security-card-title-group">
-              <h2 id="dashboard-security-heading">Security &amp; MFA checks</h2>
+              <h2 id="dashboard-security-heading">Account security</h2>
               <p className="security-card-sub">
-                Multi-factor readiness and step-up verification status
+                Password, authenticator app, passkeys, and recovery codes
               </p>
             </div>
             <button
@@ -299,7 +255,7 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
               className="panel-link t-learn t-focus-ring"
               onClick={() => onNavigate('/account')}
             >
-              <span>Manage MFA</span>
+              <span>Manage security</span>
               <span className="t-learn-chevron" aria-hidden="true">
                 <svg
                   width="14"
@@ -346,47 +302,10 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
             </svg>
             <span>
               {hasAnyMfa
-                ? `MFA protected with ${factorCount} enrolled factor${factorCount === 1 ? '' : 's'}${me.mfa.mfaRequiredByRole ? ' (required by role)' : ''}.`
-                : 'Multi-factor authentication is not yet enabled. Enrol an authenticator app or passkey in Account & Security.'}
+                ? `Two-step verification is active (${factorCount} enrolled factor${factorCount === 1 ? '' : 's'}${me.mfa.mfaRequiredByRole ? ', required by your role' : ''}).`
+                : 'Two-step verification is not yet enabled. Add an authenticator app or passkey in Account & Security.'}
             </span>
           </div>
-        </section>
-
-        {/* Bottom Rollout Progress Panel */}
-        <section className="security-card panel-full" aria-labelledby="dashboard-roadmap-heading">
-          <div className="security-card-header">
-            <div className="security-card-title-group">
-              <h2 id="dashboard-roadmap-heading">HR &amp; Access module rollout</h2>
-              <p className="security-card-sub">
-                Navigation entries appear in the sidebar automatically as each Phase 3 step ships
-              </p>
-            </div>
-            <span className="status-badge" data-state="info">
-              Phase 3 in progress
-            </span>
-          </div>
-
-          <ul className="progress-list">
-            {ROLLOUT_STEPS.map((step) => (
-              <li key={step.name} className="progress-row">
-                <div className="progress-row-info">
-                  <div className="progress-row-title">{step.name}</div>
-                  <div className="progress-row-meta">{step.detail}</div>
-                </div>
-                <div className="progress-row-meter">
-                  <span className="status-badge" data-state={step.state}>
-                    {step.status}
-                  </span>
-                  <div className="progress-track" aria-hidden="true">
-                    <div
-                      className={`progress-fill${step.progress === 100 ? ' progress-fill--done' : ''}`}
-                      style={{ width: `${step.progress}%` }}
-                    />
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
         </section>
       </div>
     </div>

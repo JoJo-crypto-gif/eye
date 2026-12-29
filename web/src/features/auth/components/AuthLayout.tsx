@@ -8,7 +8,7 @@ export type AuthLayoutProps = {
   children: ReactNode;
 };
 
-const CAPABILITIES = ['Branches', 'Staff', 'Roles', 'MFA', 'Passkeys', 'Audit'] as const;
+const CAPABILITIES = ['Branches', 'Account security', 'Authenticator app', 'Passkeys'] as const;
 
 /**
  * Split-screen executive authentication layout:
@@ -27,13 +27,13 @@ export function AuthLayout({ labelledBy, wide = false, busy = false, children }:
 
         <div className="auth-brand-hero">
           <h2 className="auth-brand-headline">
-            One platform for your clinic branches, staff and access.
+            Central workspace for your clinic branches and account access.
           </h2>
           <p className="auth-brand-lead">
-            Manage branches, staff access, multi-factor security and audit trails today. Expand
-            into leave, licences and clinical operations tomorrow — without changing tools.
+            View and manage clinic branches, sign-in credentials, authenticator apps, and passkeys
+            from one secure workspace.
           </p>
-          <ul className="auth-capability-grid" aria-label="Core platform capabilities">
+          <ul className="auth-capability-grid" aria-label="Available workspace features">
             {CAPABILITIES.map((item) => (
               <li key={item} className="auth-capability-item">
                 {item}

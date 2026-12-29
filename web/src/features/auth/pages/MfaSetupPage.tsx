@@ -1,26 +1,59 @@
 import type { AuthMeResponse } from '@eye-clinic/shared';
 import { useState } from 'react';
-import { logout } from '../../../api/auth.js';
+import { AlertBanner } from '../../../components/AlertBanner.js';
 import { AuthLayout } from '../components/AuthLayout.js';
 import { MfaSetupFlow } from '../components/MfaSetupFlow.js';
+import { performSignOut } from '../sign-out.js';
 
 export type MfaSetupPageProps = {
   me: AuthMeResponse;
   onEnrolled: () => Promise<void>;
   onSignedOut: () => void;
+  /** Optional sign-out handler override (used by tests). */
+  logoutFn?: () => Promise<unknown>;
+  /** Initial sign-out error message (used by render tests). */
+  initialSignOutError?: string | null;
 };
 
-export function MfaSetupPage({ me, onEnrolled, onSignedOut }: MfaSetupPageProps) {
+export async function runMfaSetupSignOut(params: {
+  logoutFn?: () => Promise<unknown>;
+  setSigningOut: (signingOut: boolean) => void;
+  setSignOutError: (message: string | null) => void;
+  onSignedOut: () => void;
+}): Promise<void> {
+  const { logoutFn, setSigningOut, setSignOutError, onSignedOut } = params;
+  setSigningOut(true);
+  setSignOutError(null);
+  try {
+    const result = await performSignOut({ logoutFn });
+    if (result.signedOut) {
+      onSignedOut();
+    } else {
+      setSignOutError(result.errorMessage);
+    }
+  } finally {
+    setSigningOut(false);
+  }
+}
+
+export function MfaSetupPage({
+  me,
+  onEnrolled,
+  onSignedOut,
+  logoutFn,
+  initialSignOutError = null,
+}: MfaSetupPageProps) {
   const [signingOut, setSigningOut] = useState(false);
   const [enrolled, setEnrolled] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(initialSignOutError);
 
   async function handleSignOut() {
-    setSigningOut(true);
-    try {
-      await logout();
-    } finally {
-      onSignedOut();
-    }
+    await runMfaSetupSignOut({
+      logoutFn,
+      setSigningOut,
+      setSignOutError,
+      onSignedOut,
+    });
   }
 
   return (
@@ -31,6 +64,12 @@ export function MfaSetupPage({ me, onEnrolled, onSignedOut }: MfaSetupPageProps)
         an authenticator app or passkey to continue. Completing enrolment signs out any other open
         sessions on your account.
       </p>
+
+      {signOutError ? (
+        <AlertBanner kind="error" onDismiss={() => setSignOutError(null)}>
+          {signOutError}
+        </AlertBanner>
+      ) : null}
 
       <MfaSetupFlow
         mode="pending_setup"
