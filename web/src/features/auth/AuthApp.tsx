@@ -246,7 +246,7 @@ export function AuthApp() {
         ) : activeRoute === '/branches' ? (
           <BranchesPage me={session.me} onNavigate={navigate} />
         ) : activeRoute === '/settings' ? (
-          <SettingsPage />
+          <SettingsPage me={session.me} onNavigate={navigate} />
         ) : (
           <DashboardPage me={session.me} health={health} onNavigate={navigate} />
         )}

@@ -38,7 +38,7 @@ All colours are defined in one place: [`web/src/styles/tokens.css`](../web/src/s
 
 ## 2. Typography, Sizing & Spacing
 
-- **Font stack:** Zero-external-request system sans (`system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`) for speed and clinic-network privacy; system monospace (`ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`) for OTP codes, TOTP setup secrets, branch codes, and recovery codes.
+- **Font stack:** Self-hosted **Outfit** variable sans (`web/src/styles/fonts/outfit-latin*.woff2`, weights `400–700`, zero external CDN requests, clinic-LAN/offline safe) with system fallback (`'Outfit', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`); system monospace (`ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`) for OTP codes, TOTP setup secrets, branch codes, and recovery codes.
 - **Type scale:** `--text-xs` (`0.75rem`), `--text-sm` (`0.8125rem`), `--text-base` (`0.9375rem`), `--text-md` (`1rem`), `--text-lg` (`1.125rem`), `--text-xl` (`1.25rem`), `--text-2xl` (`1.5rem`).
 - **Numerals & prose:** Apply `font-variant-numeric: tabular-nums` to counts, pagination totals, timestamps, codes, and table numbers. Keep descriptive prose readable (`max-width: 65ch`).
 - **Radii & elevation:** Sharp architectural geometry by default (`--radius-xs: 2px`, `--radius-sm: 3px`, `--radius-md: 4px`, `--radius-lg: 4px`), configurable in `/settings` (`Sharp` / `Subtle` / `Rounded`). Declare elevation once: crisp `1px solid var(--border)` hairline borders on cards and panels (no shadow clutter), reserving soft shadows strictly for floating dropdowns and `<dialog>` modals. Never add one-sided accent border stripes or uppercase eyebrow kickers above headings.
@@ -124,17 +124,12 @@ All motion tokens and recipes live in [`web/src/styles/transitions.css`](../web/
 
 ---
 
-## 9. Display & Accessibility Settings (`/settings`)
+## 9. Settings (`/settings`)
 
-Every authenticated user has access to **Settings** (`/settings`) in the sidebar, topbar, and mobile drawer to configure:
-- **Appearance:** Light (default) / Dark / System (`data-theme`)
-- **Corner style:** Sharp (default) / Subtle / Rounded (`data-radius`)
-- **Contrast:** Standard / High contrast (`data-contrast`, also supports OS `prefers-contrast: more` when on default)
-- **Motion:** System / Off (full animations) / On (reduced motion) (`data-motion`)
-- **Text & control size:** Compact / Default / Large (`data-size`)
-- **Layout density:** Comfortable / Compact (`data-density`)
-- **Workspace width:** Full / Boxed (`data-layout-width`)
-- **Always underline navigation links:** On / Off (`data-underline-links`)
+Every authenticated user has access to **Settings** (`/settings`) in the sidebar, topbar, and mobile drawer, organized into three clear category sections via a sticky left navigation rail (horizontal category tabs on mobile):
+- **Appearance:** Visual Light (default) / Dark / System theme option cards (`data-theme`), Corner style (`Sharp` / `Subtle` / `Rounded`, `data-radius`), Layout density (`Comfortable` / `Compact`, `data-density`), Workspace width (`Full` / `Boxed`, `data-layout-width`), and Live preview.
+- **Accessibility:** High contrast (`data-contrast`, also supports OS `prefers-contrast: more`), Text & control size (`Compact` / `Default` / `Large`, `data-size`), Always underline navigation links (`data-underline-links`), Reduced motion (`System` / `Off` / `On`, `data-motion`), and Live preview.
+- **Account:** Read-only overview of work email, server-enforced role & branch scopes, MFA factor status, and session timeout policy (`12h / 30m / 5m`), with direct links to `/account`.
 
 **Security boundary:** Display settings store **only** those non-sensitive enum values, validated against strict allowlists in `web/src/features/settings/preferences.ts` using IndexedDB with an in-memory fallback (never `localStorage` or `sessionStorage`, and never any auth, session, CSRF, or user PII).
 

@@ -627,6 +627,7 @@ dialog.t-modal.is-closing::backdrop {
   height: calc(100% - 4px);
   width: 0;
   background: var(--tabs-pill-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   box-shadow: var(--tabs-pill-shadow);
   transform: translateX(0);
@@ -1065,7 +1066,6 @@ dialog.t-modal.is-closing::backdrop {
   :root:not([data-motion='full']) .t-learn-arm,
   :root:not([data-motion='full']) dialog.t-modal::backdrop,
   :root:not([data-motion='full']) .t-toast,
-  :root:not([data-motion='full']) .t-tabs-pill,
   :root:not([data-motion='full']) .t-tab,
   :root:not([data-motion='full']) .t-check,
   :root:not([data-motion='full']) .t-check svg path,
@@ -1079,6 +1079,10 @@ dialog.t-modal.is-closing::backdrop {
     transition: none !important;
     filter: none !important;
     transform: none !important;
+  }
+  /* Keep .t-tabs-pill transform intact so active tab highlight stays positioned under reduced motion */
+  :root:not([data-motion='full']) .t-tabs-pill {
+    transition: none !important;
   }
   :root:not([data-motion='full']) .t-toggle-thumb,
   :root:not([data-motion='full']) .t-skel-skeleton.is-pulsing .t-skel-bar,
@@ -1133,7 +1137,6 @@ dialog.t-modal.is-closing::backdrop {
 :root[data-motion='reduced'] .t-learn-arm,
 :root[data-motion='reduced'] dialog.t-modal::backdrop,
 :root[data-motion='reduced'] .t-toast,
-:root[data-motion='reduced'] .t-tabs-pill,
 :root[data-motion='reduced'] .t-tab,
 :root[data-motion='reduced'] .t-check,
 :root[data-motion='reduced'] .t-check svg path,
@@ -1147,6 +1150,10 @@ dialog.t-modal.is-closing::backdrop {
   transition: none !important;
   filter: none !important;
   transform: none !important;
+}
+/* Keep .t-tabs-pill transform intact so active tab highlight stays positioned under reduced motion */
+:root[data-motion='reduced'] .t-tabs-pill {
+  transition: none !important;
 }
 :root[data-motion='reduced'] .t-toggle-thumb,
 :root[data-motion='reduced'] .t-skel-skeleton.is-pulsing .t-skel-bar,

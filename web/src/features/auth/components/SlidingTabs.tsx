@@ -13,8 +13,8 @@ export type SlidingTabsProps<TValue extends string> = {
 };
 
 /**
- * Transitions.dev `.t-tabs` segmented control with instant first-paint/resize positioning
- * (including font-size/density shifts via ResizeObserver) and keyboard arrow navigation.
+ * Transitions.dev `.t-tabs` segmented control with sub-pixel positioning,
+ * webfont/resize/display-scale sync, and keyboard arrow navigation.
  */
 export function SlidingTabs<TValue extends string>({
   ariaLabel,
@@ -28,20 +28,27 @@ export function SlidingTabs<TValue extends string>({
   const mountedRef = useRef(false);
 
   const movePill = useCallback((targetValue: TValue, animate: boolean) => {
+    const list = listRef.current;
     const pill = pillRef.current;
     const tab = tabRefs.current.get(targetValue);
-    if (!pill || !tab) return;
+    if (!list || !pill || !tab) return;
+
+    const listRect = list.getBoundingClientRect();
+    const tabRect = tab.getBoundingClientRect();
+    const borderLeft = parseFloat(window.getComputedStyle(list).borderLeftWidth) || 0;
+    const left = Math.max(0, tabRect.left - listRect.left - borderLeft);
+    const width = tabRect.width;
 
     if (!animate) {
       const prevTransition = pill.style.transition;
       pill.style.transition = 'none';
-      pill.style.transform = `translateX(${tab.offsetLeft}px)`;
-      pill.style.width = `${tab.offsetWidth}px`;
+      pill.style.transform = `translateX(${left}px)`;
+      pill.style.width = `${width}px`;
       void pill.offsetWidth;
       pill.style.transition = prevTransition;
     } else {
-      pill.style.transform = `translateX(${tab.offsetLeft}px)`;
-      pill.style.width = `${tab.offsetWidth}px`;
+      pill.style.transform = `translateX(${left}px)`;
+      pill.style.width = `${width}px`;
     }
   }, []);
 
@@ -51,19 +58,42 @@ export function SlidingTabs<TValue extends string>({
   }, [value, options.length, movePill]);
 
   useEffect(() => {
-    const onResize = () => movePill(value, false);
-    window.addEventListener('resize', onResize);
+    const syncInstant = () => movePill(value, false);
+    window.addEventListener('resize', syncInstant);
 
-    let observer: ResizeObserver | undefined;
+    let resizeObserver: ResizeObserver | undefined;
     const listEl = listRef.current;
     if (listEl && typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => movePill(value, false));
-      observer.observe(listEl);
+      resizeObserver = new ResizeObserver(syncInstant);
+      resizeObserver.observe(listEl);
+      for (const tabEl of tabRefs.current.values()) {
+        resizeObserver.observe(tabEl);
+      }
+    }
+
+    let attrObserver: MutationObserver | undefined;
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+      attrObserver = new MutationObserver(() => {
+        window.requestAnimationFrame(syncInstant);
+      });
+      attrObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-size', 'data-density', 'data-radius', 'data-contrast'],
+      });
+    }
+
+    let cancelled = false;
+    if (typeof document !== 'undefined' && 'fonts' in document && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) syncInstant();
+      });
     }
 
     return () => {
-      window.removeEventListener('resize', onResize);
-      observer?.disconnect();
+      cancelled = true;
+      window.removeEventListener('resize', syncInstant);
+      resizeObserver?.disconnect();
+      attrObserver?.disconnect();
     };
   }, [value, movePill]);
 

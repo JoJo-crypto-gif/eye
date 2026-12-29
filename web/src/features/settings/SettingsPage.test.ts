@@ -1,3 +1,4 @@
+import type { AuthMeResponse } from '@eye-clinic/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,6 +11,38 @@ import {
   setUiPreferences,
 } from './preferences.js';
 import { SettingsPage } from './SettingsPage.js';
+
+const MOCK_ME: AuthMeResponse = {
+  authenticated: true,
+  mfaStatus: 'verified',
+  user: {
+    id: '01950000-0000-7000-8000-000000000001',
+    email: 'admin@clinic.example',
+  },
+  assignments: [
+    {
+      roleId: '01950000-0000-7000-8000-000000000010',
+      roleSlug: 'admin',
+      branchId: null,
+      branchName: null,
+      permissions: ['platform.branches.read', 'platform.branches.manage'],
+    },
+    {
+      roleId: '01950000-0000-7000-8000-000000000011',
+      roleSlug: 'hr',
+      branchId: '01950000-0000-7000-8000-000000000101',
+      branchName: 'Main Eye Clinic',
+      permissions: ['hr.staff.read'],
+    },
+  ],
+  mfa: {
+    totpEnabled: true,
+    passkeyCount: 2,
+    mfaRequiredByRole: true,
+  },
+  reauthenticatedUntil: null,
+  csrfToken: 'test-csrf',
+};
 
 describe('UI display settings, preference sanitization, and motion duration parsing', () => {
   afterEach(() => {
@@ -75,22 +108,47 @@ describe('UI display settings, preference sanitization, and motion duration pars
     expect(getUiPreferences()).toEqual(DEFAULT_UI_PREFERENCES);
   });
 
-  it('renders accessible Settings controls for appearance, corner style, contrast, motion, sizing, and preview', () => {
-    const html = renderToStaticMarkup(createElement(SettingsPage));
+  it('renders separated Settings categories (Appearance, Accessibility, Account) with accessible option buttons', () => {
+    const appearanceHtml = renderToStaticMarkup(
+      createElement(SettingsPage, { me: MOCK_ME, initialSection: 'appearance' }),
+    );
+    expect(appearanceHtml).toContain('aria-label="Settings sections"');
+    expect(appearanceHtml).toContain('Appearance');
+    expect(appearanceHtml).toContain('Accessibility');
+    expect(appearanceHtml).toContain('Account');
+    expect(appearanceHtml).toContain('role="radiogroup"');
+    expect(appearanceHtml).toContain('aria-label="Appearance theme"');
+    expect(appearanceHtml).toContain('aria-label="Corner radius style"');
+    expect(appearanceHtml).toContain('Layout density');
+    expect(appearanceHtml).toContain('Workspace width');
+    expect(appearanceHtml).toContain('Live preview');
+    expect(appearanceHtml).toContain('Reset to defaults');
 
-    expect(html).toContain('Appearance &amp; contrast');
-    expect(html).toContain('aria-label="Appearance theme"');
-    expect(html).toContain('aria-label="Corner radius style"');
-    expect(html).toContain('role="switch"');
-    expect(html).toContain('High contrast');
-    expect(html).toContain('Always underline navigation links');
-    expect(html).toContain('Reduced motion');
-    expect(html).toContain('aria-label="Reduced motion preference"');
-    expect(html).toContain('Text &amp; control size');
-    expect(html).toContain('Layout density');
-    expect(html).toContain('Workspace width');
-    expect(html).toContain('Live preview');
-    expect(html).toContain('Reset to defaults');
+    const a11yHtml = renderToStaticMarkup(
+      createElement(SettingsPage, { me: MOCK_ME, initialSection: 'accessibility' }),
+    );
+    expect(a11yHtml).toContain('Accessibility &amp; readability');
+    expect(a11yHtml).toContain('role="switch"');
+    expect(a11yHtml).toContain('High contrast');
+    expect(a11yHtml).toContain('Always underline navigation links');
+    expect(a11yHtml).toContain('Reduced motion');
+    expect(a11yHtml).toContain('aria-label="Reduced motion preference"');
+    expect(a11yHtml).toContain('Text &amp; control size');
+
+    const accountHtml = renderToStaticMarkup(
+      createElement(SettingsPage, {
+        me: MOCK_ME,
+        initialSection: 'account',
+        onNavigate: () => {},
+      }),
+    );
+    expect(accountHtml).toContain('Account &amp; access');
+    expect(accountHtml).toContain('admin@clinic.example');
+    expect(accountHtml).toContain('admin · All branches');
+    expect(accountHtml).toContain('hr · Main Eye Clinic');
+    expect(accountHtml).toContain('Authenticator app active · 2 passkeys');
+    expect(accountHtml).toContain('Session policy');
+    expect(accountHtml).toContain('Manage account &amp; security');
   });
 
   it('parses both millisecond and minified second CSS duration tokens accurately', () => {
