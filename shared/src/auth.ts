@@ -105,3 +105,94 @@ export const okMessageResponseSchema = z.object({
   message: z.string(),
 });
 export type OkMessageResponse = z.infer<typeof okMessageResponseSchema>;
+
+export const totpSetupResponseSchema = z.object({
+  secret: z.string().min(1),
+  otpauthUri: z.string().min(1),
+});
+export type TotpSetupResponse = z.infer<typeof totpSetupResponseSchema>;
+
+export const totpConfirmRequestSchema = z.object({
+  code: z.string().trim().min(6).max(12),
+});
+export type TotpConfirmRequest = z.infer<typeof totpConfirmRequestSchema>;
+
+export const totpConfirmResponseSchema = z.object({
+  enabled: z.literal(true),
+  recoveryCodes: z.array(z.string()).nullable(),
+  csrfToken: z.string().min(1).optional(),
+});
+export type TotpConfirmResponse = z.infer<typeof totpConfirmResponseSchema>;
+
+export const recoveryCodesStatusResponseSchema = z.object({
+  remainingCount: z.number().int().min(0),
+});
+export type RecoveryCodesStatusResponse = z.infer<typeof recoveryCodesStatusResponseSchema>;
+
+export const recoveryCodesRegenerateResponseSchema = z.object({
+  recoveryCodes: z.array(z.string()),
+});
+export type RecoveryCodesRegenerateResponse = z.infer<
+  typeof recoveryCodesRegenerateResponseSchema
+>;
+
+export const mfaVerifyRequestSchema = z.discriminatedUnion('method', [
+  z.object({
+    method: z.literal('totp'),
+    code: z.string().trim().min(6).max(12),
+  }),
+  z.object({
+    method: z.literal('recovery_code'),
+    code: z.string().trim().min(16).max(32),
+  }),
+]);
+export type MfaVerifyRequest = z.infer<typeof mfaVerifyRequestSchema>;
+
+export const passkeySummarySchema = z.object({
+  id: z.string().uuid(),
+  label: z.string(),
+  deviceType: z.enum(['singleDevice', 'multiDevice']),
+  backedUp: z.boolean(),
+  createdAt: z.iso.datetime(),
+  lastUsedAt: z.iso.datetime().nullable(),
+});
+export type PasskeySummary = z.infer<typeof passkeySummarySchema>;
+
+export const passkeyListResponseSchema = z.object({
+  passkeys: z.array(passkeySummarySchema),
+});
+export type PasskeyListResponse = z.infer<typeof passkeyListResponseSchema>;
+
+export const passkeyRegisterVerifyRequestSchema = z.object({
+  label: z.string().trim().min(1).max(80),
+  response: z.record(z.string(), z.unknown()),
+});
+export type PasskeyRegisterVerifyRequest = z.infer<typeof passkeyRegisterVerifyRequestSchema>;
+
+export const passkeyRegisterVerifyResponseSchema = z.object({
+  passkey: passkeySummarySchema,
+  recoveryCodes: z.array(z.string()).nullable(),
+  csrfToken: z.string().min(1).optional(),
+});
+export type PasskeyRegisterVerifyResponse = z.infer<typeof passkeyRegisterVerifyResponseSchema>;
+
+export const passkeyOptionsResponseSchema = z.object({
+  options: z.record(z.string(), z.unknown()),
+});
+export type PasskeyOptionsResponse = z.infer<typeof passkeyOptionsResponseSchema>;
+
+export const passkeyVerifyRequestSchema = z.object({
+  response: z.record(z.string(), z.unknown()),
+});
+export type PasskeyVerifyRequest = z.infer<typeof passkeyVerifyRequestSchema>;
+
+export const adminResetMfaRequestSchema = z.object({
+  reason: z.string().trim().min(1).max(500).optional(),
+});
+export type AdminResetMfaRequest = z.infer<typeof adminResetMfaRequestSchema>;
+
+export const adminResetMfaResponseSchema = z.object({
+  message: z.string(),
+  deletedSessions: z.number().int().min(0),
+});
+export type AdminResetMfaResponse = z.infer<typeof adminResetMfaResponseSchema>;

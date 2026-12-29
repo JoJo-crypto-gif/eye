@@ -4,6 +4,7 @@ export type EmailCategory =
   | 'set_password'
   | 'password_reset'
   | 'email_change_verify'
+  | 'email_change_requested_notice'
   | 'email_change_notice';
 
 export type EmailMessage = {

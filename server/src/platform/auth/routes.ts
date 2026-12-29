@@ -13,21 +13,17 @@ import {
   reauthenticateResponseSchema,
   requestEmailChangeSchema,
 } from '@eye-clinic/shared';
-import { and, count, eq, gt, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { AuditService } from '../audit/index.js';
 import type { AppConfig } from '../config/index.js';
 import {
   authTokens,
-  roles,
   sessions,
-  userPasskeys,
   userRecoveryCodes,
-  userRoles,
   users,
   userTotp,
-  type DbExecutor,
   type PlatformDb,
   type SessionMfaStatus,
 } from '../db/index.js';
@@ -46,13 +42,14 @@ import {
   requireFreshReauthentication,
   requireSession,
 } from './guards.js';
+import { getUserMfaSummary } from './mfa-helpers.js';
 import { RATE_LIMIT_POLICIES, type RateLimiter } from './rate-limit.js';
 import {
   clearSessionCookie,
   createSession,
   setSessionCookie,
 } from './sessions.js';
-import { issueAuthToken } from './tokens.js';
+import { issueAuthToken, voidPendingAuthTokens } from './tokens.js';
 import { verifyTotpCode } from './totp.js';
 
 const AUTH_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -88,55 +85,6 @@ function isPgUniqueViolation(error: unknown): boolean {
   return false;
 }
 
-type UserMfaSummary = {
-  totpEnabled: boolean;
-  totpRow: {
-    secretEncrypted: string;
-    verifiedAt: Date | null;
-    lastUsedStep: number | null;
-  } | null;
-  passkeyCount: number;
-  mfaRequiredByRole: boolean;
-};
-
-async function getUserMfaSummary(
-  db: PlatformDb,
-  userId: string,
-  executor: DbExecutor = db,
-): Promise<UserMfaSummary> {
-  const [totpRows, passkeyCountRows, requiredRoleRows] = await Promise.all([
-    executor
-      .select({
-        secretEncrypted: userTotp.secretEncrypted,
-        verifiedAt: userTotp.verifiedAt,
-        lastUsedStep: userTotp.lastUsedStep,
-      })
-      .from(userTotp)
-      .where(eq(userTotp.userId, userId))
-      .limit(1),
-    executor
-      .select({ total: count() })
-      .from(userPasskeys)
-      .where(eq(userPasskeys.userId, userId)),
-    executor
-      .select({ id: roles.id })
-      .from(userRoles)
-      .innerJoin(roles, eq(roles.id, userRoles.roleId))
-      .where(and(eq(userRoles.userId, userId), eq(roles.requireMfa, true)))
-      .limit(1),
-  ]);
-
-  const totpRow = totpRows[0] ?? null;
-  const passkeyCount = Number(passkeyCountRows[0]?.total ?? 0);
-
-  return {
-    totpEnabled: totpRow?.verifiedAt != null,
-    totpRow,
-    passkeyCount,
-    mfaRequiredByRole: requiredRoleRows.length > 0,
-  };
-}
-
 export type AuthRoutesOptions = {
   db: PlatformDb;
   config: AppConfig;
@@ -167,7 +115,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
       const normalizedEmail = request.body.email.trim().toLowerCase();
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      await rateLimiter.consume(
+      await rateLimiter.assertNotLimited(
         RATE_LIMIT_POLICIES.login,
         { ip: request.ip, accountKey: normalizedEmail },
         currentTime,
@@ -193,6 +141,11 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
       }
 
       if (!user || !validCredentials) {
+        await rateLimiter.recordFailure(
+          RATE_LIMIT_POLICIES.login,
+          { ip: request.ip, accountKey: normalizedEmail },
+          currentTime,
+        );
         await auditService.record({
           actorUserId: user?.id ?? null,
           action: 'auth.login.failed',
@@ -534,6 +487,15 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           .set({ passwordHash: newPasswordHash, updatedAt: currentTime })
           .where(eq(users.id, targetUser.id));
 
+        // Void any other pending email-change, reset, or set-password tokens.
+        const voidedTokens = await voidPendingAuthTokens(
+          db,
+          targetUser.id,
+          ['email_change', 'password_reset', 'set_password'],
+          currentTime,
+          tx,
+        );
+
         // Revoke all existing sessions. MFA tables (user_totp, user_passkeys,
         // user_recovery_codes, roles.require_mfa) are intentionally untouched.
         const deletedSessions = await tx
@@ -551,7 +513,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
             targetType: 'user',
             targetId: targetUser.id,
             outcome: 'success',
-            metadata: { deletedSessions: deletedSessions.length },
+            metadata: { deletedSessions: deletedSessions.length, voidedTokens },
             ipAddress: request.ip,
             userAgent,
             requestId: request.id,
@@ -582,7 +544,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
       const principal = request.principal!;
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      await rateLimiter.consume(
+      await rateLimiter.assertNotLimited(
         RATE_LIMIT_POLICIES.reauth,
         { ip: request.ip, accountKey: principal.userId },
         currentTime,
@@ -599,6 +561,11 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
         .limit(1);
 
       if (!user || !user.isActive || user.passwordHash === null) {
+        await rateLimiter.recordFailure(
+          RATE_LIMIT_POLICIES.reauth,
+          { ip: request.ip, accountKey: principal.userId },
+          currentTime,
+        );
         await auditService.record({
           actorUserId: principal.userId,
           action: 'auth.reauth.failed',
@@ -615,6 +582,11 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
 
       const passwordValid = await verifyPassword(user.passwordHash, request.body.password);
       if (!passwordValid) {
+        await rateLimiter.recordFailure(
+          RATE_LIMIT_POLICIES.reauth,
+          { ip: request.ip, accountKey: principal.userId },
+          currentTime,
+        );
         await auditService.record({
           actorUserId: principal.userId,
           action: 'auth.reauth.failed',
@@ -647,6 +619,11 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           });
 
           if (!verification.valid) {
+            await rateLimiter.recordFailure(
+              RATE_LIMIT_POLICIES.reauth,
+              { ip: request.ip, accountKey: principal.userId },
+              currentTime,
+            );
             await auditService.record({
               actorUserId: principal.userId,
               action: 'auth.reauth.failed',
@@ -676,6 +653,11 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
             .returning({ userId: userTotp.userId });
 
           if (updatedTotp.length === 0) {
+            await rateLimiter.recordFailure(
+              RATE_LIMIT_POLICIES.reauth,
+              { ip: request.ip, accountKey: principal.userId },
+              currentTime,
+            );
             await auditService.record({
               actorUserId: principal.userId,
               action: 'auth.reauth.failed',
@@ -696,6 +678,11 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           try {
             codeHash = hashRecoveryCode(request.body.recoveryCode);
           } catch {
+            await rateLimiter.recordFailure(
+              RATE_LIMIT_POLICIES.reauth,
+              { ip: request.ip, accountKey: principal.userId },
+              currentTime,
+            );
             await auditService.record({
               actorUserId: principal.userId,
               action: 'auth.reauth.failed',
@@ -723,6 +710,11 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
             .returning({ id: userRecoveryCodes.id });
 
           if (claimedCode.length === 0) {
+            await rateLimiter.recordFailure(
+              RATE_LIMIT_POLICIES.reauth,
+              { ip: request.ip, accountKey: principal.userId },
+              currentTime,
+            );
             await auditService.record({
               actorUserId: principal.userId,
               action: 'auth.reauth.failed',
@@ -739,6 +731,11 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
 
           secondFactorUsed = 'recovery_code';
         } else {
+          await rateLimiter.recordFailure(
+            RATE_LIMIT_POLICIES.reauth,
+            { ip: request.ip, accountKey: principal.userId },
+            currentTime,
+          );
           await auditService.record({
             actorUserId: principal.userId,
             action: 'auth.reauth.failed',
@@ -805,6 +802,15 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           .set({ passwordHash: newPasswordHash, updatedAt: currentTime })
           .where(eq(users.id, principal.userId));
 
+        // Void pending email-change, reset, and set-password tokens on password change.
+        const voidedTokens = await voidPendingAuthTokens(
+          db,
+          principal.userId,
+          ['email_change', 'password_reset', 'set_password'],
+          currentTime,
+          tx,
+        );
+
         const deleted = await tx
           .delete(sessions)
           .where(eq(sessions.userId, principal.userId))
@@ -831,7 +837,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
             targetType: 'user',
             targetId: principal.userId,
             outcome: 'success',
-            metadata: { deletedSessions: deleted.length },
+            metadata: { deletedSessions: deleted.length, voidedTokens },
             ipAddress: request.ip,
             userAgent,
             requestId: request.id,
@@ -915,6 +921,14 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
         category: 'email_change_verify',
         subject: 'Verify your new Eye Clinic ERP email address',
         text: `Confirm your new email address using this one-time link (expires in 1 hour): ${verifyUrl}`,
+      });
+
+      // Notify the current address immediately (never include the verification token).
+      await emailService.send({
+        to: currentUser.email,
+        category: 'email_change_requested_notice',
+        subject: 'Email change requested for your Eye Clinic ERP account',
+        text: `A request was made to change your Eye Clinic ERP email address to ${newEmail}. Your email address has not changed yet. If you did not make this request, change your password and contact an administrator immediately.`,
       });
 
       await auditService.record({

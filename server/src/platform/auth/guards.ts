@@ -1,7 +1,7 @@
 import type { Permission } from '@eye-clinic/shared';
 import type { FastifyInstance, FastifyRequest, preHandlerHookHandler } from 'fastify';
 import { AppError } from '../http/errors.js';
-import { hasPermission } from './policy.js';
+import { hasPermission, isGlobalAdmin } from './policy.js';
 import type { AuthenticatedPrincipal, RequestSessionContext } from './types.js';
 
 declare module 'fastify' {
@@ -35,9 +35,27 @@ export const requireSession: preHandlerHookHandler = async (request) => {
   }
 };
 
+export const requirePendingChallengeSession: preHandlerHookHandler = async (request) => {
+  if (!request.authSession) {
+    throw AppError.unauthorized();
+  }
+  if (request.authSession.mfaStatus !== 'pending_challenge') {
+    throw AppError.forbidden('MFA challenge session required');
+  }
+};
+
 export const requireAuthenticated: preHandlerHookHandler = async (request) => {
   if (!request.principal) {
     throw AppError.unauthorized();
+  }
+};
+
+export const requireGlobalAdmin: preHandlerHookHandler = async (request) => {
+  if (!request.principal) {
+    throw AppError.unauthorized();
+  }
+  if (!isGlobalAdmin(request.principal)) {
+    throw AppError.forbidden('Admin privileges required');
   }
 };
 
@@ -57,6 +75,47 @@ export function requireFreshReauthentication(
 
     const elapsedMs = now().getTime() - reauthenticatedAt.getTime();
     if (elapsedMs < 0 || elapsedMs > windowMs) {
+      throw AppError.forbidden('Recent re-authentication required');
+    }
+  };
+}
+
+/**
+ * Allows MFA enrollment during:
+ * - `pending_setup` (first-time mandatory MFA enrollment after password login)
+ * - `verified` sessions with fresh re-authentication
+ *
+ * Strictly denies `pending_challenge` so a caller holding only a password cannot
+ * bypass an active MFA challenge by enrolling a new factor.
+ */
+export function requireMfaSetupAllowed(
+  reauthWindowMs: number,
+  now: () => Date = () => new Date(),
+): preHandlerHookHandler {
+  return async (request) => {
+    if (!request.authSession) {
+      throw AppError.unauthorized();
+    }
+
+    if (request.authSession.mfaStatus === 'pending_setup') {
+      return;
+    }
+
+    if (request.authSession.mfaStatus === 'pending_challenge') {
+      throw AppError.forbidden('Complete MFA verification before modifying MFA settings');
+    }
+
+    if (!request.principal) {
+      throw AppError.unauthorized();
+    }
+
+    const reauthenticatedAt = request.authSession.reauthenticatedAt;
+    if (!reauthenticatedAt) {
+      throw AppError.forbidden('Recent re-authentication required');
+    }
+
+    const elapsedMs = now().getTime() - reauthenticatedAt.getTime();
+    if (elapsedMs < 0 || elapsedMs > reauthWindowMs) {
       throw AppError.forbidden('Recent re-authentication required');
     }
   };

@@ -8,6 +8,7 @@ import {
   authRoutesPlugin,
   createCsrfPreHandler,
   createRateLimiter,
+  mfaRoutesPlugin,
   registerAuthContext,
   registerSessionResolver,
 } from './platform/auth/index.js';
@@ -79,13 +80,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     registerSessionResolver(app, { db, config, now });
   }
 
+  const allowedOrigins = buildCsrfAllowedOrigins(config);
+
   // 4. Central CSRF enforcement (preValidation — runs after onRequest session resolution
   //    and body parsing, before Zod validation and route preHandlers, inherited by all
   //    subsequently registered child feature plugins).
   app.addHook(
     'preValidation',
     createCsrfPreHandler({
-      allowedOrigins: buildCsrfAllowedOrigins(config),
+      allowedOrigins,
       csrfSecret: config.CSRF_SECRET,
     }),
   );
@@ -95,13 +98,25 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(healthPlugin, { checkDatabaseHealth });
 
   if (db) {
+    const auditService = createAuditService(db);
+    const rateLimiter = createRateLimiter(db);
     const resolvedEmailService = emailService ?? createEmailService(config);
+
     await app.register(authRoutesPlugin, {
       db,
       config,
-      auditService: createAuditService(db),
-      rateLimiter: createRateLimiter(db),
+      auditService,
+      rateLimiter,
       emailService: resolvedEmailService,
+      now,
+    });
+
+    await app.register(mfaRoutesPlugin, {
+      db,
+      config,
+      auditService,
+      rateLimiter,
+      allowedOrigins,
       now,
     });
   }

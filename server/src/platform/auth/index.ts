@@ -8,5 +8,8 @@ export * from './rate-limit.js';
 export * from './csrf.js';
 export * from './tokens.js';
 export * from './sessions.js';
+export * from './mfa-helpers.js';
+export * from './passkeys.js';
 export * from './routes.js';
+export * from './mfa-routes.js';
 export * from './cli-create-admin.js';

@@ -458,8 +458,22 @@ describe('Phase 2 Step 3: CLI admin, sessions, login, reset, reauth, and email c
         })
       ).statusCode,
     ).toBe(401);
+  });
 
-    // 7. Login rate limiting triggers 429 with Retry-After
+  it('excludes successful logins from the shared-IP limit and does not charge accounts for IP-blocked failures', async () => {
+    const app = await setupApp();
+    const passwordHash = await hashPassword(STRONG_PASSWORD);
+    await appDb.db
+      .insert(users)
+      .values({ email: 'hr@clinic.example', passwordHash, isActive: true });
+
+    // 35 successful logins from a single shared branch IP (> ipMaxHits=30) all succeed
+    for (let i = 0; i < 35; i += 1) {
+      const okLogin = await loginAs(app, 'hr@clinic.example', STRONG_PASSWORD, '203.0.113.100');
+      expect(okLogin.statusCode).toBe(200);
+    }
+
+    // Repeated failed logins trigger account rate limiting (429 with Retry-After)
     let hit429 = false;
     for (let i = 0; i < 12; i += 1) {
       const attempt = await loginAs(app, 'limited@clinic.example', 'wrong-pass', `198.51.100.${i + 1}`);
@@ -471,7 +485,19 @@ describe('Phase 2 Step 3: CLI admin, sessions, login, reset, reauth, and email c
       }
     }
     expect(hit429).toBe(true);
-  });
+
+    // Exhaust IP 198.51.100.250 with failures, then send blocked requests targeting hr@clinic.example
+    for (let i = 0; i < 30; i += 1) {
+      const fail = await loginAs(app, `spray-${i}@clinic.example`, 'wrong-pass', '198.51.100.250');
+      expect(fail.statusCode).toBe(401);
+    }
+    for (let i = 0; i < 15; i += 1) {
+      const blocked = await loginAs(app, 'hr@clinic.example', 'wrong-pass', '198.51.100.250');
+      expect(blocked.statusCode).toBe(429);
+    }
+    // hr@clinic.example can still log in cleanly from another IP (account bucket was untouched)
+    expect((await loginAs(app, 'hr@clinic.example', STRONG_PASSWORD, '203.0.113.101')).statusCode).toBe(200);
+  }, 15_000);
 
   it('enforces 30-min idle timeout, 12-hour max lifetime, and immediate invalidation on user disable', async () => {
     const app = await setupApp();
@@ -691,9 +717,17 @@ describe('Phase 2 Step 3: CLI admin, sessions, login, reset, reauth, and email c
     expect(emailService.getCaptured()).toHaveLength(1);
     expect(emailService.getCaptured()[0]?.category).toBe('password_reset');
 
+    // Create pending email_change and password_reset tokens to confirm password reset voids them
+    const pendingEmailToken = await issueAuthToken(appDb.db, {
+      userId: mfaUser!.id,
+      purpose: 'email_change',
+      pendingEmail: 'hijack@clinic.example',
+      ttlMs: 3600_000,
+      now: getNow(),
+    });
     const resetToken = extractTokenFromEmail(emailService.getCaptured()[0]!.text);
 
-    // Confirm reset updates password, revokes all sessions, and preserves TOTP
+    // Confirm reset updates password, revokes all sessions, voids pending email-change token, and preserves TOTP
     const confirmRes = await app.inject({
       method: 'POST',
       url: '/api/v1/auth/password-reset/confirm',
@@ -701,6 +735,18 @@ describe('Phase 2 Step 3: CLI admin, sessions, login, reset, reauth, and email c
       payload: { token: resetToken, newPassword: NEW_STRONG_PASSWORD },
     });
     expect(confirmRes.statusCode).toBe(200);
+
+    // Pending email-change token MUST now be voided
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/email/change/confirm',
+          headers: { origin: TEST_ORIGIN },
+          payload: { token: pendingEmailToken.rawToken },
+        })
+      ).statusCode,
+    ).toBe(400);
 
     const remainingSessions = await appDb.db
       .select()
@@ -811,7 +857,22 @@ describe('Phase 2 Step 3: CLI admin, sessions, login, reset, reauth, and email c
     });
     expect(reauthPlain.statusCode).toBe(200);
 
-    // Password change rotates session cookie + csrfToken and invalidates other session B
+    // Issue pending email_change and password_reset tokens to verify password change voids them
+    const pendingEmailBeforeChange = await issueAuthToken(appDb.db, {
+      userId: plainUser!.id,
+      purpose: 'email_change',
+      pendingEmail: 'pending@clinic.example',
+      ttlMs: 3600_000,
+      now: getNow(),
+    });
+    const pendingResetBeforeChange = await issueAuthToken(appDb.db, {
+      userId: plainUser!.id,
+      purpose: 'password_reset',
+      ttlMs: 3600_000,
+      now: getNow(),
+    });
+
+    // Password change rotates session cookie + csrfToken, voids pending tokens, and invalidates other session B
     const changeRes = await app.inject({
       method: 'POST',
       url: '/api/v1/auth/password/change',
@@ -826,6 +887,28 @@ describe('Phase 2 Step 3: CLI admin, sessions, login, reset, reauth, and email c
     const newCookie = extractCookiePair(changeRes.headers['set-cookie']);
     const newCsrf = changeRes.json().csrfToken as string;
     expect(newCookie.pair).not.toBe(cookieA.pair);
+
+    // Pending email_change and password_reset tokens MUST now be rejected
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/email/change/confirm',
+          headers: { origin: TEST_ORIGIN, cookie: newCookie.pair, [CSRF_HEADER_NAME]: newCsrf },
+          payload: { token: pendingEmailBeforeChange.rawToken },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/password-reset/confirm',
+          headers: { origin: TEST_ORIGIN },
+          payload: { token: pendingResetBeforeChange.rawToken, newPassword: STRONG_PASSWORD },
+        })
+      ).statusCode,
+    ).toBe(400);
 
     // Old sessions A and B are invalid; rotated session is valid
     expect(
@@ -1031,13 +1114,19 @@ describe('Phase 2 Step 3: CLI admin, sessions, login, reset, reauth, and email c
     const [beforeConfirm] = await appDb.db.select().from(users).where(eq(users.id, user!.id));
     expect(beforeConfirm!.email).toBe('old@clinic.example');
 
-    expect(emailService.getCaptured()).toHaveLength(1);
+    expect(emailService.getCaptured()).toHaveLength(2);
     expect(emailService.getCaptured()[0]).toMatchObject({
       to: 'new@clinic.example',
       category: 'email_change_verify',
     });
+    expect(emailService.getCaptured()[1]).toMatchObject({
+      to: 'old@clinic.example',
+      category: 'email_change_requested_notice',
+    });
 
     const verifyToken = extractTokenFromEmail(emailService.getCaptured()[0]!.text);
+    // Security check: notice to current address MUST NOT leak the verification token
+    expect(emailService.getCaptured()[1]!.text).not.toContain(verifyToken);
 
     // Confirm updates email, notifies OLD address, and records audit log
     const confirmRes = await app.inject({
@@ -1052,8 +1141,8 @@ describe('Phase 2 Step 3: CLI admin, sessions, login, reset, reauth, and email c
     const [afterConfirm] = await appDb.db.select().from(users).where(eq(users.id, user!.id));
     expect(afterConfirm!.email).toBe('new@clinic.example');
 
-    expect(emailService.getCaptured()).toHaveLength(2);
-    expect(emailService.getCaptured()[1]).toMatchObject({
+    expect(emailService.getCaptured()).toHaveLength(3);
+    expect(emailService.getCaptured()[2]).toMatchObject({
       to: 'old@clinic.example',
       category: 'email_change_notice',
     });

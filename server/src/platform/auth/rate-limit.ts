@@ -1,4 +1,4 @@
-import { lt, sql } from 'drizzle-orm';
+import { and, eq, gt, lt, sql } from 'drizzle-orm';
 import { rateLimitBuckets, type PlatformDb } from '../db/index.js';
 import { AppError } from '../http/errors.js';
 import { hashToken } from './crypto.js';
@@ -49,6 +49,16 @@ export interface RateLimiter {
     target: { ip: string; accountKey?: string | null },
     now?: Date,
   ): Promise<RateLimitResult>;
+  assertNotLimited(
+    policy: RateLimitPolicy,
+    target: { ip: string; accountKey?: string | null },
+    now?: Date,
+  ): Promise<void>;
+  recordFailure(
+    policy: RateLimitPolicy,
+    target: { ip: string; accountKey?: string | null },
+    now?: Date,
+  ): Promise<RateLimitResult>;
   cleanupExpired(now?: Date): Promise<number>;
 }
 
@@ -61,6 +71,27 @@ function buildAccountBucketKey(policyName: string, accountKey: string): string {
   // Hash account identifiers (e.g. emails) so raw PII is never stored in rate_limit_buckets.
   const normalized = accountKey.trim().toLowerCase();
   return `${policyName}:account:${hashToken(normalized)}`;
+}
+
+function computeRetryAfterSeconds(resetAt: Date, now: Date): number {
+  return Math.max(1, Math.ceil((resetAt.getTime() - now.getTime()) / 1000));
+}
+
+async function getActiveBucket(
+  db: PlatformDb,
+  bucketKey: string,
+  now: Date,
+): Promise<{ hitCount: number; resetAt: Date } | null> {
+  const [row] = await db
+    .select({
+      hitCount: rateLimitBuckets.hitCount,
+      resetAt: rateLimitBuckets.resetAt,
+    })
+    .from(rateLimitBuckets)
+    .where(and(eq(rateLimitBuckets.bucketKey, bucketKey), gt(rateLimitBuckets.resetAt, now)))
+    .limit(1);
+
+  return row ?? null;
 }
 
 async function incrementBucket(
@@ -106,29 +137,80 @@ export function createRateLimiter(db: PlatformDb): RateLimiter {
       const ipKey = buildIpBucketKey(policy.name, target.ip);
       const ipState = await incrementBucket(db, ipKey, policy.windowMs, now);
 
+      // Requests blocked by the IP limit must NEVER count against the target account bucket.
+      if (ipState.hitCount > policy.ipMaxHits) {
+        throw AppError.rateLimited('Too many requests. Please try again later.', {
+          retryAfterSeconds: computeRetryAfterSeconds(ipState.resetAt, now),
+        });
+      }
+
+      let accountState: { hitCount: number; resetAt: Date } | null = null;
+      if (target.accountKey && target.accountKey.trim().length > 0) {
+        const accountKey = buildAccountBucketKey(policy.name, target.accountKey);
+        accountState = await incrementBucket(db, accountKey, policy.windowMs, now);
+
+        if (accountState.hitCount > policy.accountMaxHits) {
+          throw AppError.rateLimited('Too many requests. Please try again later.', {
+            retryAfterSeconds: computeRetryAfterSeconds(accountState.resetAt, now),
+          });
+        }
+      }
+
+      return {
+        retryAfterSeconds: 0,
+        ipHits: ipState.hitCount,
+        accountHits: accountState?.hitCount ?? null,
+      };
+    },
+
+    async assertNotLimited(policy, target, now = new Date()): Promise<void> {
+      const ipKey = buildIpBucketKey(policy.name, target.ip);
+      const ipState = await getActiveBucket(db, ipKey, now);
+
+      if (ipState && ipState.hitCount >= policy.ipMaxHits) {
+        throw AppError.rateLimited('Too many requests. Please try again later.', {
+          retryAfterSeconds: computeRetryAfterSeconds(ipState.resetAt, now),
+        });
+      }
+
+      if (target.accountKey && target.accountKey.trim().length > 0) {
+        const accountKey = buildAccountBucketKey(policy.name, target.accountKey);
+        const accountState = await getActiveBucket(db, accountKey, now);
+
+        if (accountState && accountState.hitCount >= policy.accountMaxHits) {
+          throw AppError.rateLimited('Too many requests. Please try again later.', {
+            retryAfterSeconds: computeRetryAfterSeconds(accountState.resetAt, now),
+          });
+        }
+      }
+    },
+
+    async recordFailure(policy, target, now = new Date()): Promise<RateLimitResult> {
+      const ipKey = buildIpBucketKey(policy.name, target.ip);
+      const ipState = await incrementBucket(db, ipKey, policy.windowMs, now);
+
+      // Do not charge the account bucket if the IP has already exceeded its limit.
+      if (ipState.hitCount > policy.ipMaxHits) {
+        return {
+          retryAfterSeconds: computeRetryAfterSeconds(ipState.resetAt, now),
+          ipHits: ipState.hitCount,
+          accountHits: null,
+        };
+      }
+
       let accountState: { hitCount: number; resetAt: Date } | null = null;
       if (target.accountKey && target.accountKey.trim().length > 0) {
         const accountKey = buildAccountBucketKey(policy.name, target.accountKey);
         accountState = await incrementBucket(db, accountKey, policy.windowMs, now);
       }
 
-      const ipExceeded = ipState.hitCount > policy.ipMaxHits;
-      const accountExceeded =
-        accountState !== null && accountState.hitCount > policy.accountMaxHits;
-
-      if (ipExceeded || accountExceeded) {
-        const resetMs = Math.max(
-          ipExceeded ? ipState.resetAt.getTime() - now.getTime() : 0,
-          accountExceeded && accountState ? accountState.resetAt.getTime() - now.getTime() : 0,
-        );
-        const retryAfterSeconds = Math.max(1, Math.ceil(resetMs / 1000));
-        throw AppError.rateLimited('Too many requests. Please try again later.', {
-          retryAfterSeconds,
-        });
-      }
+      const retryAfterSeconds =
+        accountState !== null && accountState.hitCount > policy.accountMaxHits
+          ? computeRetryAfterSeconds(accountState.resetAt, now)
+          : 0;
 
       return {
-        retryAfterSeconds: 0,
+        retryAfterSeconds,
         ipHits: ipState.hitCount,
         accountHits: accountState?.hitCount ?? null,
       };
