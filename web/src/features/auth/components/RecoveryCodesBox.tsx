@@ -33,17 +33,38 @@ export function RecoveryCodesBox({
   }
 
   return (
-    <div className="alert alert--warn" role="region" aria-label="One-time recovery codes">
-      <strong>Save your recovery codes now</strong>
-      <p style={{ marginBlock: '0.375rem 0.5rem' }}>
-        These one-time codes are shown only once. Store them securely in case you lose access to
-        your authenticator app or passkey.
-      </p>
+    <div className="recovery-panel" role="region" aria-label="One-time recovery codes">
+      <div className="recovery-panel-head">
+        <svg
+          className="alert-icon"
+          width="20"
+          height="20"
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M10 3 2.5 16.5h15L10 3Z" />
+          <path d="M10 8v3.75M10 14.25h.01" />
+        </svg>
+        <div>
+          <p className="recovery-panel-title">Save your recovery codes now</p>
+          <p className="recovery-panel-desc">
+            These one-time codes are shown only once. Store them securely in case you lose access
+            to your authenticator app or passkey.
+          </p>
+        </div>
+      </div>
+
       <ul className="recovery-grid">
         {codes.map((code) => (
           <li key={code}>{code}</li>
         ))}
       </ul>
+
       <div className="btn-row">
         <CopyButton
           value={formattedText}

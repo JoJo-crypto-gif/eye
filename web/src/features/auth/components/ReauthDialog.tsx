@@ -5,6 +5,9 @@ import {
   reauthenticateWithPassword,
   verifyPasskeyReauth,
 } from '../../../api/auth.js';
+import { AlertBanner } from '../../../components/AlertBanner.js';
+import { Spinner } from '../../../components/Spinner.js';
+import { isReducedMotionActive, readMotionTokenMs } from '../../../styles/motion-utils.js';
 import { formatAuthError } from '../errors.js';
 import {
   authenticateWithPasskeyCredential,
@@ -27,8 +30,7 @@ export type ReauthDialogProps = {
 
 /**
  * Native modal `<dialog>` for 5-minute step-up re-authentication.
- * Follows Modern Web Guidance (`showModal()`, no redundant `role="dialog"` / `aria-modal`,
- * native Esc/focus management) paired with Transitions.dev `.t-modal`.
+ * Uses `showModal()`, native Escape handling, and Transitions.dev `.t-modal`.
  */
 export function ReauthDialog({
   open,
@@ -78,11 +80,13 @@ export function ReauthDialog({
 
     if (dialog.open) {
       dialog.classList.remove('is-open');
+      if (isReducedMotionActive()) {
+        dialog.classList.remove('is-closing');
+        dialog.close();
+        return;
+      }
       dialog.classList.add('is-closing');
-      const closeMs =
-        parseFloat(
-          getComputedStyle(document.documentElement).getPropertyValue('--modal-close-dur'),
-        ) || 150;
+      const closeMs = readMotionTokenMs('--modal-close-dur', 150);
       const timer = window.setTimeout(() => {
         dialog.classList.remove('is-closing');
         if (dialog.open) {
@@ -138,7 +142,10 @@ export function ReauthDialog({
       const result = await verifyPasskeyReauth(assertion);
       onSuccess(result.reauthenticatedUntil);
     } catch (err: unknown) {
-      if (err instanceof Error && ['NotAllowedError', 'InvalidStateError', 'SecurityError', 'AbortError'].includes(err.name)) {
+      if (
+        err instanceof Error &&
+        ['NotAllowedError', 'InvalidStateError', 'SecurityError', 'AbortError'].includes(err.name)
+      ) {
         setError(formatWebAuthnError(err));
       } else {
         setError(formatAuthError(err, 'Passkey verification failed.'));
@@ -151,11 +158,30 @@ export function ReauthDialog({
   return (
     <dialog ref={dialogRef} className="app-dialog t-modal" aria-labelledby={titleId}>
       <div className="app-dialog-body">
-        <h1 id={titleId}>Verify your identity</h1>
-        <p className="auth-subtitle" style={{ marginBlockEnd: '1rem' }}>
-          {reasonText ??
-            'Re-authentication is required before changing sensitive security settings. Verification remains active for 5 minutes.'}
-        </p>
+        <div className="app-dialog-header">
+          <span className="app-dialog-icon" aria-hidden="true">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="4" y="9" width="12" height="8" rx="1.75" />
+              <path d="M6.75 9V6.75a3.25 3.25 0 0 1 6.5 0V9" />
+            </svg>
+          </span>
+          <div>
+            <h1 id={titleId}>Verify your identity</h1>
+            <p className="app-dialog-desc">
+              {reasonText ??
+                'Re-authentication is required before changing sensitive security settings. Verification remains active for 5 minutes.'}
+            </p>
+          </div>
+        </div>
 
         {canUsePasskey ? (
           <div style={{ marginBlockEnd: '1rem' }}>
@@ -174,16 +200,13 @@ export function ReauthDialog({
           </div>
         ) : null}
 
-        {error ? (
-          <div className="alert alert--error" role="alert">
-            {error}
-          </div>
-        ) : null}
+        {error ? <AlertBanner kind="error">{error}</AlertBanner> : null}
 
         {method === 'passkey' && canUsePasskey ? (
           <div>
             <p className="field-hint" style={{ marginBlockEnd: '1rem' }}>
-              Confirm with a passkey already registered on this account (user verification required).
+              Confirm with a passkey already registered on this account (user verification
+              required).
             </p>
             <div className="app-dialog-actions">
               <button
@@ -199,9 +222,17 @@ export function ReauthDialog({
                 className="btn btn--primary btn--sm t-press t-focus-ring"
                 onClick={handlePasskeyReauth}
                 disabled={submitting}
+                aria-busy={submitting || undefined}
                 autoFocus
               >
-                {submitting ? 'Waiting for passkey…' : 'Verify with passkey'}
+                {submitting ? (
+                  <>
+                    <Spinner size={15} decorative />
+                    <span>Waiting for passkey…</span>
+                  </>
+                ) : (
+                  'Verify with passkey'
+                )}
               </button>
             </div>
           </div>
@@ -283,8 +314,16 @@ export function ReauthDialog({
                 type="submit"
                 className="btn btn--primary btn--sm t-press t-focus-ring"
                 disabled={submitting}
+                aria-busy={submitting || undefined}
               >
-                {submitting ? 'Verifying…' : 'Verify identity'}
+                {submitting ? (
+                  <>
+                    <Spinner size={15} decorative />
+                    <span>Verifying…</span>
+                  </>
+                ) : (
+                  'Verify identity'
+                )}
               </button>
             </div>
           </form>

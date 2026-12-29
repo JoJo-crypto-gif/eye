@@ -1,0 +1,441 @@
+/* Eye Clinic ERP — Single Source of Truth Design Tokens
+   Executive sharp architectural aesthetic inspired by Swiss-grid enterprise UI.
+   Brand: Orange (#F97316 placeholder — replace with clinic logo hex here), White, Near-Black.
+   All colour combinations verified >= 4.5:1 for normal text and >= 3:1 for UI controls. */
+
+:root {
+  color-scheme: light;
+
+  /* ── Brand Palette (Swap --brand-orange when clinic logo hex is provided) ── */
+  --brand-orange: #f97316;
+  --brand-orange-hover: #e6640e;
+  --brand-orange-active: #d95a0b;
+  --on-brand-orange: #111315; /* 6.64:1 on #F97316; 5.49:1 on hover */
+  --brand-orange-ink: #b83b0b; /* 5.72:1 on #FFFFFF */
+  --brand-orange-ink-strong: #9a3412; /* 7.31:1 on #FFFFFF */
+  --brand-orange-soft: #fff7ed;
+  --brand-orange-subtle: #ffedd5;
+  --brand-orange-border: #fdba74;
+
+  /* ── Auth Split Brand Surface (Deep Obsidian Near-Black) ────────────────── */
+  --auth-panel-bg: #0e1116;
+  --auth-panel-bg-end: #171d26;
+  --auth-panel-ink: #f8fafc;
+  --auth-panel-muted: #9ca3af;
+  --auth-panel-border: rgba(255, 255, 255, 0.14);
+  --auth-panel-tile-bg: rgba(255, 255, 255, 0.04);
+
+  /* ── Neutral Surfaces & Ink (Cool-Neutral Crisp Light Default) ──────────── */
+  --surface-canvas: #f7f8fa;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-subtle: #f3f4f6;
+  --surface-hover: #eceef2;
+  --surface-topbar: #ffffff;
+  --surface-backdrop: rgba(15, 18, 24, 0.5);
+
+  --ink: #111315; /* 18.62:1 on #FFFFFF */
+  --ink-secondary: #374151;
+  --ink-muted: #525866; /* 6.95:1 on #FFFFFF */
+
+  --border: #e5e7eb;
+  --border-control: #cbd2d9; /* Clean resting input/button hairline */
+  --border-control-hover: #9aa5b1;
+  --border-strong: #111315;
+
+  /* ── Semantic Status Colours (Distinct from Brand Orange) ───────────────── */
+  /* Error: cool crimson */
+  --danger-ink: #991b1b;
+  --danger-text: #b91c1c;
+  --danger-bg: #fef2f2;
+  --danger-bg-hover: #fee2e2;
+  --danger-border: #fecaca;
+  --danger-dot: #dc2626;
+
+  /* Success: crisp emerald */
+  --success-ink: #166534;
+  --success-bg: #f0fdf4;
+  --success-border: #bbf7d0;
+  --success-dot: #16a34a;
+
+  /* Warning: true yellow-ochre (never warm orange) */
+  --warn-ink: #713f12;
+  --warn-bg: #fefce8;
+  --warn-border: #fde047;
+  --warn-dot: #ca8a04;
+
+  /* Info: steel blue */
+  --info-ink: #1e40af;
+  --info-bg: #eff6ff;
+  --info-border: #bfdbfe;
+  --info-dot: #2563eb;
+
+  /* Neutral tag */
+  --neutral-ink: #374151;
+  --neutral-bg: #f3f4f6;
+  --neutral-border: #e5e7eb;
+  --neutral-dot: #6b7280;
+
+  /* ── Interactive, Selection & Focus ─────────────────────────────────────── */
+  --focus-ring-color: #111315;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --selection-bg: #ffedd5;
+  --selection-ink: #111315;
+
+  /* Tabs & toggles */
+  --tabs-text-muted: var(--ink-muted);
+  --tabs-text-active: var(--ink);
+  --tabs-bar-bg: var(--surface-subtle);
+  --tabs-pill-bg: var(--surface);
+  --tabs-pill-shadow: 0 1px 2px rgba(17, 19, 21, 0.08);
+
+  --toggle-track-off: #d1d5db;
+  --toggle-track-on: var(--brand-orange);
+  --toggle-thumb-bg: #ffffff;
+  --toggle-thumb-on-bg: #111315;
+
+  /* Skeleton & row flash */
+  --skel-base: #e5e7eb;
+  --rows-flash: rgba(249, 115, 22, 0.14);
+
+  /* ── Elevation (Border-first; soft shadow reserved for floating overlays) ─ */
+  --shadow-card: none;
+  --shadow-dropdown: 0 10px 28px -6px rgba(15, 18, 24, 0.14), 0 2px 6px rgba(15, 18, 24, 0.06);
+  --shadow-dialog: 0 24px 56px -12px rgba(15, 18, 24, 0.28), 0 4px 12px rgba(15, 18, 24, 0.08);
+
+  /* ── Typography ─────────────────────────────────────────────────────────── */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+
+  /* ── Radii (Sharp Architectural Default — Configurable in /settings) ────── */
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
+  --radius-pill: 9999px;
+
+  /* ── Spacing & Density ──────────────────────────────────────────────────── */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
+  --pad-card: 1.25rem;
+  --pad-cell-y: 0.75rem;
+  --pad-cell-x: 1rem;
+  --gap-stack: 1.25rem;
+  --gap-grid: 1rem;
+  --control-h: 2.375rem; /* 38px crisp enterprise control */
+  --control-h-sm: 2.125rem; /* 34px compact toolbar action */
+  --control-h-lg: 2.75rem; /* 44px auth CTA */
+  --sidebar-w: 15.25rem; /* 244px */
+  --sidebar-w-mini: 4rem; /* 64px */
+  --topbar-h: 3.5rem; /* 56px */
+}
+
+/* ── Corner Style Presets (Settings -> Corner style) ──────────────────────── */
+:root[data-radius='sharp'] {
+  --radius-xs: 2px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+}
+
+:root[data-radius='subtle'] {
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+}
+
+:root[data-radius='rounded'] {
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+}
+
+/* ── Dark Appearance (Explicit or OS System when appearance='system') ─────── */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --brand-orange: #f97316;
+  --brand-orange-hover: #fb923c;
+  --brand-orange-active: #ea580c;
+  --on-brand-orange: #111315;
+  --brand-orange-ink: #fdba74;
+  --brand-orange-ink-strong: #fed7aa;
+  --brand-orange-soft: #2a180d;
+  --brand-orange-subtle: #3a2110;
+  --brand-orange-border: #9a3412;
+
+  --surface-canvas: #0f1115;
+  --surface: #16191f;
+  --surface-elevated: #1c2028;
+  --surface-subtle: #1d2129;
+  --surface-hover: #252a34;
+  --surface-topbar: #16191f;
+  --surface-backdrop: rgba(0, 0, 0, 0.72);
+
+  --ink: #f3f4f6;
+  --ink-secondary: #d1d5db;
+  --ink-muted: #9ca3af;
+
+  --border: #262b34;
+  --border-control: #3b4250;
+  --border-control-hover: #64748b;
+  --border-strong: #e5e7eb;
+
+  --danger-ink: #fca5a5;
+  --danger-text: #fca5a5;
+  --danger-bg: #2a1215;
+  --danger-bg-hover: #3b181d;
+  --danger-border: #7f1d1d;
+  --danger-dot: #f87171;
+
+  --success-ink: #86efac;
+  --success-bg: #0f261a;
+  --success-border: #166534;
+  --success-dot: #4ade80;
+
+  --warn-ink: #fde047;
+  --warn-bg: #292209;
+  --warn-border: #854d0e;
+  --warn-dot: #facc15;
+
+  --info-ink: #93c5fd;
+  --info-bg: #111e33;
+  --info-border: #1e40af;
+  --info-dot: #60a5fa;
+
+  --neutral-ink: #d1d5db;
+  --neutral-bg: #232730;
+  --neutral-border: #323844;
+  --neutral-dot: #9ca3af;
+
+  --focus-ring-color: #f3f4f6;
+  --selection-bg: #7c2d12;
+  --selection-ink: #fff7ed;
+
+  --tabs-bar-bg: #0f1115;
+  --tabs-pill-bg: #252a34;
+  --tabs-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.36);
+
+  --toggle-track-off: #3b4250;
+  --toggle-thumb-bg: #f3f4f6;
+  --toggle-thumb-on-bg: #111315;
+
+  --skel-base: #262b34;
+  --rows-flash: rgba(249, 115, 22, 0.22);
+
+  --shadow-dropdown: 0 14px 32px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-dialog: 0 24px 60px rgba(0, 0, 0, 0.68);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] {
+    color-scheme: dark;
+
+    --brand-orange: #f97316;
+    --brand-orange-hover: #fb923c;
+    --brand-orange-active: #ea580c;
+    --on-brand-orange: #111315;
+    --brand-orange-ink: #fdba74;
+    --brand-orange-ink-strong: #fed7aa;
+    --brand-orange-soft: #2a180d;
+    --brand-orange-subtle: #3a2110;
+    --brand-orange-border: #9a3412;
+
+    --surface-canvas: #0f1115;
+    --surface: #16191f;
+    --surface-elevated: #1c2028;
+    --surface-subtle: #1d2129;
+    --surface-hover: #252a34;
+    --surface-topbar: #16191f;
+    --surface-backdrop: rgba(0, 0, 0, 0.72);
+
+    --ink: #f3f4f6;
+    --ink-secondary: #d1d5db;
+    --ink-muted: #9ca3af;
+
+    --border: #262b34;
+    --border-control: #3b4250;
+    --border-control-hover: #64748b;
+    --border-strong: #e5e7eb;
+
+    --danger-ink: #fca5a5;
+    --danger-text: #fca5a5;
+    --danger-bg: #2a1215;
+    --danger-bg-hover: #3b181d;
+    --danger-border: #7f1d1d;
+    --danger-dot: #f87171;
+
+    --success-ink: #86efac;
+    --success-bg: #0f261a;
+    --success-border: #166534;
+    --success-dot: #4ade80;
+
+    --warn-ink: #fde047;
+    --warn-bg: #292209;
+    --warn-border: #854d0e;
+    --warn-dot: #facc15;
+
+    --info-ink: #93c5fd;
+    --info-bg: #111e33;
+    --info-border: #1e40af;
+    --info-dot: #60a5fa;
+
+    --neutral-ink: #d1d5db;
+    --neutral-bg: #232730;
+    --neutral-border: #323844;
+    --neutral-dot: #9ca3af;
+
+    --focus-ring-color: #f3f4f6;
+    --selection-bg: #7c2d12;
+    --selection-ink: #fff7ed;
+
+    --tabs-bar-bg: #0f1115;
+    --tabs-pill-bg: #252a34;
+    --tabs-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.36);
+
+    --toggle-track-off: #3b4250;
+    --toggle-thumb-bg: #f3f4f6;
+    --toggle-thumb-on-bg: #111315;
+
+    --skel-base: #262b34;
+    --rows-flash: rgba(249, 115, 22, 0.22);
+
+    --shadow-dropdown: 0 14px 32px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --shadow-dialog: 0 24px 60px rgba(0, 0, 0, 0.68);
+  }
+}
+
+/* ── High-Contrast Mode (Light & Dark + OS prefers-contrast: more) ────────── */
+:root[data-contrast='high'] {
+  --surface-canvas: #ffffff;
+  --surface: #ffffff;
+  --surface-subtle: #f3f4f6;
+  --ink: #000000;
+  --ink-secondary: #111315;
+  --ink-muted: #1f2937;
+  --border: #4b5563;
+  --border-control: #111315;
+  --border-strong: #000000;
+  --on-brand-orange: #000000;
+  --brand-orange-ink: #9a3412;
+  --brand-orange-ink-strong: #7c2d12;
+  --brand-orange-border: #9a3412;
+  --danger-border: #991b1b;
+  --success-border: #166534;
+  --warn-border: #713f12;
+  --info-border: #1e40af;
+  --neutral-border: #374151;
+  --focus-ring-color: #000000;
+  --focus-ring-width: 3px;
+}
+
+:root[data-contrast='high'][data-theme='dark'] {
+  --surface-canvas: #090a0d;
+  --surface: #12141a;
+  --surface-elevated: #1a1d24;
+  --surface-subtle: #1a1d24;
+  --ink: #ffffff;
+  --ink-secondary: #f3f4f6;
+  --ink-muted: #d1d5db;
+  --border: #71717a;
+  --border-control: #d4d4d8;
+  --border-strong: #ffffff;
+  --brand-orange: #fb923c;
+  --brand-orange-hover: #fdba74;
+  --on-brand-orange: #000000;
+  --brand-orange-ink: #fed7aa;
+  --brand-orange-ink-strong: #ffedd5;
+  --brand-orange-border: #fdba74;
+  --danger-border: #fca5a5;
+  --success-border: #86efac;
+  --warn-border: #fde047;
+  --info-border: #93c5fd;
+  --neutral-border: #a1a1aa;
+  --focus-ring-color: #ffffff;
+  --focus-ring-width: 3px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-contrast='high'][data-theme='system'] {
+    --surface-canvas: #090a0d;
+    --surface: #12141a;
+    --surface-elevated: #1a1d24;
+    --surface-subtle: #1a1d24;
+    --ink: #ffffff;
+    --ink-secondary: #f3f4f6;
+    --ink-muted: #d1d5db;
+    --border: #71717a;
+    --border-control: #d4d4d8;
+    --border-strong: #ffffff;
+    --brand-orange: #fb923c;
+    --brand-orange-hover: #fdba74;
+    --on-brand-orange: #000000;
+    --brand-orange-ink: #fed7aa;
+    --brand-orange-ink-strong: #ffedd5;
+    --brand-orange-border: #fdba74;
+    --danger-border: #fca5a5;
+    --success-border: #86efac;
+    --warn-border: #fde047;
+    --info-border: #93c5fd;
+    --neutral-border: #a1a1aa;
+    --focus-ring-color: #ffffff;
+    --focus-ring-width: 3px;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-contrast='standard']) {
+    --border: #4b5563;
+    --border-control: #111315;
+    --focus-ring-width: 3px;
+  }
+}
+
+/* ── Text Sizing Scale ────────────────────────────────────────────────────── */
+:root[data-size='compact'] {
+  font-size: 93.75%;
+}
+
+:root[data-size='default'] {
+  font-size: 100%;
+}
+
+:root[data-size='large'] {
+  font-size: 112.5%;
+}
+
+/* ── Spacing Density ──────────────────────────────────────────────────────── */
+:root[data-density='compact'] {
+  --pad-card: 0.9375rem;
+  --pad-cell-y: 0.5rem;
+  --pad-cell-x: 0.75rem;
+  --gap-stack: 0.875rem;
+  --gap-grid: 0.75rem;
+  --control-h: 2.125rem;
+  --control-h-sm: 1.9375rem;
+  --control-h-lg: 2.5rem;
+}

@@ -2,9 +2,13 @@ import type { AuthMeResponse, HealthResponse } from '@eye-clinic/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { fetchAuthMe } from '../../api/auth.js';
 import { clearCsrfToken, fetchHealth } from '../../api/client.js';
+import { AlertBanner } from '../../components/AlertBanner.js';
 import { AppShell } from '../../components/AppShell.js';
+import { Spinner } from '../../components/Spinner.js';
 import { BranchesPage } from '../branches/BranchesPage.js';
 import { DashboardPage } from '../dashboard/DashboardPage.js';
+import { SettingsPage } from '../settings/SettingsPage.js';
+import { AuthLayout } from './components/AuthLayout.js';
 import { AccountSecurityPage } from './pages/AccountSecurityPage.js';
 import { ConfirmEmailPage } from './pages/ConfirmEmailPage.js';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage.js';
@@ -117,37 +121,37 @@ export function AuthApp() {
 
   if (session.kind === 'loading') {
     return (
-      <main className="auth-page">
-        <section className="auth-card" aria-busy="true">
-          <h1>Eye Clinic ERP</h1>
-          <p className="auth-subtitle" role="status" aria-live="polite">
-            Checking session…
-          </p>
-        </section>
-      </main>
+      <AuthLayout busy>
+        <h1>Checking your session</h1>
+        <div className="auth-loading-row" role="status" aria-live="polite">
+          <Spinner size={20} decorative />
+          <span>Connecting to Eye Clinic ERP…</span>
+        </div>
+      </AuthLayout>
     );
   }
 
   if (session.kind === 'error') {
     return (
-      <main className="auth-page">
-        <section className="auth-card">
-          <h1>Eye Clinic ERP</h1>
-          <div className="alert alert--error" role="alert">
-            Unable to connect to the clinic server: {session.message}
-          </div>
-          <button
-            type="button"
-            className="btn btn--primary btn--full t-press t-focus-ring"
-            onClick={() => {
-              setSession({ kind: 'loading' });
-              void refreshSession();
-            }}
-          >
-            Retry connection
-          </button>
-        </section>
-      </main>
+      <AuthLayout>
+        <h1>Connection issue</h1>
+        <p className="auth-subtitle">
+          We could not verify your session with the clinic server.
+        </p>
+        <AlertBanner kind="error">
+          Unable to connect to the clinic server: {session.message}
+        </AlertBanner>
+        <button
+          type="button"
+          className="btn btn--primary btn--lg btn--full t-press t-focus-ring"
+          onClick={() => {
+            setSession({ kind: 'loading' });
+            void refreshSession();
+          }}
+        >
+          Retry connection
+        </button>
+      </AuthLayout>
     );
   }
 
@@ -197,21 +201,27 @@ export function AuthApp() {
         ? '/account'
         : route.pathname === '/branches'
           ? '/branches'
-          : '/';
+          : route.pathname === '/settings'
+            ? '/settings'
+            : '/';
 
     const pageTitle =
       activeRoute === '/account'
         ? 'Account & Security'
         : activeRoute === '/branches'
           ? 'Branches'
-          : 'Dashboard';
+          : activeRoute === '/settings'
+            ? 'Settings'
+            : 'Dashboard';
 
     const pageSubtitle =
       activeRoute === '/account'
         ? 'Manage MFA, passkeys, recovery codes, password, and email.'
         : activeRoute === '/branches'
           ? 'Clinic branch directory and branch status'
-          : 'Eye Clinic ERP workspace overview';
+          : activeRoute === '/settings'
+            ? 'Appearance, contrast, reduced motion, and layout sizing.'
+            : 'Eye Clinic ERP workspace overview';
 
     return (
       <AppShell
@@ -235,6 +245,8 @@ export function AuthApp() {
           />
         ) : activeRoute === '/branches' ? (
           <BranchesPage me={session.me} onNavigate={navigate} />
+        ) : activeRoute === '/settings' ? (
+          <SettingsPage />
         ) : (
           <DashboardPage me={session.me} health={health} onNavigate={navigate} />
         )}

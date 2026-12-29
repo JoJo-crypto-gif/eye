@@ -1,0 +1,147 @@
+# Eye Clinic ERP — UI & UX Guidelines
+
+All frontend work in `web/` follows this guide. Readability, speed, keyboard navigation, and accessible contrast come first. Use Transitions.dev motion only where it clarifies state or interaction, and never rely on colour alone to convey meaning.
+
+---
+
+## 1. Brand & Colour Tokens
+
+All colours are defined in one place: [`web/src/styles/tokens.css`](../web/src/styles/tokens.css). Never hardcode hex colours inside components or page stylesheets.
+
+> **Clinic logo orange swap:** `--brand-orange` currently uses `#F97316` as a placeholder. When the clinic logo hex is finalized, update `--brand-orange` (and its hover/active shades) in `web/src/styles/tokens.css` only.
+
+### Usage rules
+- **Surfaces stay mostly white and neutral.** Use `--surface` (`#FFFFFF`), `--surface-canvas` (`#FAFAFA`), and `--surface-subtle` (`#F4F4F5`) in light mode, and neutral charcoal layers (`#111214`, `#18191C`, `#202226`) in dark mode.
+- **Orange is reserved for focus and action:** primary buttons, the active sidebar navigation item accent, active step/toggle accents, and brand marks. Never use orange as a full-page or large card background.
+- **Text on bright orange is always near-black (`--on-brand-orange: #111315`)** — `6.64:1` contrast on `#F97316` (`5.49:1` on hover `#E6640E`). Never put white text on `#F97316`.
+- **Orange text on light surfaces uses `--brand-orange-ink` (`#B83B0B`, `5.72:1`) or `--brand-orange-ink-strong` (`#9A3412`, `7.31:1`)** — always ≥ 4.5:1. In dark mode, `--brand-orange-ink` shifts to `#FDBA74` (`10.42:1`).
+- **Semantic states stay visually distinct from brand orange** and always pair colour with an icon and/or clear text label:
+  - **Error (cool crimson):** `--danger-ink` (`#991B1B` / dark `#FCA5A5`), paired with an error circle-X icon and `role="alert"`.
+  - **Success (emerald green):** `--success-ink` (`#166534` / dark `#86EFAC`), paired with a check icon.
+  - **Warning (true yellow-ochre — never warm amber/orange):** `--warn-ink` (`#713F12` on `#FEFCE8` / dark `#FDE047` on `#292209`), paired with a warning triangle icon.
+  - **Info (steel blue):** `--info-ink` (`#1E40AF` / dark `#93C5FD`), paired with an info icon.
+
+### Core Token Reference (`web/src/styles/tokens.css`)
+
+| Category | Tokens | Light default | Dark default |
+| :--- | :--- | :--- | :--- |
+| **Brand** | `--brand-orange`, `--brand-orange-hover`, `--brand-orange-active` | `#F97316`, `#E6640E`, `#D95A0B` | `#F97316`, `#FB923C`, `#EA580C` |
+| **On Brand** | `--on-brand-orange` | `#111315` | `#111315` |
+| **Brand Ink** | `--brand-orange-ink`, `--brand-orange-ink-strong` | `#B83B0B`, `#9A3412` | `#FDBA74`, `#FED7AA` |
+| **Brand Tint** | `--brand-orange-soft`, `--brand-orange-subtle` | `#FFF7ED`, `#FFEDD5` | `#2C1A0E`, `#3B2110` |
+| **Surfaces** | `--surface-canvas`, `--surface`, `--surface-subtle` | `#FAFAFA`, `#FFFFFF`, `#F4F4F5` | `#111214`, `#18191C`, `#202226` |
+| **Text** | `--ink`, `--ink-secondary`, `--ink-muted` | `#111315`, `#3F3F46`, `#52525B` | `#F4F4F5`, `#D4D4D8`, `#A1A1AA` |
+| **Borders** | `--border`, `--border-control`, `--border-strong` | `#E4E4E7`, `#71717A`, `#27272A` | `#2A2C32`, `#52525B`, `#A1A1AA` |
+| **Focus Ring** | `--focus-ring-color`, `--focus-ring-width`, `--focus-ring-offset` | `#111315`, `2px`, `2px` | `#F4F4F5`, `2px`, `2px` |
+
+---
+
+## 2. Typography, Sizing & Spacing
+
+- **Font stack:** Zero-external-request system sans (`system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`) for speed and clinic-network privacy; system monospace (`ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`) for OTP codes, TOTP setup secrets, branch codes, and recovery codes.
+- **Type scale:** `--text-xs` (`0.75rem`), `--text-sm` (`0.8125rem`), `--text-base` (`0.9375rem`), `--text-md` (`1rem`), `--text-lg` (`1.125rem`), `--text-xl` (`1.25rem`), `--text-2xl` (`1.5rem`).
+- **Numerals & prose:** Apply `font-variant-numeric: tabular-nums` to counts, pagination totals, timestamps, codes, and table numbers. Keep descriptive prose readable (`max-width: 65ch`).
+- **Radii & elevation:** Sharp architectural geometry by default (`--radius-xs: 2px`, `--radius-sm: 3px`, `--radius-md: 4px`, `--radius-lg: 4px`), configurable in `/settings` (`Sharp` / `Subtle` / `Rounded`). Declare elevation once: crisp `1px solid var(--border)` hairline borders on cards and panels (no shadow clutter), reserving soft shadows strictly for floating dropdowns and `<dialog>` modals. Never add one-sided accent border stripes or uppercase eyebrow kickers above headings.
+- **User-configurable display preferences** (via `/settings`, applied as `data-*` attributes on `<html>`, defaulting to `light` + `sharp` + `full`):
+  - `data-theme="light" | "dark" | "system"`
+  - `data-radius="sharp" | "subtle" | "rounded"`
+  - `data-size="compact" | "default" | "large"` adjusts root font scaling (`93.75%` / `100%` / `112.5%`).
+  - `data-density="compact" | "comfortable"` adjusts card padding, cell padding, and control heights.
+  - `data-layout-width="full" | "boxed"` switches between full fluid width and centered `1400px` frame.
+
+---
+
+## 3. Buttons
+
+- **Hierarchy:**
+  - `.btn--primary`: `--brand-orange` background with `--on-brand-orange` near-black bold text. Use for the single primary action in a section or form.
+  - `.btn--secondary`: `--surface` background with `--border-control` border and `--ink` text.
+  - `.btn--danger`: `--danger-bg` background with `--danger-border` and `--danger-ink` text for destructive actions (disable, remove, sign out all devices).
+  - `.btn--ghost` / `.btn--link`: transparent background for low-emphasis navigation or secondary cancellations.
+- **Sizes:** Default (`min-height: 44px`), `.btn--sm` (`min-height: 38px–40px`), `.btn--lg` (`min-height: 48px` for primary auth actions), `.btn--full` (full width; `.btn-row--stack-mobile` stacks cleanly on phone widths).
+- **Interaction & Loading:**
+  - Every clickable button carries `.t-press` (scale `0.97` on press, `0.95` on icon buttons) and `.t-focus-ring` (instant keyboard-only focus ring).
+  - Async submit buttons can use `.t-loading-btn` (`data-state="idle|loading|done"`, `aria-busy="true"`) or inline `.t-spinner` so buttons never change width while working.
+  - Never disable hover gating: all `:hover` styles live inside `@media (hover: hover) and (pointer: fine)`.
+
+---
+
+## 4. Forms & Inputs
+
+- **Labels & hints:** Always pair inputs with visible `<label htmlFor="...">` elements above the control. Required marks use `<span aria-hidden="true">*</span>` alongside native `required`. Associate hints and errors via `aria-describedby`.
+- **Control sizing:** Inputs use `min-height: 44px` (48px on auth pages) and `font-size: max(1rem, 1em)` to prevent mobile Safari zoom.
+- **Focus & validation:**
+  - Focus border switches instantly (`0ms`, never tweened) and pairs with `.t-focus-ring` on `:focus-visible`.
+  - Invalid inputs display crimson borders (`aria-invalid="true"`), a `.field-error` message with an error icon (`role="alert"`), and replay `.t-input.is-shaking` on failed submit only (never while typing).
+- **Specialized controls:**
+  - **Password visibility:** Uses `PasswordField` with Transitions.dev `.t-icon-swap` eye icon, `aria-pressed`, and a visually hidden screen-reader warning.
+  - **Switches:** Use Transitions.dev `.t-toggle` (`role="switch"`, `aria-checked`, `data-on="true|false"`, `.is-init` set on first interaction so mount never animates).
+  - **Checkboxes:** Accessible native `<input type="checkbox">` or `.t-check` stroke-draw checkboxes with `accent-color: var(--brand-orange)`.
+  - **Segmented controls:** Use `SlidingTabs` (`.t-tabs`) with roving `tabIndex`, `ArrowLeft`/`ArrowRight` navigation, and instant first-paint pill positioning.
+
+---
+
+## 5. Tables & Directory Screens
+
+Applies to Branches and all upcoming Phase 3+ directories (Staff, Roles, Audit Log):
+
+- **Alignment:** Explicitly set `text-align: start` on every `<th>` and `<td>` (never let browser default centering apply to `<th>`). Use `tabular-nums` for numeric/date/code columns.
+- **Container & sticky header:** Wrap `<table className="data-table">` in `<div tabIndex={0} role="region" aria-labelledby="..." className="table-wrapper t-focus-ring">` with a visually hidden `<caption>`, `<th scope="col">`, and `<th scope="row">`.
+- **Responsive phone cards (`@container (width < 600px)`):** Tables collapse into stacked cards with `max-block-size: none` and `overflow: visible` on the wrapper so there is **never a nested vertical scrollbar** on phones. Each field row aligns label and value cleanly in a 2-column grid.
+- **Toolbars & pagination:** Pair every directory with `.section-toolbar`, `.filter-bar` (`role="search"`), `.pagination-bar`, skeleton loading rows (`.t-skel`), and `.empty-state`.
+
+---
+
+## 6. Native `<dialog>` Modals & Mobile Drawer
+
+- **Modals:** Use native `<dialog className="app-dialog t-modal">` opened via `showModal()` (no redundant `role="dialog"` or `aria-modal`).
+  - Place `autoFocus` on the safe `Cancel` button for destructive confirmations (`ConfirmDialog`), or on the first input for form dialogs (`BranchFormDialog`, `ReauthDialog`).
+  - Intercept `cancel` (Escape) cleanly when not busy; close using the `.is-closing` + `toMs('--modal-close-dur')` lifecycle so minified CSS durations (e.g. `.15s`) parse accurately.
+  - Sync `::backdrop` fade timing with `.t-modal` (`250ms` in, `150ms` out).
+- **Mobile navigation drawer:** `#mobile-nav-drawer` uses native `<dialog>` + scroll-snap swipe, scroll-driven backdrop opacity (with scroll-listener fallback), `IntersectionObserver` state tracking, and full-width `100%` box sizing so the sheet never clips at the viewport edge.
+
+---
+
+## 7. Loading, Empty, Error & Status States
+
+- **Loading:**
+  - Short waits / session checks: quiet `.t-spinner` (`role="status"`, `aria-live="polite"`).
+  - Data lists & panels: layout-preserving `.t-skel` skeleton bars that cross-fade into real content so the layout never jumps.
+- **Empty:** Use `.empty-state` (dashed hairline border, neutral icon, plain-language explanation, and an optional primary/secondary next action).
+- **Errors:** Use `.alert.alert--error` (`role="alert"`) with a circle-X icon and clear action text. Connection failures include an explicit Retry button.
+- **Status badges (`.status-badge`):** Always pair colour with a distinct leading indicator dot/icon and clear text (`ok`, `warn`, `error`, `info`, `neutral`, `loading`). Never rely on background colour alone.
+
+---
+
+## 8. Transitions.dev Motion Policy
+
+All motion tokens and recipes live in [`web/src/styles/transitions.css`](../web/src/styles/transitions.css), built from `.agents/skills/transitions-ds/` and `.agents/skills/transitions-dev/`:
+
+- **Semantic tokens:** Components consume `--motion-*` tokens (`--motion-hover-in/out`, `--motion-press`, `--motion-release`, `--motion-overlay-enter/exit`, `--motion-swap`, `--motion-slide`, `--motion-list-*`, `--motion-ease`).
+- **Asymmetry:** Opens are inviting (`250ms` dialog, `350ms` toast); closes get out of the way (`150ms` dialog, `250ms` toast). Symmetric motions (`tabs`, `icon-swap`, `accordion`) share one duration both ways.
+- **What never animates:** Focus rings, input focus borders, theme/appearance switches, keyboard menu highlights, disabled toggles, and `transition: all`.
+- **Reduced motion:** Every recipe keeps its `@media (prefers-reduced-motion: reduce)` guard **and** mirrors it for the user override `html[data-motion="reduced"]`. When the user explicitly sets `html[data-motion="full"]`, motion runs even if the OS flag is set; `html[data-motion="system"]` (default) follows the OS `prefers-reduced-motion` preference.
+
+---
+
+## 9. Display & Accessibility Settings (`/settings`)
+
+Every authenticated user has access to **Settings** (`/settings`) in the sidebar, topbar, and mobile drawer to configure:
+- **Appearance:** Light (default) / Dark / System (`data-theme`)
+- **Corner style:** Sharp (default) / Subtle / Rounded (`data-radius`)
+- **Contrast:** Standard / High contrast (`data-contrast`, also supports OS `prefers-contrast: more` when on default)
+- **Motion:** System / Off (full animations) / On (reduced motion) (`data-motion`)
+- **Text & control size:** Compact / Default / Large (`data-size`)
+- **Layout density:** Comfortable / Compact (`data-density`)
+- **Workspace width:** Full / Boxed (`data-layout-width`)
+- **Always underline navigation links:** On / Off (`data-underline-links`)
+
+**Security boundary:** Display settings store **only** those non-sensitive enum values, validated against strict allowlists in `web/src/features/settings/preferences.ts` using IndexedDB with an in-memory fallback (never `localStorage` or `sessionStorage`, and never any auth, session, CSRF, or user PII).
+
+---
+
+## 10. Responsive Checkpoints
+
+Verify every new or updated screen at both widths before considering work complete:
+- **Phone (`390×844`):** Compact single-row topbar, full-width stacked primary actions where appropriate, swipeable navigation drawer with zero edge clipping, card-stacked tables with zero nested scrollbars, and `>= 16px` input font size.
+- **Desktop (`1280×800`):** Persistent left sidebar, crisp aligned data tables, balanced card grids (`align-items: start` to avoid tall whitespace voids), and full keyboard Tab / Escape / Arrow traversal.

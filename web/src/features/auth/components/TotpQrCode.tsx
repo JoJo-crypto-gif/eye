@@ -22,7 +22,9 @@ export function TotpQrCode({ otpauthUri, secret }: TotpQrCodeProps) {
       })
       .catch(() => {
         if (!cancelled) {
-          setQrError('Unable to render QR code. Enter the manual key below in your authenticator app.');
+          setQrError(
+            'Unable to render QR code. Enter the manual key below in your authenticator app.',
+          );
         }
       });
     return () => {
@@ -33,16 +35,20 @@ export function TotpQrCode({ otpauthUri, secret }: TotpQrCodeProps) {
   return (
     <div className="qr-box">
       {qrDataUrl ? (
-        <img
-          src={qrDataUrl}
-          alt="QR code to scan with your authenticator app"
-          width={196}
-          height={196}
-        />
+        <div className="qr-frame">
+          <img
+            src={qrDataUrl}
+            alt="QR code to scan with your authenticator app"
+            width={196}
+            height={196}
+          />
+        </div>
       ) : qrError ? (
         <p className="field-hint">{qrError}</p>
       ) : (
-        <p className="field-hint">Generating QR code…</p>
+        <p className="field-hint" role="status" aria-live="polite">
+          Generating QR code…
+        </p>
       )}
       <p className="field-hint">Or enter this setup key manually:</p>
       <div className="secret-row">

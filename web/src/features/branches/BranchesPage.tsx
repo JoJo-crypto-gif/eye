@@ -6,6 +6,8 @@ import {
 } from '@eye-clinic/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { fetchBranches } from '../../api/branches.js';
+import { AlertBanner } from '../../components/AlertBanner.js';
+import { PageHeader } from '../../components/PageHeader.js';
 import { hasAnyPermission, isGlobalAdminUser } from '../auth/access.js';
 import { formatAuthError } from '../auth/errors.js';
 import { BranchFormDialog } from './BranchFormDialog.js';
@@ -119,20 +121,23 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
 
   if (!canReadBranches) {
     return (
-      <section className="security-card" aria-labelledby="branches-denied-heading">
-        <h2 id="branches-denied-heading">Branches access required</h2>
-        <p>
-          Your current roles do not include permission to view clinic branches. Contact a clinic
-          Administrator if you need branch access.
-        </p>
-        <button
-          type="button"
-          className="btn btn--secondary btn--sm t-press t-focus-ring"
-          onClick={() => onNavigate('/')}
-        >
-          Back to Dashboard
-        </button>
-      </section>
+      <div className="dashboard-stack">
+        <PageHeader title="Branches" description="Clinic branch directory and branch status." />
+        <section className="security-card" aria-labelledby="branches-denied-heading">
+          <h2 id="branches-denied-heading">Branches access required</h2>
+          <p style={{ marginBlockStart: '0.5rem' }}>
+            Your current roles do not include permission to view clinic branches. Contact a clinic
+            Administrator if you need branch access.
+          </p>
+          <button
+            type="button"
+            className="btn btn--secondary btn--sm t-press t-focus-ring"
+            onClick={() => onNavigate('/')}
+          >
+            Back to Dashboard
+          </button>
+        </section>
+      </div>
     );
   }
 
@@ -142,57 +147,122 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
 
   return (
     <div className="dashboard-stack">
-      {banner ? (
-        <div className="alert alert--success" role="status" aria-live="polite">
-          {banner}
-        </div>
-      ) : null}
-
-      {error ? (
-        <div className="alert alert--error" role="alert">
-          {error}
-        </div>
-      ) : null}
-
-      <section className="security-card" aria-labelledby="branches-directory-heading">
-        <div className="section-toolbar">
-          <div>
-            <h2 id="branches-directory-heading">Clinic branches</h2>
-            <p className="field-hint" style={{ marginBlockStart: '0.25rem' }}>
-              {canManageBranches
-                ? 'Showing all clinic branches. Only global Administrators can create or edit branches.'
-                : 'Showing branches within your assigned access scope. Branch editing is restricted to global Administrators.'}
-            </p>
-          </div>
-
-          {canManageBranches ? (
+      <PageHeader
+        title="Branches"
+        description={
+          canManageBranches
+            ? 'Clinic-wide branch directory. Global Administrators can add branches or update status.'
+            : 'Branches within your assigned access scope. Editing is restricted to global Administrators.'
+        }
+        actions={
+          canManageBranches ? (
             <button
               type="button"
               className="btn btn--primary btn--sm t-press t-focus-ring"
               onClick={openCreateDialog}
             >
-              Add branch
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M8 3.25v9.5M3.25 8h9.5" />
+              </svg>
+              <span>Add branch</span>
             </button>
-          ) : null}
-        </div>
+          ) : null
+        }
+      />
 
-        <form className="filter-bar" onSubmit={handleSearchSubmit} role="search" aria-label="Filter branches">
-          <div className="filter-field filter-field--grow">
-            <label htmlFor="branch-search">Search</label>
+      {banner ? (
+        <AlertBanner kind="success" onDismiss={() => setBanner(null)}>
+          {banner}
+        </AlertBanner>
+      ) : null}
+
+      {error ? (
+        <AlertBanner kind="error" onDismiss={() => setError(null)}>
+          {error}
+        </AlertBanner>
+      ) : null}
+
+      {/* Sharp Rectangular Status Filter Tabs (ROH Staff Directory pattern) */}
+      <div className="status-tab-row" role="group" aria-label="Filter branches by status">
+        {(
+          [
+            { id: 'all', label: 'All branches' },
+            { id: 'active', label: 'Active' },
+            { id: 'inactive', label: 'Inactive' },
+          ] as const
+        ).map((tab) => {
+          const active = statusFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              className={`status-tab t-press t-focus-ring${active ? ' is-active' : ''}`}
+              aria-pressed={active}
+              onClick={() => {
+                setStatusFilter(tab.id);
+                setPage(1);
+              }}
+            >
+              <span>{tab.label}</span>
+              {active && pagination ? (
+                <span className="status-tab-count">{pagination.total}</span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Unified Crisp Table Panel */}
+      <section className="directory-panel" aria-labelledby="branches-table-caption">
+        <form
+          className="directory-search-bar"
+          onSubmit={handleSearchSubmit}
+          role="search"
+          aria-label="Filter branches"
+        >
+          <div className="directory-search-field">
+            <label htmlFor="branch-search" className="visually-hidden">
+              Search branches
+            </label>
+            <span className="input-leading-icon" aria-hidden="true">
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              >
+                <circle cx="9" cy="9" r="5.75" />
+                <path d="M13.5 13.5 17 17" />
+              </svg>
+            </span>
             <input
               id="branch-search"
               name="search"
               type="search"
-              className="input-control input-control--sm t-focus-ring"
+              className="input-control input-control--sm input-control--with-icon t-focus-ring"
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="Search code, name, address, or phone…"
+              placeholder="Search name, code, address, or phone…"
               maxLength={120}
             />
           </div>
 
-          <div className="filter-field">
-            <label htmlFor="branch-status-filter">Status</label>
+          <div className="directory-search-select">
+            <label htmlFor="branch-status-filter" className="visually-hidden">
+              Status
+            </label>
             <select
               id="branch-status-filter"
               name="status"
@@ -209,7 +279,7 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
             </select>
           </div>
 
-          <div className="filter-actions">
+          <div className="directory-search-actions">
             <button type="submit" className="btn btn--secondary btn--sm t-press t-focus-ring">
               Apply
             </button>
@@ -226,13 +296,45 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
         </form>
 
         {loading && !data ? (
-          <p className="field-hint" role="status" aria-live="polite">
-            Loading branches…
-          </p>
+          <div className="skel-list" role="status" aria-live="polite" aria-label="Loading branches">
+            <div className="t-skel-skeleton is-pulsing skel-card-row">
+              <span className="t-skel-bar" style={{ width: '34%' }} />
+              <span className="t-skel-bar" style={{ width: '64%', height: '0.75rem' }} />
+            </div>
+            <div className="t-skel-skeleton is-pulsing skel-card-row">
+              <span className="t-skel-bar" style={{ width: '28%' }} />
+              <span className="t-skel-bar" style={{ width: '52%', height: '0.75rem' }} />
+            </div>
+            <div className="t-skel-skeleton is-pulsing skel-card-row">
+              <span className="t-skel-bar" style={{ width: '40%' }} />
+              <span className="t-skel-bar" style={{ width: '58%', height: '0.75rem' }} />
+            </div>
+          </div>
         ) : items.length === 0 ? (
           <div className="empty-state">
+            <span className="empty-state-icon" aria-hidden="true">
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.65"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M3.5 17.5V4.5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v13" />
+                <path d="M12.5 8.5h3a1 1 0 0 1 1 1v8" />
+                <path d="M2 17.5h16" />
+              </svg>
+            </span>
             <p className="empty-state-title">
               {hasFilters ? 'No branches match your filters.' : 'No clinic branches found.'}
+            </p>
+            <p className="empty-state-desc">
+              {hasFilters
+                ? 'Try clearing your search term or switching the status filter.'
+                : 'Add your first clinic branch to assign staff and roles.'}
             </p>
             {hasFilters ? (
               <button
@@ -271,7 +373,11 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
                     <th scope="col">Address</th>
                     <th scope="col">Phone</th>
                     <th scope="col">Status</th>
-                    {canManageBranches ? <th scope="col">Actions</th> : null}
+                    {canManageBranches ? (
+                      <th scope="col" className="col-actions">
+                        Actions
+                      </th>
+                    ) : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -282,7 +388,9 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
                         <span className="code-pill">{branch.code}</span>
                       </td>
                       <td>{branch.address ?? <span className="muted-dash">—</span>}</td>
-                      <td>{branch.phone ?? <span className="muted-dash">—</span>}</td>
+                      <td className="tabular-nums">
+                        {branch.phone ?? <span className="muted-dash">—</span>}
+                      </td>
                       <td>
                         <span
                           className="status-badge"
@@ -292,7 +400,7 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
                         </span>
                       </td>
                       {canManageBranches ? (
-                        <td>
+                        <td className="col-actions">
                           <button
                             type="button"
                             className="btn btn--secondary btn--sm t-press t-focus-ring"
@@ -309,8 +417,8 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
             </div>
 
             {pagination ? (
-              <div className="pagination-bar" aria-label="Branches pagination">
-                <span className="field-hint">
+              <div className="directory-footer" aria-label="Branches pagination">
+                <span className="field-hint tabular-nums">
                   Page {pagination.page} of {Math.max(pagination.totalPages, 1)} ·{' '}
                   {pagination.total} branch{pagination.total === 1 ? '' : 'es'}
                 </span>

@@ -14,7 +14,7 @@ export type SlidingTabsProps<TValue extends string> = {
 
 /**
  * Transitions.dev `.t-tabs` segmented control with instant first-paint/resize positioning
- * and keyboard arrow navigation.
+ * (including font-size/density shifts via ResizeObserver) and keyboard arrow navigation.
  */
 export function SlidingTabs<TValue extends string>({
   ariaLabel,
@@ -22,6 +22,7 @@ export function SlidingTabs<TValue extends string>({
   value,
   onChange,
 }: SlidingTabsProps<TValue>) {
+  const listRef = useRef<HTMLDivElement | null>(null);
   const pillRef = useRef<HTMLSpanElement | null>(null);
   const tabRefs = useRef<Map<TValue, HTMLButtonElement>>(new Map());
   const mountedRef = useRef(false);
@@ -52,7 +53,18 @@ export function SlidingTabs<TValue extends string>({
   useEffect(() => {
     const onResize = () => movePill(value, false);
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+
+    let observer: ResizeObserver | undefined;
+    const listEl = listRef.current;
+    if (listEl && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => movePill(value, false));
+      observer.observe(listEl);
+    }
+
+    return () => {
+      window.removeEventListener('resize', onResize);
+      observer?.disconnect();
+    };
   }, [value, movePill]);
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -67,7 +79,7 @@ export function SlidingTabs<TValue extends string>({
   }
 
   return (
-    <div className="t-tabs" role="tablist" aria-label={ariaLabel}>
+    <div ref={listRef} className="t-tabs" role="tablist" aria-label={ariaLabel}>
       <span ref={pillRef} className="t-tabs-pill" aria-hidden="true" />
       {options.map((option, index) => {
         const selected = option.value === value;
