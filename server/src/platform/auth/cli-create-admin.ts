@@ -1,7 +1,7 @@
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { ADMIN_ROLE_SLUG, HR_PERMISSIONS, PLATFORM_PERMISSIONS } from '@eye-clinic/shared';
+import { ADMIN_ROLE_SLUG, ALL_PERMISSIONS } from '@eye-clinic/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { createAuditService, type AuditService } from '../audit/index.js';
@@ -16,11 +16,6 @@ import {
 } from '../db/index.js';
 import * as platformSchema from '../db/schema/index.js';
 import { assertValidPasswordPolicy, hashPassword } from './crypto.js';
-
-const ALL_ADMIN_PERMISSIONS = [
-  ...Object.values(PLATFORM_PERMISSIONS),
-  ...Object.values(HR_PERMISSIONS),
-] as const;
 
 const emailSchema = z.string().trim().toLowerCase().email('A valid admin email is required');
 
@@ -122,7 +117,7 @@ export async function bootstrapFirstAdmin(
     await tx
       .insert(rolePermissions)
       .values(
-        ALL_ADMIN_PERMISSIONS.map((permission) => ({
+        ALL_PERMISSIONS.map((permission) => ({
           roleId: adminRole.id,
           permission,
         })),

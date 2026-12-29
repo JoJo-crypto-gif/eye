@@ -5,6 +5,7 @@ import {
   confirmPasswordReset,
   confirmTotpSetup,
   fetchAuthMe,
+  fetchPermissionsCatalog,
   loginWithPassword,
   logout,
   verifyMfaChallenge,
@@ -249,5 +250,27 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
       email: 'lost-phone@clinic.example',
       deletedSessions: 2,
     });
+  });
+
+  it('fetches the code-defined permission catalogue via GET /api/v1/permissions', async () => {
+    let capturedUrl = '';
+    const res = await fetchPermissionsCatalog({
+      fetchImpl: async (input) => {
+        capturedUrl = String(input);
+        return jsonResponse({
+          permissions: [
+            {
+              key: 'hr.staff.read',
+              module: 'hr',
+              label: 'Read staff',
+              description: 'View staff directory.',
+            },
+          ],
+        });
+      },
+    });
+    expect(capturedUrl).toBe('/api/v1/permissions');
+    expect(res.permissions).toHaveLength(1);
+    expect(res.permissions[0]?.key).toBe('hr.staff.read');
   });
 });

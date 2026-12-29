@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  ALL_PERMISSIONS,
   apiErrorEnvelopeSchema,
   buildPaginationMeta,
   getPaginationOffset,
   healthResponseSchema,
+  HR_PERMISSIONS,
+  knownPermissionSchema,
   paginatedResponseSchema,
   paginationQuerySchema,
+  PERMISSION_CATALOG,
   permissionSchema,
+  PLATFORM_PERMISSIONS,
+  STARTING_ROLE_DEFINITIONS,
+  STARTING_ROLE_SLUGS,
 } from './index.js';
 
 describe('@eye-clinic/shared', () => {
@@ -73,5 +80,30 @@ describe('@eye-clinic/shared', () => {
       database: 'up',
     });
     expect(result.status).toBe('ok');
+  });
+
+  it('defines a closed permission catalogue and consistent starting role subsets', () => {
+    expect(PERMISSION_CATALOG.map((item) => item.key)).toEqual([...ALL_PERMISSIONS]);
+    for (const perm of ALL_PERMISSIONS) {
+      expect(knownPermissionSchema.safeParse(perm).success).toBe(true);
+    }
+    expect(knownPermissionSchema.safeParse('custom.typed.permission').success).toBe(false);
+
+    const bySlug = new Map(STARTING_ROLE_DEFINITIONS.map((role) => [role.slug, role]));
+    const admin = bySlug.get(STARTING_ROLE_SLUGS.ADMIN)!;
+    const hr = bySlug.get(STARTING_ROLE_SLUGS.HR)!;
+    const branchManager = bySlug.get(STARTING_ROLE_SLUGS.BRANCH_MANAGER)!;
+    const staff = bySlug.get(STARTING_ROLE_SLUGS.STAFF)!;
+
+    expect(admin.permissions).toEqual([...ALL_PERMISSIONS]);
+    expect(hr.permissions).not.toContain(PLATFORM_PERMISSIONS.BRANCHES_MANAGE);
+    expect(branchManager.permissions).not.toContain(PLATFORM_PERMISSIONS.AUDIT_LOGS_READ);
+    expect(branchManager.permissions).not.toContain(HR_PERMISSIONS.STAFF_WRITE);
+    expect(staff.permissions).toEqual([]);
+
+    // HR must hold every permission of Branch Manager and Staff Member
+    for (const perm of [...branchManager.permissions, ...staff.permissions]) {
+      expect(hr.permissions).toContain(perm);
+    }
   });
 });

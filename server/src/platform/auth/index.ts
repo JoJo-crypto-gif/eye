@@ -12,5 +12,6 @@ export * from './mfa-helpers.js';
 export * from './passkeys.js';
 export * from './routes.js';
 export * from './mfa-routes.js';
+export * from './role-routes.js';
 export * from './cli-create-admin.js';
 export * from './cli-reset-mfa.js';

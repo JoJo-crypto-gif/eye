@@ -11,6 +11,7 @@ import {
   mfaRoutesPlugin,
   registerAuthContext,
   registerSessionResolver,
+  roleRoutesPlugin,
 } from './platform/auth/index.js';
 import type { AppConfig, TrustProxyConfig } from './platform/config/index.js';
 import type { PlatformDb } from './platform/db/index.js';
@@ -119,6 +120,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       allowedOrigins,
       now,
     });
+
+    await app.register(roleRoutesPlugin);
   }
 
   return app;

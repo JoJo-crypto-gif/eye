@@ -26,9 +26,10 @@ import { formatAuthError, isReauthRequiredError } from '../errors.js';
 
 export type AccountSecurityPageProps = {
   me: AuthMeResponse;
-  health: { kind: 'loading' } | { kind: 'ok'; data: HealthResponse } | { kind: 'error'; message: string };
+  health?: { kind: 'loading' } | { kind: 'ok'; data: HealthResponse } | { kind: 'error'; message: string };
   onRefreshMe: () => Promise<void>;
   onSignedOut: () => void;
+  embeddedInShell?: boolean;
 };
 
 type ConfirmRequest = {
@@ -51,6 +52,7 @@ export function AccountSecurityPage({
   health,
   onRefreshMe,
   onSignedOut,
+  embeddedInShell = false,
 }: AccountSecurityPageProps) {
   const [passkeys, setPasskeys] = useState<PasskeySummary[]>([]);
   const [recoveryRemaining, setRecoveryRemaining] = useState<number | null>(null);
@@ -326,65 +328,105 @@ export function AccountSecurityPage({
   const hasAnyMfa = me.mfa.totpEnabled || me.mfa.passkeyCount > 0;
   const freshReauth = hasFreshReauthWindow();
 
-  return (
-    <main className="workspace-shell">
-      <header className="workspace-header">
-        <div className="workspace-header-left">
-          <h1 className="workspace-header-title">Eye Clinic ERP — Account &amp; Security</h1>
+  const content = (
+    <>
+      {embeddedInShell ? (
+        <div className="account-toolbar">
           <div className="workspace-header-meta">
-            <span>
-              Signed in as <strong>{me.user.email}</strong>
-            </span>
             <span className="status-badge" data-state={hasAnyMfa ? 'ok' : 'warn'}>
               {hasAnyMfa ? 'MFA active' : 'MFA not enabled'}
             </span>
-            {health.kind === 'ok' ? (
-              <span className="status-badge" data-state="ok">
-                API OK · DB {health.data.database.toUpperCase()}
-              </span>
+            {me.assignments.length > 0 ? (
+              <ul className="role-chip-list" aria-label="Assigned roles">
+                {me.assignments.map((a) => (
+                  <li key={`${a.roleId}-${a.branchId ?? 'all'}`} className="role-chip">
+                    {a.roleSlug} · {a.branchId ? `Branch ${a.branchId.slice(0, 8)}` : 'All branches'}
+                  </li>
+                ))}
+              </ul>
             ) : null}
           </div>
-          {me.assignments.length > 0 ? (
-            <ul className="role-chip-list" aria-label="Assigned roles">
-              {me.assignments.map((a) => (
-                <li key={`${a.roleId}-${a.branchId ?? 'all'}`} className="role-chip">
-                  {a.roleSlug} · {a.branchId ? `Branch ${a.branchId.slice(0, 8)}` : 'All branches'}
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          <div className="workspace-header-actions">
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm t-press t-focus-ring"
+              onClick={() => {
+                pendingReauthActionRef.current = null;
+                setReauthReason('Verify your identity for the next 5 minutes of security changes.');
+                setReauthOpen(true);
+              }}
+            >
+              {freshReauth ? 'Identity verified (5m)' : 'Verify identity'}
+            </button>
+            <button
+              type="button"
+              className="btn btn--danger btn--sm t-press t-focus-ring"
+              onClick={() => handleSignOut(true)}
+              disabled={busyAction !== null}
+            >
+              Sign out all devices
+            </button>
+          </div>
         </div>
+      ) : (
+        <header className="workspace-header">
+          <div className="workspace-header-left">
+            <h1 className="workspace-header-title">Eye Clinic ERP — Account &amp; Security</h1>
+            <div className="workspace-header-meta">
+              <span>
+                Signed in as <strong>{me.user.email}</strong>
+              </span>
+              <span className="status-badge" data-state={hasAnyMfa ? 'ok' : 'warn'}>
+                {hasAnyMfa ? 'MFA active' : 'MFA not enabled'}
+              </span>
+              {health?.kind === 'ok' ? (
+                <span className="status-badge" data-state="ok">
+                  API OK · DB {health.data.database.toUpperCase()}
+                </span>
+              ) : null}
+            </div>
+            {me.assignments.length > 0 ? (
+              <ul className="role-chip-list" aria-label="Assigned roles">
+                {me.assignments.map((a) => (
+                  <li key={`${a.roleId}-${a.branchId ?? 'all'}`} className="role-chip">
+                    {a.roleSlug} · {a.branchId ? `Branch ${a.branchId.slice(0, 8)}` : 'All branches'}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
 
-        <div className="workspace-header-actions">
-          <button
-            type="button"
-            className="btn btn--secondary btn--sm t-press t-focus-ring"
-            onClick={() => {
-              pendingReauthActionRef.current = null;
-              setReauthReason('Verify your identity for the next 5 minutes of security changes.');
-              setReauthOpen(true);
-            }}
-          >
-            {freshReauth ? 'Identity verified (5m)' : 'Verify identity'}
-          </button>
-          <button
-            type="button"
-            className="btn btn--secondary btn--sm t-press t-focus-ring"
-            onClick={() => handleSignOut(false)}
-            disabled={busyAction !== null}
-          >
-            Sign out
-          </button>
-          <button
-            type="button"
-            className="btn btn--danger btn--sm t-press t-focus-ring"
-            onClick={() => handleSignOut(true)}
-            disabled={busyAction !== null}
-          >
-            Sign out all devices
-          </button>
-        </div>
-      </header>
+          <div className="workspace-header-actions">
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm t-press t-focus-ring"
+              onClick={() => {
+                pendingReauthActionRef.current = null;
+                setReauthReason('Verify your identity for the next 5 minutes of security changes.');
+                setReauthOpen(true);
+              }}
+            >
+              {freshReauth ? 'Identity verified (5m)' : 'Verify identity'}
+            </button>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm t-press t-focus-ring"
+              onClick={() => handleSignOut(false)}
+              disabled={busyAction !== null}
+            >
+              Sign out
+            </button>
+            <button
+              type="button"
+              className="btn btn--danger btn--sm t-press t-focus-ring"
+              onClick={() => handleSignOut(true)}
+              disabled={busyAction !== null}
+            >
+              Sign out all devices
+            </button>
+          </div>
+        </header>
+      )}
 
       {banner ? (
         <div
@@ -738,6 +780,8 @@ export function AccountSecurityPage({
           }
         }}
       />
-    </main>
+    </>
   );
+
+  return embeddedInShell ? content : <main className="workspace-shell">{content}</main>;
 }

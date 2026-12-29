@@ -43,6 +43,13 @@
       "when": 1798493980250,
       "tag": "0005_phase2_app_role_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798540662654,
+      "tag": "0006_seed_starting_roles",
+      "breakpoints": true
     }
   ]
 }

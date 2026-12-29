@@ -247,12 +247,42 @@ describe('platform auth policy and default-deny guards', () => {
       }),
     ).toThrow(/do not hold in this branch/i);
 
-    // 8. Branch A manager CAN assign and revoke a role whose permissions they hold in Branch A
+    // 8. Non-Admin CANNOT assign or revoke any role that includes auth.roles.manage
+    //    (e.g., an HR Manager cannot appoint or remove another HR Manager)
     expect(() =>
       assertCanAssignRole({
         actor: hrManagerBranchA,
         targetUserId: receptionistBranchA.userId,
-        targetRoleSlug: 'receptionist',
+        targetRoleSlug: 'hr',
+        targetRolePermissions: [
+          HR_PERMISSIONS.STAFF_READ,
+          HR_PERMISSIONS.STAFF_WRITE,
+          PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE,
+        ],
+        targetBranchId: BRANCH_A,
+      }),
+    ).toThrow(/auth\.roles\.manage/i);
+
+    expect(() =>
+      assertCanRevokeRole({
+        actor: hrManagerBranchA,
+        targetUserId: receptionistBranchA.userId,
+        targetRoleSlug: 'hr',
+        targetRolePermissions: [
+          HR_PERMISSIONS.STAFF_READ,
+          PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE,
+        ],
+        targetBranchId: BRANCH_A,
+      }),
+    ).toThrow(/auth\.roles\.manage/i);
+
+    // 9. Branch A manager CAN assign and revoke a role whose permissions they hold in Branch A
+    //    (without auth.roles.manage)
+    expect(() =>
+      assertCanAssignRole({
+        actor: hrManagerBranchA,
+        targetUserId: receptionistBranchA.userId,
+        targetRoleSlug: 'branch_manager',
         targetRolePermissions: [HR_PERMISSIONS.STAFF_READ],
         targetBranchId: BRANCH_A,
       }),
@@ -262,13 +292,41 @@ describe('platform auth policy and default-deny guards', () => {
       assertCanRevokeRole({
         actor: hrManagerBranchA,
         targetUserId: receptionistBranchA.userId,
-        targetRoleSlug: 'receptionist',
+        targetRoleSlug: 'branch_manager',
         targetRolePermissions: [HR_PERMISSIONS.STAFF_READ],
         targetBranchId: BRANCH_A,
       }),
     ).not.toThrow();
 
-    // 9. Global Admin holding all target permissions can assign/revoke Admin & all-branches to another user
+    // 10. Global Admin CAN assign/revoke HR (with auth.roles.manage), Admin, & all-branches to another user
+    expect(() =>
+      assertCanAssignRole({
+        actor: globalAdmin,
+        targetUserId: receptionistBranchA.userId,
+        targetRoleSlug: 'hr',
+        targetRolePermissions: [
+          HR_PERMISSIONS.STAFF_READ,
+          HR_PERMISSIONS.STAFF_WRITE,
+          PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE,
+        ],
+        targetBranchId: BRANCH_A,
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      assertCanRevokeRole({
+        actor: globalAdmin,
+        targetUserId: receptionistBranchA.userId,
+        targetRoleSlug: 'hr',
+        targetRolePermissions: [
+          HR_PERMISSIONS.STAFF_READ,
+          HR_PERMISSIONS.STAFF_WRITE,
+          PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE,
+        ],
+        targetBranchId: BRANCH_A,
+      }),
+    ).not.toThrow();
+
     expect(() =>
       assertCanAssignRole({
         actor: globalAdmin,

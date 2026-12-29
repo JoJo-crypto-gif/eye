@@ -42,7 +42,7 @@ Do not build later modules until asked.
 - Login is by emailed one-time set-password link. No public sign-up
 - Permissions are strings such as `hr.staff.read`; roles group them
 - Users can hold multiple roles, each scoped to one branch or all branches (`user_roles.branch_id` null = all). Staff have a separate home branch. No "deny" rules; job title is not a role
-- Only an Admin can grant Admin or all-branches roles, or disable an Admin (never the last active Admin). Nobody can change their own role, approve their own leave/appraisal, or assign/revoke permissions they do not hold in that branch
+- Only an Admin can grant or revoke Admin, all-branches roles, or any role containing `auth.roles.manage`, or disable an Admin (never the last active Admin). Nobody can change their own role, approve their own leave/appraisal, or assign/revoke permissions they do not hold in that branch
 - HR records leave for staff without logins
 - The first Admin is created by a command-line setup step
 - Deactivating staff disables the login and ends all sessions

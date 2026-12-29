@@ -8,6 +8,7 @@ import {
   passkeyListResponseSchema,
   passkeyOptionsResponseSchema,
   passkeyRegisterVerifyResponseSchema,
+  permissionsCatalogResponseSchema,
   reauthenticateResponseSchema,
   recoveryCodesRegenerateResponseSchema,
   recoveryCodesStatusResponseSchema,
@@ -27,6 +28,7 @@ import {
   type PasskeyOptionsResponse,
   type PasskeyRegisterVerifyResponse,
   type PasswordResetConfirm,
+  type PermissionsCatalogResponse,
   type ReauthenticateRequest,
   type ReauthenticateResponse,
   type RecoveryCodesRegenerateResponse,
@@ -388,6 +390,17 @@ export function adminResetUserMfa(
       ...(body.reason ? { reason: body.reason } : {}),
     },
     schema: adminResetMfaResponseSchema,
+    signal: options?.signal,
+    fetchImpl: options?.fetchImpl,
+  });
+}
+
+export function fetchPermissionsCatalog(
+  options?: CallOptions,
+): Promise<PermissionsCatalogResponse> {
+  return apiRequest('/permissions', {
+    method: 'GET',
+    schema: permissionsCatalogResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
   });

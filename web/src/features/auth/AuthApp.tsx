@@ -2,6 +2,8 @@ import type { AuthMeResponse, HealthResponse } from '@eye-clinic/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { fetchAuthMe } from '../../api/auth.js';
 import { clearCsrfToken, fetchHealth } from '../../api/client.js';
+import { AppShell } from '../../components/AppShell.js';
+import { DashboardPage } from '../dashboard/DashboardPage.js';
 import { AccountSecurityPage } from './pages/AccountSecurityPage.js';
 import { ConfirmEmailPage } from './pages/ConfirmEmailPage.js';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage.js';
@@ -155,7 +157,7 @@ export function AuthApp() {
           me={session.me}
           onVerified={async () => {
             await refreshSession();
-            navigate('/account');
+            navigate('/');
           }}
           onSignedOut={() => {
             clearCsrfToken();
@@ -172,7 +174,7 @@ export function AuthApp() {
           me={session.me}
           onEnrolled={async () => {
             await refreshSession();
-            navigate('/account');
+            navigate('/');
           }}
           onSignedOut={() => {
             clearCsrfToken();
@@ -183,19 +185,42 @@ export function AuthApp() {
       );
     }
 
+    const handleSignedOut = () => {
+      clearCsrfToken();
+      setSession({ kind: 'anonymous' });
+      navigate('/login');
+    };
+
+    const isAccountRoute = route.pathname === '/account';
+
     return (
-      <AccountSecurityPage
+      <AppShell
         me={session.me}
         health={health}
-        onRefreshMe={async () => {
-          await refreshSession();
-        }}
-        onSignedOut={() => {
-          clearCsrfToken();
-          setSession({ kind: 'anonymous' });
-          navigate('/login');
-        }}
-      />
+        currentPath={isAccountRoute ? '/account' : '/'}
+        pageTitle={isAccountRoute ? 'Account & Security' : 'Dashboard'}
+        pageSubtitle={
+          isAccountRoute
+            ? 'Manage MFA, passkeys, recovery codes, password, and email.'
+            : 'Eye Clinic ERP workspace overview'
+        }
+        onNavigate={navigate}
+        onSignedOut={handleSignedOut}
+      >
+        {isAccountRoute ? (
+          <AccountSecurityPage
+            me={session.me}
+            health={health}
+            embeddedInShell
+            onRefreshMe={async () => {
+              await refreshSession();
+            }}
+            onSignedOut={handleSignedOut}
+          />
+        ) : (
+          <DashboardPage me={session.me} health={health} onNavigate={navigate} />
+        )}
+      </AppShell>
     );
   }
 
@@ -207,6 +232,7 @@ export function AuthApp() {
     <LoginPage
       onAuthenticated={async () => {
         await refreshSession();
+        navigate('/');
       }}
       onNavigate={navigate}
     />

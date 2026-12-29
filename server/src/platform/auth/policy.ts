@@ -86,8 +86,9 @@ export type RoleAssignmentPolicyInput = {
  * 1. Nobody can change their own role.
  * 2. Only a global Admin can assign or revoke the Admin role.
  * 3. Only a global Admin can assign or revoke an all-branches assignment (`branchId === null`).
- * 4. Actor must hold `auth.roles.manage` for the target branch (or all branches).
- * 5. Actor must hold every permission of the target role in that same target branch
+ * 4. Only a global Admin can assign or revoke any role containing `auth.roles.manage`.
+ * 5. Actor must hold `auth.roles.manage` for the target branch (or all branches).
+ * 6. Actor must hold every permission of the target role in that same target branch
  *    (prevents privilege escalation or stripping higher-privileged roles).
  */
 export function assertCanModifyRoleAssignment(
@@ -106,6 +107,15 @@ export function assertCanModifyRoleAssignment(
 
   if (targetBranchId === null && !isGlobalAdmin(actor)) {
     throw AppError.forbidden(`Only an Admin can ${action} an all-branches role assignment`);
+  }
+
+  if (
+    targetRolePermissions.includes(PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE) &&
+    !isGlobalAdmin(actor)
+  ) {
+    throw AppError.forbidden(
+      `Only an Admin can ${action} a role that includes ${PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE}`,
+    );
   }
 
   const requiredBranch: TargetBranchRequirement = targetBranchId === null ? 'all' : targetBranchId;
