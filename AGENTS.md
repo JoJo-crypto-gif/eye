@@ -67,6 +67,7 @@ Do not build later modules until asked.
 ## Frontend
 - Feature folders, one shared API client, accessible forms
 - Hiding a button is not security
+- Follow `docs/ui-guidelines.md` for shared colours, typography, spacing, components, states, accessibility, and motion
 - Use the Transitions.dev skill for motion. Keep it subtle and respect
   `prefers-reduced-motion`
 

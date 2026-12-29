@@ -8,10 +8,17 @@ export function SuccessCheck() {
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
       >
-        <circle cx="16" cy="16" r="15" fill="#dcfce7" stroke="#16a34a" strokeWidth="1.5" />
+        <circle
+          cx="16"
+          cy="16"
+          r="15"
+          fill="var(--success-bg)"
+          stroke="var(--success-dot)"
+          strokeWidth="1.5"
+        />
         <path
           d="M9.5 16.5L14 21L22.5 11.5"
-          stroke="#166534"
+          stroke="var(--success-ink)"
           strokeWidth="2.5"
           strokeLinecap="round"
           strokeLinejoin="round"

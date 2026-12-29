@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import { requestPasswordReset } from '../../../api/auth.js';
+import { AlertBanner } from '../../../components/AlertBanner.js';
+import { Spinner } from '../../../components/Spinner.js';
+import { AuthLayout } from '../components/AuthLayout.js';
 import { SuccessCheck } from '../components/SuccessCheck.js';
 import { formatAuthError } from '../errors.js';
 
@@ -28,102 +31,94 @@ export function ForgotPasswordPage({ onNavigate }: ForgotPasswordPageProps) {
   }
 
   return (
-    <main className="auth-page">
-      <div className="auth-brand">
-        <span className="auth-brand-mark" aria-hidden="true">
-          EC
-        </span>
-        <span className="auth-brand-name">Eye Clinic ERP</span>
-      </div>
+    <AuthLayout labelledBy="forgot-title">
+      <h1 id="forgot-title">Reset your password</h1>
+      <p className="auth-subtitle">
+        Enter your work email and we will send a one-time reset link valid for 1 hour.
+      </p>
 
-      <section
-        className="auth-card t-panel-slide"
-        data-open="true"
-        aria-labelledby="forgot-title"
-      >
-        <h1 id="forgot-title">Reset your password</h1>
-        <p className="auth-subtitle">
-          Enter your work email and we will send a one-time reset link valid for 1 hour.
-        </p>
+      {error ? <AlertBanner kind="error">{error}</AlertBanner> : null}
 
-        {error ? (
-          <div className="alert alert--error" role="alert">
-            {error}
-          </div>
-        ) : null}
-
-        {submittedMessage ? (
-          <div>
-            <div className="success-banner">
-              <SuccessCheck />
-              <div role="status" aria-live="polite">
-                <strong>Check your inbox</strong>
-                <p className="field-hint" style={{ marginBlockStart: '0.25rem' }}>
-                  {submittedMessage}
-                </p>
-              </div>
+      {submittedMessage ? (
+        <div>
+          <div className="success-banner">
+            <SuccessCheck />
+            <div role="status" aria-live="polite">
+              <strong>Check your inbox</strong>
+              <p className="field-hint" style={{ marginBlockStart: '0.25rem' }}>
+                {submittedMessage}
+              </p>
             </div>
-            <p className="field-hint" style={{ marginBlockEnd: '1rem' }}>
-              Note: resetting your password signs out all devices and never removes multi-factor
-              authentication.
-            </p>
-            <button
-              type="button"
-              className="btn btn--secondary btn--full t-press t-focus-ring"
-              onClick={() => onNavigate('/login')}
-            >
-              Back to sign in
-            </button>
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} aria-labelledby="forgot-title">
-            <div className="field">
-              <label htmlFor="forgot-email">
-                Work email <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id="forgot-email"
-                name="email"
-                type="email"
-                className="input-control t-focus-ring"
-                value={email}
-                onChange={(event) => {
-                  setEmail(event.target.value);
-                  if (error) setError(null);
-                }}
-                autoComplete="username"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                autoFocus
-                enterKeyHint="done"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="btn btn--primary btn--full t-press t-focus-ring"
-              disabled={submitting}
-            >
-              {submitting ? 'Sending link…' : 'Send reset link'}
-            </button>
-          </form>
-        )}
-
-        <div className="auth-footer">
-          <a
-            href="/login"
-            className="t-focus-ring"
-            onClick={(event) => {
-              event.preventDefault();
-              onNavigate('/login');
-            }}
+          <p className="field-hint" style={{ marginBlockEnd: '1rem' }}>
+            Note: resetting your password signs out all devices and never removes multi-factor
+            authentication.
+          </p>
+          <button
+            type="button"
+            className="btn btn--secondary btn--lg btn--full t-press t-focus-ring"
+            onClick={() => onNavigate('/login')}
           >
             Back to sign in
-          </a>
+          </button>
         </div>
-      </section>
-    </main>
+      ) : (
+        <form onSubmit={handleSubmit} aria-labelledby="forgot-title">
+          <div className="field">
+            <label htmlFor="forgot-email">
+              Work email <span aria-hidden="true">*</span>
+            </label>
+            <input
+              id="forgot-email"
+              name="email"
+              type="email"
+              className="input-control t-focus-ring"
+              value={email}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="name@clinic.example"
+              autoComplete="username"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              autoFocus
+              enterKeyHint="done"
+            />
+          </div>
+
+          <button
+            type="submit"
+            className="btn btn--primary btn--lg btn--full t-press t-focus-ring"
+            disabled={submitting}
+            aria-busy={submitting || undefined}
+          >
+            {submitting ? (
+              <>
+                <Spinner size={16} decorative />
+                <span>Sending link…</span>
+              </>
+            ) : (
+              'Send reset link'
+            )}
+          </button>
+        </form>
+      )}
+
+      <div className="auth-footer">
+        <a
+          href="/login"
+          className="t-focus-ring"
+          onClick={(event) => {
+            event.preventDefault();
+            onNavigate('/login');
+          }}
+        >
+          Back to sign in
+        </a>
+      </div>
+    </AuthLayout>
   );
 }

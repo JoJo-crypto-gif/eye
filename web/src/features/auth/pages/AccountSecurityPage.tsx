@@ -12,6 +12,9 @@ import {
   regenerateRecoveryCodes,
   requestEmailChange,
 } from '../../../api/auth.js';
+import { AlertBanner } from '../../../components/AlertBanner.js';
+import { PageHeader } from '../../../components/PageHeader.js';
+import { Spinner } from '../../../components/Spinner.js';
 import { formatAssignmentBranch, isGlobalAdminUser } from '../access.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { MfaSetupFlow } from '../components/MfaSetupFlow.js';
@@ -23,7 +26,10 @@ import { performSignOut } from '../sign-out.js';
 
 export type AccountSecurityPageProps = {
   me: AuthMeResponse;
-  health?: { kind: 'loading' } | { kind: 'ok'; data: HealthResponse } | { kind: 'error'; message: string };
+  health?:
+    | { kind: 'loading' }
+    | { kind: 'ok'; data: HealthResponse }
+    | { kind: 'error'; message: string };
   onRefreshMe: () => Promise<void>;
   onSignedOut: () => void;
   embeddedInShell?: boolean;
@@ -91,10 +97,7 @@ export function AccountSecurityPage({
       setLoadingDetails(true);
     }
     try {
-      const [pkRes, rcRes] = await Promise.all([
-        fetchPasskeys(),
-        fetchRecoveryCodesStatus(),
-      ]);
+      const [pkRes, rcRes] = await Promise.all([fetchPasskeys(), fetchRecoveryCodesStatus()]);
       setPasskeys(pkRes.passkeys);
       setRecoveryRemaining(rcRes.remainingCount);
     } catch (err: unknown) {
@@ -324,45 +327,59 @@ export function AccountSecurityPage({
   const freshReauth = hasFreshReauthWindow();
 
   const content = (
-    <>
+    <div className="dashboard-stack">
       {embeddedInShell ? (
-        <div className="account-toolbar">
-          <div className="workspace-header-meta">
-            <span className="status-badge" data-state={hasAnyMfa ? 'ok' : 'warn'}>
-              {hasAnyMfa ? 'MFA active' : 'MFA not enabled'}
-            </span>
-            {me.assignments.length > 0 ? (
-              <ul className="role-chip-list" aria-label="Assigned roles">
-                {me.assignments.map((a) => (
-                  <li key={`${a.roleId}-${a.branchId ?? 'all'}`} className="role-chip">
-                    {a.roleSlug} · {formatAssignmentBranch(a)}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+        <>
+          <PageHeader
+            title="Account & Security"
+            description="Manage multi-factor authentication, passkeys, recovery codes, password, and work email."
+            actions={
+              <>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm t-press t-focus-ring"
+                  onClick={() => {
+                    pendingReauthActionRef.current = null;
+                    setReauthReason(
+                      'Verify your identity for the next 5 minutes of security changes.',
+                    );
+                    setReauthOpen(true);
+                  }}
+                >
+                  {freshReauth ? 'Identity verified (5m)' : 'Verify identity'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--danger btn--sm t-press t-focus-ring"
+                  onClick={() => handleSignOut(true)}
+                  disabled={busyAction !== null}
+                >
+                  Sign out all devices
+                </button>
+              </>
+            }
+          />
+          <div className="account-toolbar">
+            <div className="workspace-header-meta">
+              <span className="status-badge" data-state={hasAnyMfa ? 'ok' : 'warn'}>
+                {hasAnyMfa ? 'MFA active' : 'MFA not enabled'}
+              </span>
+              {me.assignments.length > 0 ? (
+                <ul className="role-chip-list" aria-label="Assigned roles">
+                  {me.assignments.map((a) => (
+                    <li
+                      key={`${a.roleId}-${a.branchId ?? 'all'}`}
+                      className={`role-chip${a.branchId === null ? ' role-chip--brand' : ''}`}
+                    >
+                      {a.roleSlug} · {formatAssignmentBranch(a)}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+            <span className="field-hint">{me.user.email}</span>
           </div>
-          <div className="workspace-header-actions">
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm t-press t-focus-ring"
-              onClick={() => {
-                pendingReauthActionRef.current = null;
-                setReauthReason('Verify your identity for the next 5 minutes of security changes.');
-                setReauthOpen(true);
-              }}
-            >
-              {freshReauth ? 'Identity verified (5m)' : 'Verify identity'}
-            </button>
-            <button
-              type="button"
-              className="btn btn--danger btn--sm t-press t-focus-ring"
-              onClick={() => handleSignOut(true)}
-              disabled={busyAction !== null}
-            >
-              Sign out all devices
-            </button>
-          </div>
-        </div>
+        </>
       ) : (
         <header className="workspace-header">
           <div className="workspace-header-left">
@@ -383,7 +400,10 @@ export function AccountSecurityPage({
             {me.assignments.length > 0 ? (
               <ul className="role-chip-list" aria-label="Assigned roles">
                 {me.assignments.map((a) => (
-                  <li key={`${a.roleId}-${a.branchId ?? 'all'}`} className="role-chip">
+                  <li
+                    key={`${a.roleId}-${a.branchId ?? 'all'}`}
+                    className={`role-chip${a.branchId === null ? ' role-chip--brand' : ''}`}
+                  >
                     {a.roleSlug} · {formatAssignmentBranch(a)}
                   </li>
                 ))}
@@ -424,20 +444,18 @@ export function AccountSecurityPage({
       )}
 
       {banner ? (
-        <div
-          className={`alert alert--${banner.kind}`}
-          role={banner.kind === 'error' ? 'alert' : 'status'}
-          aria-live="polite"
-        >
+        <AlertBanner kind={banner.kind} onDismiss={() => setBanner(null)}>
           {banner.text}
-        </div>
+        </AlertBanner>
       ) : null}
 
       <div className="security-grid">
-        {/* ── Authenticator App (TOTP) ─────────────────────────────────────── */}
         <section className="security-card" aria-labelledby="totp-heading">
           <div className="security-card-header">
-            <h2 id="totp-heading">Authenticator app (TOTP)</h2>
+            <div className="security-card-title-group">
+              <h2 id="totp-heading">Authenticator app (TOTP)</h2>
+              <p className="security-card-sub">6-digit time-based verification codes</p>
+            </div>
             <span className="status-badge" data-state={me.mfa.totpEnabled ? 'ok' : 'neutral'}>
               {me.mfa.totpEnabled ? 'Enabled' : 'Not enabled'}
             </span>
@@ -479,9 +497,12 @@ export function AccountSecurityPage({
               type="button"
               className="btn btn--primary btn--sm t-press t-focus-ring"
               onClick={() =>
-                runWithReauth('Confirm your identity before setting up an authenticator app.', async () => {
-                  setActiveInlineSetup('totp');
-                })
+                runWithReauth(
+                  'Confirm your identity before setting up an authenticator app.',
+                  async () => {
+                    setActiveInlineSetup('totp');
+                  },
+                )
               }
               disabled={busyAction !== null}
             >
@@ -490,11 +511,16 @@ export function AccountSecurityPage({
           )}
         </section>
 
-        {/* ── Passkeys ─────────────────────────────────────────────────────── */}
         <section className="security-card" aria-labelledby="passkeys-heading">
           <div className="security-card-header">
-            <h2 id="passkeys-heading">Passkeys</h2>
-            <span className="status-badge" data-state={me.mfa.passkeyCount > 0 ? 'ok' : 'neutral'}>
+            <div className="security-card-title-group">
+              <h2 id="passkeys-heading">Passkeys</h2>
+              <p className="security-card-sub">Device passkeys and hardware security keys</p>
+            </div>
+            <span
+              className="status-badge"
+              data-state={me.mfa.passkeyCount > 0 ? 'ok' : 'neutral'}
+            >
               {me.mfa.passkeyCount} registered
             </span>
           </div>
@@ -504,13 +530,24 @@ export function AccountSecurityPage({
           </p>
 
           {loadingDetails ? (
-            <p className="field-hint">Loading passkeys…</p>
+            <div
+              className="skel-list"
+              role="status"
+              aria-live="polite"
+              aria-label="Loading passkeys"
+              style={{ marginBlockEnd: '1rem' }}
+            >
+              <div className="t-skel-skeleton is-pulsing skel-card-row">
+                <span className="t-skel-bar" style={{ width: '48%' }} />
+                <span className="t-skel-bar" style={{ width: '76%', height: '0.75rem' }} />
+              </div>
+            </div>
           ) : passkeys.length > 0 ? (
             <ul className="item-list">
               {passkeys.map((pk) => (
                 <li key={pk.id} className="item-list-row">
                   <div>
-                    <strong>{pk.label}</strong>
+                    <div className="item-list-title">{pk.label}</div>
                     <div className="item-list-meta">
                       {pk.deviceType === 'multiDevice' ? 'Synced passkey' : 'Device-bound key'}
                       {pk.backedUp ? ' · Backed up' : ''} · Last used:{' '}
@@ -529,9 +566,12 @@ export function AccountSecurityPage({
               ))}
             </ul>
           ) : (
-            <p className="field-hint" style={{ marginBlockEnd: '1rem' }}>
-              No passkeys registered yet.
-            </p>
+            <div className="empty-state" style={{ marginBlockEnd: '1rem', padding: '1.25rem' }}>
+              <p className="empty-state-title">No passkeys registered yet</p>
+              <p className="empty-state-desc">
+                Register a device passkey or hardware key for faster, phishing-resistant sign-in.
+              </p>
+            </div>
           )}
 
           {activeInlineSetup === 'passkey' ? (
@@ -568,28 +608,24 @@ export function AccountSecurityPage({
           )}
         </section>
 
-        {/* ── Recovery Codes ───────────────────────────────────────────────── */}
         <section className="security-card security-card--full" aria-labelledby="recovery-heading">
           <div className="security-card-header">
-            <h2 id="recovery-heading">One-time recovery codes</h2>
+            <div className="security-card-title-group">
+              <h2 id="recovery-heading">One-time recovery codes</h2>
+              <p className="security-card-sub">
+                Emergency backup access stored strictly as cryptographic hashes
+              </p>
+            </div>
             <span
               className="status-badge"
-              data-state={
-                !hasAnyMfa
-                  ? 'neutral'
-                  : (recoveryRemaining ?? 0) > 2
-                    ? 'ok'
-                    : 'warn'
-              }
+              data-state={!hasAnyMfa ? 'neutral' : (recoveryRemaining ?? 0) > 2 ? 'ok' : 'warn'}
             >
-              {loadingDetails
-                ? 'Checking…'
-                : `${recoveryRemaining ?? 0} unused remaining`}
+              {loadingDetails ? 'Checking…' : `${recoveryRemaining ?? 0} unused remaining`}
             </span>
           </div>
           <p>
             Recovery codes let you sign in if you lose access to your authenticator app or passkey.
-            Codes are stored only as cryptographic hashes and shown once when generated.
+            Codes are shown only once when generated.
           </p>
 
           {regeneratedCodes ? (
@@ -615,12 +651,15 @@ export function AccountSecurityPage({
           ) : null}
         </section>
 
-        {/* ── Change Password ──────────────────────────────────────────────── */}
         <section className="security-card" aria-labelledby="change-password-heading">
-          <h2 id="change-password-heading">Change password</h2>
+          <div className="security-card-header">
+            <div className="security-card-title-group">
+              <h2 id="change-password-heading">Change password</h2>
+              <p className="security-card-sub">Rotates this session and signs out other devices</p>
+            </div>
+          </div>
           <p>
-            Updating your password rotates this session, signs out all other devices, and voids
-            pending reset or email-change links.
+            Updating your password voids pending reset or email-change links and keeps MFA active.
           </p>
           <form onSubmit={handlePasswordChangeSubmit} aria-labelledby="change-password-heading">
             <PasswordField
@@ -639,15 +678,27 @@ export function AccountSecurityPage({
               type="submit"
               className="btn btn--primary btn--sm t-press t-focus-ring"
               disabled={busyAction !== null}
+              aria-busy={busyAction === 'password' || undefined}
             >
-              {busyAction === 'password' ? 'Updating password…' : 'Update password'}
+              {busyAction === 'password' ? (
+                <>
+                  <Spinner size={15} decorative />
+                  <span>Updating password…</span>
+                </>
+              ) : (
+                'Update password'
+              )}
             </button>
           </form>
         </section>
 
-        {/* ── Change Email Address ─────────────────────────────────────────── */}
         <section className="security-card" aria-labelledby="change-email-heading">
-          <h2 id="change-email-heading">Change email address</h2>
+          <div className="security-card-header">
+            <div className="security-card-title-group">
+              <h2 id="change-email-heading">Change email address</h2>
+              <p className="security-card-sub">Verified by link before changing sign-in email</p>
+            </div>
+          </div>
           <p>
             We verify your new email address before making the change and notify{' '}
             <strong>{me.user.email}</strong> immediately.
@@ -676,20 +727,32 @@ export function AccountSecurityPage({
               type="submit"
               className="btn btn--primary btn--sm t-press t-focus-ring"
               disabled={busyAction !== null}
+              aria-busy={busyAction === 'email' || undefined}
             >
-              {busyAction === 'email' ? 'Sending verification…' : 'Send verification link'}
+              {busyAction === 'email' ? (
+                <>
+                  <Spinner size={15} decorative />
+                  <span>Sending verification…</span>
+                </>
+              ) : (
+                'Send verification link'
+              )}
             </button>
           </form>
         </section>
 
-        {/* ── Admin MFA Reset (for another user who lost MFA) ──────────────── */}
         {isGlobalAdmin ? (
           <section
-            className="security-card security-card--full"
+            className="security-card security-card--full security-card--danger"
             aria-labelledby="admin-mfa-reset-heading"
           >
             <div className="security-card-header">
-              <h2 id="admin-mfa-reset-heading">Admin: Reset another user’s lost MFA</h2>
+              <div className="security-card-title-group">
+                <h2 id="admin-mfa-reset-heading">Admin: Reset another user’s lost MFA</h2>
+                <p className="security-card-sub">
+                  Clears target factors and active sessions with a permanent audit record
+                </p>
+              </div>
               <span className="status-badge" data-state="warn">
                 Global Admin · Audited
               </span>
@@ -700,44 +763,54 @@ export function AccountSecurityPage({
               <code>npm run cli:reset-mfa</code> for sole-Admin recovery).
             </p>
             <form onSubmit={handleAdminResetMfaSubmit} aria-labelledby="admin-mfa-reset-heading">
-              <div className="field">
-                <label htmlFor="admin-reset-email">
-                  Target user email <span aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="admin-reset-email"
-                  name="email"
-                  type="email"
-                  className="input-control t-focus-ring"
-                  value={adminTargetEmail}
-                  onChange={(event) => setAdminTargetEmail(event.target.value)}
-                  placeholder="staff@clinic.example"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="admin-reset-reason">Reason (recorded in audit log)</label>
-                <input
-                  id="admin-reset-reason"
-                  name="reason"
-                  type="text"
-                  className="input-control t-focus-ring"
-                  value={adminReason}
-                  onChange={(event) => setAdminReason(event.target.value)}
-                  placeholder="e.g. Lost phone verified in person at main clinic"
-                  maxLength={500}
-                />
+              <div className="security-grid" style={{ marginBlockEnd: '0.25rem' }}>
+                <div className="field" style={{ marginBlockEnd: '0.75rem' }}>
+                  <label htmlFor="admin-reset-email">
+                    Target user email <span aria-hidden="true">*</span>
+                  </label>
+                  <input
+                    id="admin-reset-email"
+                    name="email"
+                    type="email"
+                    className="input-control t-focus-ring"
+                    value={adminTargetEmail}
+                    onChange={(event) => setAdminTargetEmail(event.target.value)}
+                    placeholder="staff@clinic.example"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                  />
+                </div>
+                <div className="field" style={{ marginBlockEnd: '0.75rem' }}>
+                  <label htmlFor="admin-reset-reason">Reason (recorded in audit log)</label>
+                  <input
+                    id="admin-reset-reason"
+                    name="reason"
+                    type="text"
+                    className="input-control t-focus-ring"
+                    value={adminReason}
+                    onChange={(event) => setAdminReason(event.target.value)}
+                    placeholder="e.g. Lost phone verified in person at main clinic"
+                    maxLength={500}
+                  />
+                </div>
               </div>
               <button
                 type="submit"
                 className="btn btn--danger btn--sm t-press t-focus-ring"
                 disabled={busyAction !== null}
+                aria-busy={busyAction === 'admin-reset-mfa' || undefined}
               >
-                {busyAction === 'admin-reset-mfa' ? 'Resetting MFA…' : 'Reset user MFA'}
+                {busyAction === 'admin-reset-mfa' ? (
+                  <>
+                    <Spinner size={15} decorative />
+                    <span>Resetting MFA…</span>
+                  </>
+                ) : (
+                  'Reset user MFA'
+                )}
               </button>
             </form>
           </section>
@@ -775,7 +848,7 @@ export function AccountSecurityPage({
           }
         }}
       />
-    </>
+    </div>
   );
 
   return embeddedInShell ? content : <main className="workspace-shell">{content}</main>;

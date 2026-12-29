@@ -6,6 +6,8 @@ import {
   startTotpSetup,
   verifyPasskeyRegister,
 } from '../../../api/auth.js';
+import { AlertBanner } from '../../../components/AlertBanner.js';
+import { Spinner } from '../../../components/Spinner.js';
 import { formatAuthError } from '../errors.js';
 import {
   createPasskeyCredential,
@@ -66,20 +68,8 @@ export type MfaSetupFlowProps = {
   mode: 'pending_setup' | 'manage';
   allowTotp?: boolean;
   allowPasskey?: boolean;
-  /**
-   * Fires immediately once the server confirms MFA enrolment (even while recovery codes
-   * are still displayed) so parent security status and recovery code counts refresh at once.
-   */
   onEnrolled?: (info: MfaEnrolmentEvent) => void | Promise<void>;
-  /**
-   * Fires when the enrolment flow finishes (immediately if no recovery codes were issued,
-   * or after the user acknowledges saving their one-time recovery codes).
-   */
   onCompleted: (info: { rotatedToVerified: boolean }) => void | Promise<void>;
-  /**
-   * Optional cancel callback rendered only before enrolment completes.
-   * Automatically hidden while one-time recovery codes are displayed.
-   */
   onCancel?: () => void;
   cancelLabel?: string;
   /** Initial recovery codes (used by unit tests verifying recovery-code presentation state). */
@@ -239,7 +229,7 @@ export function MfaSetupFlow({
   if (allowPasskey) tabs.push({ value: 'passkey', label: 'Passkey' });
 
   return (
-    <div>
+    <div className="t-panel-slide" data-open="true">
       {tabs.length > 1 ? (
         <div style={{ marginBlockEnd: '1.125rem' }}>
           <SlidingTabs
@@ -254,11 +244,7 @@ export function MfaSetupFlow({
         </div>
       ) : null}
 
-      {error ? (
-        <div className="alert alert--error" role="alert">
-          {error}
-        </div>
-      ) : null}
+      {error ? <AlertBanner kind="error">{error}</AlertBanner> : null}
 
       {tab === 'totp' && allowTotp ? (
         totpSetup ? (
@@ -292,10 +278,18 @@ export function MfaSetupFlow({
             <div className="btn-row">
               <button
                 type="submit"
-                className="btn btn--primary t-press t-focus-ring"
+                className="btn btn--primary btn--sm t-press t-focus-ring"
                 disabled={busy}
+                aria-busy={busy || undefined}
               >
-                {busy ? 'Verifying…' : 'Verify and enable authenticator'}
+                {busy ? (
+                  <>
+                    <Spinner size={15} decorative />
+                    <span>Verifying…</span>
+                  </>
+                ) : (
+                  'Verify and enable authenticator'
+                )}
               </button>
               <button
                 type="button"
@@ -315,11 +309,19 @@ export function MfaSetupFlow({
             </p>
             <button
               type="button"
-              className="btn btn--primary t-press t-focus-ring"
+              className="btn btn--primary btn--sm t-press t-focus-ring"
               onClick={handleStartTotp}
               disabled={busy}
+              aria-busy={busy || undefined}
             >
-              {busy ? 'Starting setup…' : 'Set up authenticator app'}
+              {busy ? (
+                <>
+                  <Spinner size={15} decorative />
+                  <span>Starting setup…</span>
+                </>
+              ) : (
+                'Set up authenticator app'
+              )}
             </button>
           </div>
         )
@@ -354,17 +356,25 @@ export function MfaSetupFlow({
             </div>
             <button
               type="submit"
-              className="btn btn--primary t-press t-focus-ring"
+              className="btn btn--primary btn--sm t-press t-focus-ring"
               disabled={busy}
+              aria-busy={busy || undefined}
             >
-              {busy ? 'Waiting for passkey…' : 'Register passkey'}
+              {busy ? (
+                <>
+                  <Spinner size={15} decorative />
+                  <span>Waiting for passkey…</span>
+                </>
+              ) : (
+                'Register passkey'
+              )}
             </button>
           </form>
         ) : (
-          <div className="alert alert--warn" role="status">
+          <AlertBanner kind="warn">
             This browser or context does not support WebAuthn passkeys. Ensure you are on HTTPS or
             localhost, or set up an authenticator app instead.
-          </div>
+          </AlertBanner>
         )
       ) : null}
 

@@ -1,6 +1,9 @@
 import type { BranchSummary } from '@eye-clinic/shared';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createBranch, updateBranch } from '../../api/branches.js';
+import { AlertBanner } from '../../components/AlertBanner.js';
+import { Spinner } from '../../components/Spinner.js';
+import { isReducedMotionActive, readMotionTokenMs } from '../../styles/motion-utils.js';
 import { formatAuthError } from '../auth/errors.js';
 
 export type BranchFormDialogProps = {
@@ -63,11 +66,13 @@ export function BranchFormDialog({
 
     if (dialog.open) {
       dialog.classList.remove('is-open');
+      if (isReducedMotionActive()) {
+        dialog.classList.remove('is-closing');
+        dialog.close();
+        return;
+      }
       dialog.classList.add('is-closing');
-      const closeMs =
-        parseFloat(
-          getComputedStyle(document.documentElement).getPropertyValue('--modal-close-dur'),
-        ) || 150;
+      const closeMs = readMotionTokenMs('--modal-close-dur', 150);
       const timer = window.setTimeout(() => {
         dialog.classList.remove('is-closing');
         if (dialog.open) dialog.close();
@@ -132,18 +137,34 @@ export function BranchFormDialog({
   return (
     <dialog ref={dialogRef} className="app-dialog app-dialog--wide t-modal" aria-labelledby={titleId}>
       <div className="app-dialog-body">
-        <h1 id={titleId}>{isEdit ? `Edit branch: ${branch.name}` : 'Add clinic branch'}</h1>
-        <p className="auth-subtitle" style={{ marginBlockEnd: '1rem' }}>
-          {isEdit
-            ? 'Update branch details or active status. All changes are audited.'
-            : 'Create a clinic branch location. Branch codes are stored in uppercase.'}
-        </p>
-
-        {error ? (
-          <div className="alert alert--error" role="alert">
-            {error}
+        <div className="app-dialog-header">
+          <span className="app-dialog-icon" aria-hidden="true">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M3.5 17.5V4.5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v13" />
+              <path d="M12.5 8.5h3a1 1 0 0 1 1 1v8" />
+              <path d="M2 17.5h16" />
+            </svg>
+          </span>
+          <div>
+            <h1 id={titleId}>{isEdit ? `Edit branch: ${branch.name}` : 'Add clinic branch'}</h1>
+            <p className="app-dialog-desc">
+              {isEdit
+                ? 'Update branch details or active status. All changes are audited.'
+                : 'Create a clinic branch location. Branch codes are stored in uppercase.'}
+            </p>
           </div>
-        ) : null}
+        </div>
+
+        {error ? <AlertBanner kind="error">{error}</AlertBanner> : null}
 
         <form onSubmit={handleSubmit} aria-labelledby={titleId}>
           <div className="field">
@@ -252,8 +273,18 @@ export function BranchFormDialog({
               type="submit"
               className="btn btn--primary btn--sm t-press t-focus-ring"
               disabled={busy}
+              aria-busy={busy || undefined}
             >
-              {busy ? 'Saving…' : isEdit ? 'Save changes' : 'Create branch'}
+              {busy ? (
+                <>
+                  <Spinner size={15} decorative />
+                  <span>Saving…</span>
+                </>
+              ) : isEdit ? (
+                'Save changes'
+              ) : (
+                'Create branch'
+              )}
             </button>
           </div>
         </form>
