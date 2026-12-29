@@ -115,7 +115,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
       const normalizedEmail = request.body.email.trim().toLowerCase();
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      await rateLimiter.assertNotLimited(
+      const reservation = await rateLimiter.reserve(
         RATE_LIMIT_POLICIES.login,
         { ip: request.ip, accountKey: normalizedEmail },
         currentTime,
@@ -141,11 +141,6 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
       }
 
       if (!user || !validCredentials) {
-        await rateLimiter.recordFailure(
-          RATE_LIMIT_POLICIES.login,
-          { ip: request.ip, accountKey: normalizedEmail },
-          currentTime,
-        );
         await auditService.record({
           actorUserId: user?.id ?? null,
           action: 'auth.login.failed',
@@ -206,6 +201,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
         requestId: request.id,
       });
 
+      await reservation.release();
       setSessionCookie(reply, rawToken, config);
 
       const status =
@@ -544,7 +540,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
       const principal = request.principal!;
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      await rateLimiter.assertNotLimited(
+      const reservation = await rateLimiter.reserve(
         RATE_LIMIT_POLICIES.reauth,
         { ip: request.ip, accountKey: principal.userId },
         currentTime,
@@ -561,11 +557,6 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
         .limit(1);
 
       if (!user || !user.isActive || user.passwordHash === null) {
-        await rateLimiter.recordFailure(
-          RATE_LIMIT_POLICIES.reauth,
-          { ip: request.ip, accountKey: principal.userId },
-          currentTime,
-        );
         await auditService.record({
           actorUserId: principal.userId,
           action: 'auth.reauth.failed',
@@ -582,11 +573,6 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
 
       const passwordValid = await verifyPassword(user.passwordHash, request.body.password);
       if (!passwordValid) {
-        await rateLimiter.recordFailure(
-          RATE_LIMIT_POLICIES.reauth,
-          { ip: request.ip, accountKey: principal.userId },
-          currentTime,
-        );
         await auditService.record({
           actorUserId: principal.userId,
           action: 'auth.reauth.failed',
@@ -619,11 +605,6 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           });
 
           if (!verification.valid) {
-            await rateLimiter.recordFailure(
-              RATE_LIMIT_POLICIES.reauth,
-              { ip: request.ip, accountKey: principal.userId },
-              currentTime,
-            );
             await auditService.record({
               actorUserId: principal.userId,
               action: 'auth.reauth.failed',
@@ -653,11 +634,6 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
             .returning({ userId: userTotp.userId });
 
           if (updatedTotp.length === 0) {
-            await rateLimiter.recordFailure(
-              RATE_LIMIT_POLICIES.reauth,
-              { ip: request.ip, accountKey: principal.userId },
-              currentTime,
-            );
             await auditService.record({
               actorUserId: principal.userId,
               action: 'auth.reauth.failed',
@@ -678,11 +654,6 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           try {
             codeHash = hashRecoveryCode(request.body.recoveryCode);
           } catch {
-            await rateLimiter.recordFailure(
-              RATE_LIMIT_POLICIES.reauth,
-              { ip: request.ip, accountKey: principal.userId },
-              currentTime,
-            );
             await auditService.record({
               actorUserId: principal.userId,
               action: 'auth.reauth.failed',
@@ -710,11 +681,6 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
             .returning({ id: userRecoveryCodes.id });
 
           if (claimedCode.length === 0) {
-            await rateLimiter.recordFailure(
-              RATE_LIMIT_POLICIES.reauth,
-              { ip: request.ip, accountKey: principal.userId },
-              currentTime,
-            );
             await auditService.record({
               actorUserId: principal.userId,
               action: 'auth.reauth.failed',
@@ -731,11 +697,6 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
 
           secondFactorUsed = 'recovery_code';
         } else {
-          await rateLimiter.recordFailure(
-            RATE_LIMIT_POLICIES.reauth,
-            { ip: request.ip, accountKey: principal.userId },
-            currentTime,
-          );
           await auditService.record({
             actorUserId: principal.userId,
             action: 'auth.reauth.failed',
@@ -767,6 +728,8 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
         userAgent,
         requestId: request.id,
       });
+
+      await reservation.release();
 
       return reply.status(200).send({
         reauthenticatedUntil: new Date(currentTime.getTime() + config.REAUTH_WINDOW_MS).toISOString(),

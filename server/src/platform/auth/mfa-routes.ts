@@ -20,7 +20,7 @@ import type {
   AuthenticationResponseJSON,
   RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { and, count, eq, isNull, lt, or } from 'drizzle-orm';
+import { and, count, eq, isNull, lt, ne, or } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -117,6 +117,9 @@ export type MfaRoutesOptions = {
   now?: () => Date;
 };
 
+const PENDING_SETUP_ALREADY_ENROLLED_MESSAGE =
+  'MFA is already configured; sign in again to complete MFA verification';
+
 export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app, options) => {
   const { db, config, auditService, rateLimiter, allowedOrigins } = options;
   const now = options.now ?? (() => new Date());
@@ -142,58 +145,68 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       reply.header('Cache-Control', 'no-store');
       reply.header('Pragma', 'no-cache');
 
-      const [user] = await db
-        .select({ id: users.id, email: users.email, isActive: users.isActive })
-        .from(users)
-        .where(eq(users.id, authSession.userId))
-        .limit(1);
-
-      if (!user || !user.isActive) {
-        throw AppError.unauthorized();
-      }
-
-      const [existing] = await db
-        .select({ verifiedAt: userTotp.verifiedAt })
-        .from(userTotp)
-        .where(eq(userTotp.userId, user.id))
-        .limit(1);
-
-      if (existing?.verifiedAt != null) {
-        throw AppError.conflict('TOTP is already enabled');
-      }
-
       const secret = generateTotpSecret();
       const secretEncrypted = encryptSecret(secret, config.MFA_ENCRYPTION_KEY);
 
-      await db
-        .insert(userTotp)
-        .values({
-          userId: user.id,
-          secretEncrypted,
-          verifiedAt: null,
-          lastUsedStep: null,
-          createdAt: currentTime,
-          updatedAt: currentTime,
-        })
-        .onConflictDoUpdate({
-          target: userTotp.userId,
-          set: {
+      const user = await db.transaction(async (tx) => {
+        const [lockedUser] = await tx
+          .select({ id: users.id, email: users.email, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, authSession.userId))
+          .for('update');
+
+        if (!lockedUser || !lockedUser.isActive) {
+          throw AppError.unauthorized();
+        }
+
+        const mfaSummary = await getUserMfaSummary(db, lockedUser.id, tx);
+        if (
+          authSession.mfaStatus === 'pending_setup' &&
+          (mfaSummary.totpEnabled || mfaSummary.passkeyCount > 0)
+        ) {
+          throw AppError.forbidden(PENDING_SETUP_ALREADY_ENROLLED_MESSAGE);
+        }
+
+        if (mfaSummary.totpEnabled) {
+          throw AppError.conflict('TOTP is already enabled');
+        }
+
+        await tx
+          .insert(userTotp)
+          .values({
+            userId: lockedUser.id,
             secretEncrypted,
             verifiedAt: null,
             lastUsedStep: null,
+            createdAt: currentTime,
             updatedAt: currentTime,
-          },
-        });
+          })
+          .onConflictDoUpdate({
+            target: userTotp.userId,
+            set: {
+              secretEncrypted,
+              verifiedAt: null,
+              lastUsedStep: null,
+              updatedAt: currentTime,
+            },
+            setWhere: isNull(userTotp.verifiedAt),
+          });
 
-      await auditService.record({
-        actorUserId: user.id,
-        action: 'auth.mfa.totp_setup_started',
-        targetType: 'user',
-        targetId: user.id,
-        outcome: 'success',
-        ipAddress: request.ip,
-        userAgent,
-        requestId: request.id,
+        await auditService.record(
+          {
+            actorUserId: lockedUser.id,
+            action: 'auth.mfa.totp_setup_started',
+            targetType: 'user',
+            targetId: lockedUser.id,
+            outcome: 'success',
+            ipAddress: request.ip,
+            userAgent,
+            requestId: request.id,
+          },
+          tx,
+        );
+
+        return lockedUser;
       });
 
       const otpauthUri = buildTotpUri({
@@ -225,11 +238,18 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       reply.header('Cache-Control', 'no-store');
       reply.header('Pragma', 'no-cache');
 
-      await rateLimiter.assertNotLimited(
+      const reservation = await rateLimiter.reserve(
         RATE_LIMIT_POLICIES.mfa,
         { ip: request.ip, accountKey: authSession.userId },
         currentTime,
       );
+
+      if (authSession.mfaStatus === 'pending_setup') {
+        const preSummary = await getUserMfaSummary(db, authSession.userId);
+        if (preSummary.totpEnabled || preSummary.passkeyCount > 0) {
+          throw AppError.forbidden(PENDING_SETUP_ALREADY_ENROLLED_MESSAGE);
+        }
+      }
 
       const [totpRow] = await db
         .select({
@@ -256,11 +276,6 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       });
 
       if (!verification.valid) {
-        await rateLimiter.recordFailure(
-          RATE_LIMIT_POLICIES.mfa,
-          { ip: request.ip, accountKey: authSession.userId },
-          currentTime,
-        );
         await auditService.record({
           actorUserId: authSession.userId,
           action: 'auth.mfa.totp_confirm_failed',
@@ -275,20 +290,67 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       }
 
       const result = await db.transaction(async (tx) => {
-        await tx
+        const [lockedUser] = await tx
+          .select({ id: users.id, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, authSession.userId))
+          .for('update');
+
+        if (!lockedUser || !lockedUser.isActive) {
+          throw AppError.unauthorized();
+        }
+
+        const mfaSummary = await getUserMfaSummary(db, authSession.userId, tx);
+        const hadAnyMfaBefore = mfaSummary.totpEnabled || mfaSummary.passkeyCount > 0;
+
+        if (authSession.mfaStatus === 'pending_setup' && hadAnyMfaBefore) {
+          throw AppError.forbidden(PENDING_SETUP_ALREADY_ENROLLED_MESSAGE);
+        }
+
+        const [stillActiveSession] = await tx
+          .select({ id: sessions.id })
+          .from(sessions)
+          .where(eq(sessions.id, authSession.sessionId))
+          .limit(1);
+
+        if (!stillActiveSession) {
+          throw AppError.unauthorized();
+        }
+
+        const updatedTotp = await tx
           .update(userTotp)
           .set({
             verifiedAt: currentTime,
             lastUsedStep: verification.timeStep,
             updatedAt: currentTime,
           })
-          .where(eq(userTotp.userId, authSession.userId));
+          .where(
+            and(
+              eq(userTotp.userId, authSession.userId),
+              isNull(userTotp.verifiedAt),
+              eq(userTotp.secretEncrypted, totpRow.secretEncrypted),
+            ),
+          )
+          .returning({ userId: userTotp.userId });
+
+        if (updatedTotp.length === 0) {
+          throw AppError.conflict('TOTP setup changed or is already enabled');
+        }
 
         const recoveryCodes = await ensureRecoveryCodesIfEmpty(tx, authSession.userId, currentTime);
 
         let rotatedSession: { sessionId: string; rawToken: string } | null = null;
+        let deletedOtherSessions = 0;
+
         if (authSession.mfaStatus === 'pending_setup') {
-          await tx.delete(sessions).where(eq(sessions.id, authSession.sessionId));
+          // First enrollment from pending_setup: revoke all sessions (including any other
+          // pending_setup sessions) and rotate to a fresh verified session.
+          const deletedRows = await tx
+            .delete(sessions)
+            .where(eq(sessions.userId, authSession.userId))
+            .returning({ id: sessions.id });
+          deletedOtherSessions = Math.max(0, deletedRows.length - 1);
+
           const created = await createSession(
             db,
             {
@@ -307,6 +369,18 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
             .set({ lastLoginAt: currentTime, updatedAt: currentTime })
             .where(eq(users.id, authSession.userId));
           rotatedSession = { sessionId: created.session.id, rawToken: created.rawToken };
+        } else if (!hadAnyMfaBefore) {
+          // Verified user's first MFA enrollment: terminate all other pre-MFA sessions.
+          const deletedRows = await tx
+            .delete(sessions)
+            .where(
+              and(
+                eq(sessions.userId, authSession.userId),
+                ne(sessions.id, authSession.sessionId),
+              ),
+            )
+            .returning({ id: sessions.id });
+          deletedOtherSessions = deletedRows.length;
         }
 
         await auditService.record(
@@ -318,6 +392,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
             outcome: 'success',
             metadata: {
               sessionRotated: rotatedSession !== null,
+              deletedOtherSessions,
               backupCodesGenerated: recoveryCodes?.length ?? 0,
             },
             ipAddress: request.ip,
@@ -329,6 +404,8 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
 
         return { recoveryCodes, rotatedSession };
       });
+
+      await reservation.release();
 
       if (result.rotatedSession) {
         setSessionCookie(reply, result.rotatedSession.rawToken, config);
@@ -500,18 +577,13 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       const authSession = request.authSession!;
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      await rateLimiter.assertNotLimited(
+      const reservation = await rateLimiter.reserve(
         RATE_LIMIT_POLICIES.mfa,
         { ip: request.ip, accountKey: authSession.userId },
         currentTime,
       );
 
       const failChallenge = async (reason: string): Promise<never> => {
-        await rateLimiter.recordFailure(
-          RATE_LIMIT_POLICIES.mfa,
-          { ip: request.ip, accountKey: authSession.userId },
-          currentTime,
-        );
         await auditService.record({
           actorUserId: authSession.userId,
           action: 'auth.mfa.challenge_failed',
@@ -646,6 +718,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         return rotated;
       });
 
+      await reservation.release();
       setSessionCookie(reply, rawToken, config);
       return reply.status(200).send({
         status: 'authenticated',
@@ -718,6 +791,13 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         throw AppError.unauthorized();
       }
 
+      if (authSession.mfaStatus === 'pending_setup') {
+        const mfaSummary = await getUserMfaSummary(db, user.id);
+        if (mfaSummary.totpEnabled || mfaSummary.passkeyCount > 0) {
+          throw AppError.forbidden(PENDING_SETUP_ALREADY_ENROLLED_MESSAGE);
+        }
+      }
+
       const existing = await db
         .select({
           credentialId: userPasskeys.credentialId,
@@ -765,21 +845,23 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       reply.header('Cache-Control', 'no-store');
       reply.header('Pragma', 'no-cache');
 
-      await rateLimiter.assertNotLimited(
+      const reservation = await rateLimiter.reserve(
         RATE_LIMIT_POLICIES.mfa,
         { ip: request.ip, accountKey: authSession.userId },
         currentTime,
       );
 
+      if (authSession.mfaStatus === 'pending_setup') {
+        const preSummary = await getUserMfaSummary(db, authSession.userId);
+        if (preSummary.totpEnabled || preSummary.passkeyCount > 0) {
+          throw AppError.forbidden(PENDING_SETUP_ALREADY_ENROLLED_MESSAGE);
+        }
+      }
+
       const challenge = extractChallengeFromClientDataJSON(
         extractClientDataJson(request.body.response),
       );
       if (!challenge) {
-        await rateLimiter.recordFailure(
-          RATE_LIMIT_POLICIES.mfa,
-          { ip: request.ip, accountKey: authSession.userId },
-          currentTime,
-        );
         throw AppError.validation('Invalid passkey registration response');
       }
 
@@ -791,11 +873,6 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       });
 
       if (!claimedChallenge) {
-        await rateLimiter.recordFailure(
-          RATE_LIMIT_POLICIES.mfa,
-          { ip: request.ip, accountKey: authSession.userId },
-          currentTime,
-        );
         throw AppError.validation('Invalid or expired WebAuthn challenge');
       }
 
@@ -807,11 +884,6 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       });
 
       if (!verified) {
-        await rateLimiter.recordFailure(
-          RATE_LIMIT_POLICIES.mfa,
-          { ip: request.ip, accountKey: authSession.userId },
-          currentTime,
-        );
         await auditService.record({
           actorUserId: authSession.userId,
           action: 'auth.mfa.passkey_register_failed',
@@ -826,6 +898,33 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       }
 
       const result = await db.transaction(async (tx) => {
+        const [lockedUser] = await tx
+          .select({ id: users.id, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, authSession.userId))
+          .for('update');
+
+        if (!lockedUser || !lockedUser.isActive) {
+          throw AppError.unauthorized();
+        }
+
+        const mfaSummary = await getUserMfaSummary(db, authSession.userId, tx);
+        const hadAnyMfaBefore = mfaSummary.totpEnabled || mfaSummary.passkeyCount > 0;
+
+        if (authSession.mfaStatus === 'pending_setup' && hadAnyMfaBefore) {
+          throw AppError.forbidden(PENDING_SETUP_ALREADY_ENROLLED_MESSAGE);
+        }
+
+        const [stillActiveSession] = await tx
+          .select({ id: sessions.id })
+          .from(sessions)
+          .where(eq(sessions.id, authSession.sessionId))
+          .limit(1);
+
+        if (!stillActiveSession) {
+          throw AppError.unauthorized();
+        }
+
         let inserted: typeof userPasskeys.$inferSelect | undefined;
         try {
           const rows = await tx
@@ -858,8 +957,17 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         const recoveryCodes = await ensureRecoveryCodesIfEmpty(tx, authSession.userId, currentTime);
 
         let rotatedSession: { sessionId: string; rawToken: string } | null = null;
+        let deletedOtherSessions = 0;
+
         if (authSession.mfaStatus === 'pending_setup') {
-          await tx.delete(sessions).where(eq(sessions.id, authSession.sessionId));
+          // First enrollment from pending_setup: revoke all sessions (including any other
+          // pending_setup sessions) and rotate to a fresh verified session.
+          const deletedRows = await tx
+            .delete(sessions)
+            .where(eq(sessions.userId, authSession.userId))
+            .returning({ id: sessions.id });
+          deletedOtherSessions = Math.max(0, deletedRows.length - 1);
+
           const created = await createSession(
             db,
             {
@@ -878,6 +986,18 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
             .set({ lastLoginAt: currentTime, updatedAt: currentTime })
             .where(eq(users.id, authSession.userId));
           rotatedSession = { sessionId: created.session.id, rawToken: created.rawToken };
+        } else if (!hadAnyMfaBefore) {
+          // Verified user's first MFA enrollment: terminate all other pre-MFA sessions.
+          const deletedRows = await tx
+            .delete(sessions)
+            .where(
+              and(
+                eq(sessions.userId, authSession.userId),
+                ne(sessions.id, authSession.sessionId),
+              ),
+            )
+            .returning({ id: sessions.id });
+          deletedOtherSessions = deletedRows.length;
         }
 
         await auditService.record(
@@ -891,6 +1011,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
               passkeyId: inserted.id,
               deviceType: inserted.deviceType,
               sessionRotated: rotatedSession !== null,
+              deletedOtherSessions,
             },
             ipAddress: request.ip,
             userAgent,
@@ -901,6 +1022,8 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
 
         return { inserted, recoveryCodes, rotatedSession };
       });
+
+      await reservation.release();
 
       const passkeySummary = {
         id: result.inserted.id,
@@ -1048,22 +1171,13 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       const currentTime = now();
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      await rateLimiter.assertNotLimited(
+      const reservation = await rateLimiter.reserve(
         RATE_LIMIT_POLICIES.login,
         { ip: request.ip },
         currentTime,
       );
 
-      const failLogin = async (
-        reason: string,
-        accountKey?: string | null,
-        userId?: string | null,
-      ): Promise<never> => {
-        await rateLimiter.recordFailure(
-          RATE_LIMIT_POLICIES.login,
-          { ip: request.ip, accountKey: accountKey ?? undefined },
-          currentTime,
-        );
+      const failLogin = async (reason: string, userId?: string | null): Promise<never> => {
         await auditService.record({
           actorUserId: userId ?? null,
           action: 'auth.login.failed',
@@ -1113,19 +1227,15 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         .where(eq(userPasskeys.credentialId, credentialId))
         .limit(1);
 
-      if (!record || !record.isActive) {
-        return failLogin(
-          record ? 'account_disabled' : 'unknown_credential',
-          record?.email ?? null,
-          record?.userId ?? null,
-        );
+      if (!record) {
+        return failLogin('unknown_credential');
       }
 
-      await rateLimiter.assertNotLimited(
-        RATE_LIMIT_POLICIES.login,
-        { ip: request.ip, accountKey: record.email },
-        currentTime,
-      );
+      await reservation.reserveAccount(record.email);
+
+      if (!record.isActive) {
+        return failLogin('account_disabled', record.userId);
+      }
 
       const verified = await verifyPasskeyAssertion({
         config,
@@ -1136,7 +1246,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       });
 
       if (!verified) {
-        return failLogin('assertion_failed', record.email, record.userId);
+        return failLogin('assertion_failed', record.userId);
       }
 
       const { session, rawToken } = await db.transaction(async (tx) => {
@@ -1188,6 +1298,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         return created;
       });
 
+      await reservation.release();
       setSessionCookie(reply, rawToken, config);
       return reply.status(200).send({
         status: 'authenticated',
@@ -1259,18 +1370,13 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       const authSession = request.authSession!;
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      await rateLimiter.assertNotLimited(
+      const reservation = await rateLimiter.reserve(
         RATE_LIMIT_POLICIES.mfa,
         { ip: request.ip, accountKey: authSession.userId },
         currentTime,
       );
 
       const failMfa = async (reason: string): Promise<never> => {
-        await rateLimiter.recordFailure(
-          RATE_LIMIT_POLICIES.mfa,
-          { ip: request.ip, accountKey: authSession.userId },
-          currentTime,
-        );
         await auditService.record({
           actorUserId: authSession.userId,
           action: 'auth.mfa.challenge_failed',
@@ -1395,6 +1501,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         return rotated;
       });
 
+      await reservation.release();
       setSessionCookie(reply, rawToken, config);
       return reply.status(200).send({
         status: 'authenticated',
@@ -1466,18 +1573,13 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       const principal = request.principal!;
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      await rateLimiter.assertNotLimited(
+      const reservation = await rateLimiter.reserve(
         RATE_LIMIT_POLICIES.reauth,
         { ip: request.ip, accountKey: principal.userId },
         currentTime,
       );
 
       const failReauth = async (reason: string): Promise<never> => {
-        await rateLimiter.recordFailure(
-          RATE_LIMIT_POLICIES.reauth,
-          { ip: request.ip, accountKey: principal.userId },
-          currentTime,
-        );
         await auditService.record({
           actorUserId: principal.userId,
           action: 'auth.reauth.failed',
@@ -1574,6 +1676,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         );
       });
 
+      await reservation.release();
       return reply.status(200).send({
         reauthenticatedUntil: new Date(currentTime.getTime() + config.REAUTH_WINDOW_MS).toISOString(),
       });

@@ -3,10 +3,17 @@ import { eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { createAuditService } from '../src/platform/audit/index.js';
 import {
+  createSession,
   CSRF_HEADER_NAME,
+  generateCsrfToken,
   generateTotpCode,
+  getSessionCookieName,
   hashPassword,
+  operatorResetUserMfa,
+  parseResetMfaArgs,
+  RATE_LIMIT_POLICIES,
 } from '../src/platform/auth/index.js';
 import { parseConfig } from '../src/platform/config/index.js';
 import {
@@ -22,6 +29,7 @@ import {
   userRoles,
   users,
   userTotp,
+  webauthnChallenges,
   type Database,
   type PlatformSchema,
 } from '../src/platform/db/index.js';
@@ -852,5 +860,569 @@ describe('Phase 2 Step 4: TOTP, recovery codes, passkeys, session rotation, and 
     const afterResetLogin = await loginPassword(app, 'lost-phone@clinic.example');
     expect(afterResetLogin.statusCode).toBe(200);
     expect(afterResetLogin.json().status).toBe('mfa_setup_required');
+  });
+
+  it('guards pending_setup enrolment against already-enrolled users at options and confirm/verify, deletes other sessions on first enrolment, and handles two pending_setup sessions', async () => {
+    const app = await setupApp();
+    const passwordHash = await hashPassword(STRONG_PASSWORD);
+
+    const [mfaRole] = await appDb.db
+      .insert(roles)
+      .values({ slug: 'strict_mfa_role', name: 'Strict MFA', requireMfa: true })
+      .returning();
+
+    // ── A. Sequential two pending_setup sessions: first enrolment kills the second session ──
+    const [userA] = await appDb.db
+      .insert(users)
+      .values({ email: 'two-setup-seq@clinic.example', passwordHash, isActive: true })
+      .returning();
+    await appDb.db
+      .insert(userRoles)
+      .values({ userId: userA!.id, roleId: mfaRole!.id, branchId: null });
+
+    const loginA1 = await loginPassword(app, 'two-setup-seq@clinic.example');
+    const loginA2 = await loginPassword(app, 'two-setup-seq@clinic.example');
+    expect(loginA1.json().status).toBe('mfa_setup_required');
+    expect(loginA2.json().status).toBe('mfa_setup_required');
+    const cookieA1 = extractCookiePair(loginA1.headers['set-cookie']);
+    const csrfA1 = loginA1.json().csrfToken as string;
+    const cookieA2 = extractCookiePair(loginA2.headers['set-cookie']);
+    const csrfA2 = loginA2.json().csrfToken as string;
+
+    // Both start setup before either finishes
+    const totpSetupA1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/setup',
+      headers: { origin: TEST_ORIGIN, cookie: cookieA1.pair, [CSRF_HEADER_NAME]: csrfA1 },
+    });
+    expect(totpSetupA1.statusCode).toBe(200);
+
+    const passkeyOptsA2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/passkeys/register/options',
+      headers: { origin: TEST_ORIGIN, cookie: cookieA2.pair, [CSRF_HEADER_NAME]: csrfA2 },
+    });
+    expect(passkeyOptsA2.statusCode).toBe(200);
+
+    // Session 1 completes TOTP confirm -> succeeds, rotates Session 1, and DELETES Session 2
+    const codeA1 = await generateTotpCode({
+      secret: totpSetupA1.json().secret as string,
+      nowMs: currentTimeMs,
+    });
+    const confirmA1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/confirm',
+      headers: { origin: TEST_ORIGIN, cookie: cookieA1.pair, [CSRF_HEADER_NAME]: csrfA1 },
+      payload: { code: codeA1 },
+    });
+    expect(confirmA1.statusCode).toBe(200);
+    const verifiedCookieA1 = extractCookiePair(confirmA1.headers['set-cookie']);
+
+    // Session 2 is immediately dead on /me AND cannot finish passkey enrolment
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { cookie: cookieA2.pair } }))
+        .statusCode,
+    ).toBe(401);
+    const authA2 = new VirtualAuthenticator(userA!.id);
+    const regPayloadA2 = authA2.createRegistrationResponse({
+      challenge: passkeyOptsA2.json().options.challenge as string,
+      origin: TEST_ORIGIN,
+      rpId: TEST_RP_ID,
+      userVerified: true,
+    });
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/passkeys/register/verify',
+          headers: { origin: TEST_ORIGIN, cookie: cookieA2.pair, [CSRF_HEADER_NAME]: csrfA2 },
+          payload: { label: 'Second Session Key', response: regPayloadA2 },
+        })
+      ).statusCode,
+    ).toBe(401);
+
+    // Only the single rotated verified session remains for userA, and 0 passkeys were enrolled
+    const sessionsA = await appDb.db.select().from(sessions).where(eq(sessions.userId, userA!.id));
+    expect(sessionsA).toHaveLength(1);
+    expect(sessionsA[0]?.mfaStatus).toBe('verified');
+    expect(
+      await appDb.db.select().from(userPasskeys).where(eq(userPasskeys.userId, userA!.id)),
+    ).toHaveLength(0);
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { cookie: verifiedCookieA1.pair } }))
+        .statusCode,
+    ).toBe(200);
+
+    // ── B. Direct check: a pending_setup session is REFUSED (403) at BOTH options and confirm/verify when user already has MFA ──
+    const stalePending = await createSession(appDb.db, {
+      userId: userA!.id,
+      mfaStatus: 'pending_setup',
+      ipAddress: '127.0.0.1',
+      userAgent: 'test-stale-pending',
+      maxAgeMs: 12 * 60 * 60 * 1000,
+      now: getNow(),
+    });
+    const staleCookie = `${getSessionCookieName({ COOKIE_SECURE: false })}=${stalePending.rawToken}`;
+    const staleCsrf = generateCsrfToken(stalePending.session.id, TEST_CSRF_SECRET);
+
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/mfa/totp/setup',
+          headers: { origin: TEST_ORIGIN, cookie: staleCookie, [CSRF_HEADER_NAME]: staleCsrf },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/passkeys/register/options',
+          headers: { origin: TEST_ORIGIN, cookie: staleCookie, [CSRF_HEADER_NAME]: staleCsrf },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/mfa/totp/confirm',
+          headers: { origin: TEST_ORIGIN, cookie: staleCookie, [CSRF_HEADER_NAME]: staleCsrf },
+          payload: { code: codeA1 },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/passkeys/register/verify',
+          headers: { origin: TEST_ORIGIN, cookie: staleCookie, [CSRF_HEADER_NAME]: staleCsrf },
+          payload: { label: 'Stale Key', response: regPayloadA2 },
+        })
+      ).statusCode,
+    ).toBe(403);
+
+    // ── C. Concurrent race between two pending_setup sessions (TOTP vs Passkey): strictly ONE wins ──
+    const [userRace] = await appDb.db
+      .insert(users)
+      .values({ email: 'two-setup-race@clinic.example', passwordHash, isActive: true })
+      .returning();
+    await appDb.db
+      .insert(userRoles)
+      .values({ userId: userRace!.id, roleId: mfaRole!.id, branchId: null });
+
+    const loginR1 = await loginPassword(app, 'two-setup-race@clinic.example');
+    const loginR2 = await loginPassword(app, 'two-setup-race@clinic.example');
+    const cookieR1 = extractCookiePair(loginR1.headers['set-cookie']);
+    const csrfR1 = loginR1.json().csrfToken as string;
+    const cookieR2 = extractCookiePair(loginR2.headers['set-cookie']);
+    const csrfR2 = loginR2.json().csrfToken as string;
+
+    const totpSetupR1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/setup',
+      headers: { origin: TEST_ORIGIN, cookie: cookieR1.pair, [CSRF_HEADER_NAME]: csrfR1 },
+    });
+    const codeR1 = await generateTotpCode({
+      secret: totpSetupR1.json().secret as string,
+      nowMs: currentTimeMs,
+    });
+
+    const passkeyOptsR2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/passkeys/register/options',
+      headers: { origin: TEST_ORIGIN, cookie: cookieR2.pair, [CSRF_HEADER_NAME]: csrfR2 },
+    });
+    const authRace = new VirtualAuthenticator(userRace!.id);
+    const regPayloadR2 = authRace.createRegistrationResponse({
+      challenge: passkeyOptsR2.json().options.challenge as string,
+      origin: TEST_ORIGIN,
+      rpId: TEST_RP_ID,
+      userVerified: true,
+    });
+
+    const [resR1, resR2] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/mfa/totp/confirm',
+        headers: { origin: TEST_ORIGIN, cookie: cookieR1.pair, [CSRF_HEADER_NAME]: csrfR1 },
+        payload: { code: codeR1 },
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/passkeys/register/verify',
+        headers: { origin: TEST_ORIGIN, cookie: cookieR2.pair, [CSRF_HEADER_NAME]: csrfR2 },
+        payload: { label: 'Race Key', response: regPayloadR2 },
+      }),
+    ]);
+
+    const raceStatuses = [resR1.statusCode, resR2.statusCode].sort();
+    expect(raceStatuses[0]).toBe(200);
+    expect([401, 403]).toContain(raceStatuses[1]);
+
+    // Strictly ONE factor enrolled and strictly ONE verified session exists
+    const [raceTotp] = await appDb.db
+      .select()
+      .from(userTotp)
+      .where(eq(userTotp.userId, userRace!.id));
+    const racePasskeys = await appDb.db
+      .select()
+      .from(userPasskeys)
+      .where(eq(userPasskeys.userId, userRace!.id));
+    const factorCount = (raceTotp?.verifiedAt != null ? 1 : 0) + racePasskeys.length;
+    expect(factorCount).toBe(1);
+
+    const raceSessions = await appDb.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.userId, userRace!.id));
+    expect(raceSessions).toHaveLength(1);
+    expect(raceSessions[0]?.mfaStatus).toBe('verified');
+
+    // ── D. Verified optional-MFA user's FIRST enrolment deletes all other sessions; second enrolment keeps them ──
+    const [optionalUser] = await appDb.db
+      .insert(users)
+      .values({ email: 'optional-mfa@clinic.example', passwordHash, isActive: true })
+      .returning();
+
+    const devA = await loginPassword(app, 'optional-mfa@clinic.example');
+    const devB = await loginPassword(app, 'optional-mfa@clinic.example');
+    const cookieDevA = extractCookiePair(devA.headers['set-cookie']);
+    const csrfDevA = devA.json().csrfToken as string;
+    const cookieDevB = extractCookiePair(devB.headers['set-cookie']);
+
+    expect((await reauthPassword(app, cookieDevA.pair, csrfDevA)).statusCode).toBe(200);
+    const optSetup = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/setup',
+      headers: { origin: TEST_ORIGIN, cookie: cookieDevA.pair, [CSRF_HEADER_NAME]: csrfDevA },
+    });
+    const optCode = await generateTotpCode({
+      secret: optSetup.json().secret as string,
+      nowMs: currentTimeMs,
+    });
+    const optConfirm = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/confirm',
+      headers: { origin: TEST_ORIGIN, cookie: cookieDevA.pair, [CSRF_HEADER_NAME]: csrfDevA },
+      payload: { code: optCode },
+    });
+    expect(optConfirm.statusCode).toBe(200);
+
+    // Device A stays active; Device B (pre-MFA session) was deleted on first enrolment
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { cookie: cookieDevA.pair } }))
+        .statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { cookie: cookieDevB.pair } }))
+        .statusCode,
+    ).toBe(401);
+
+    // Adding a second factor (passkey) when MFA is already enabled does NOT kill another verified session
+    const devC = await createSession(appDb.db, {
+      userId: optionalUser!.id,
+      mfaStatus: 'verified',
+      ipAddress: '127.0.0.1',
+      userAgent: 'device-c',
+      maxAgeMs: 12 * 60 * 60 * 1000,
+      now: getNow(),
+    });
+    const cookieDevC = `${getSessionCookieName({ COOKIE_SECURE: false })}=${devC.rawToken}`;
+    const pkOpts = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/passkeys/register/options',
+      headers: { origin: TEST_ORIGIN, cookie: cookieDevA.pair, [CSRF_HEADER_NAME]: csrfDevA },
+    });
+    const optAuth = new VirtualAuthenticator(optionalUser!.id);
+    const pkPayload = optAuth.createRegistrationResponse({
+      challenge: pkOpts.json().options.challenge as string,
+      origin: TEST_ORIGIN,
+      rpId: TEST_RP_ID,
+      userVerified: true,
+    });
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/passkeys/register/verify',
+          headers: { origin: TEST_ORIGIN, cookie: cookieDevA.pair, [CSRF_HEADER_NAME]: csrfDevA },
+          payload: { label: 'Second Factor Key', response: pkPayload },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { cookie: cookieDevC } }))
+        .statusCode,
+    ).toBe(200);
+  });
+
+  it('atomically bounds parallel wrong MFA attempts and gives back only the single attempt on success', async () => {
+    const app = await setupApp();
+    const passwordHash = await hashPassword(STRONG_PASSWORD);
+
+    const [user] = await appDb.db
+      .insert(users)
+      .values({ email: 'mfa-burst@clinic.example', passwordHash, isActive: true })
+      .returning();
+
+    // Enroll TOTP
+    const setupLogin = await loginPassword(app, 'mfa-burst@clinic.example');
+    const setupCookie = extractCookiePair(setupLogin.headers['set-cookie']);
+    const setupCsrf = setupLogin.json().csrfToken as string;
+    expect((await reauthPassword(app, setupCookie.pair, setupCsrf)).statusCode).toBe(200);
+    const totpSetup = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/setup',
+      headers: { origin: TEST_ORIGIN, cookie: setupCookie.pair, [CSRF_HEADER_NAME]: setupCsrf },
+    });
+    const totpSecret = totpSetup.json().secret as string;
+    const enrollCode = await generateTotpCode({ secret: totpSecret, nowMs: currentTimeMs });
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/mfa/totp/confirm',
+          headers: { origin: TEST_ORIGIN, cookie: setupCookie.pair, [CSRF_HEADER_NAME]: setupCsrf },
+          payload: { code: enrollCode },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    // 1. Start MFA challenge; 2 failures + 1 valid verify leaves failures at 2 (releases only its own attempt)
+    const login1 = await loginPassword(app, 'mfa-burst@clinic.example');
+    const challengeCookie1 = extractCookiePair(login1.headers['set-cookie']);
+    const challengeCsrf1 = login1.json().csrfToken as string;
+
+    for (let i = 0; i < 2; i += 1) {
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/api/v1/auth/mfa/verify',
+            headers: {
+              origin: TEST_ORIGIN,
+              cookie: challengeCookie1.pair,
+              [CSRF_HEADER_NAME]: challengeCsrf1,
+            },
+            remoteAddress: `198.51.100.${i + 1}`,
+            payload: { method: 'totp', code: '000000' },
+          })
+        ).statusCode,
+      ).toBe(401);
+    }
+
+    currentTimeMs += 30_000;
+    const validCode = await generateTotpCode({ secret: totpSecret, nowMs: currentTimeMs });
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/mfa/verify',
+          headers: {
+            origin: TEST_ORIGIN,
+            cookie: challengeCookie1.pair,
+            [CSRF_HEADER_NAME]: challengeCsrf1,
+          },
+          remoteAddress: '198.51.100.50',
+          payload: { method: 'totp', code: validCode },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    // 2. Start a second MFA challenge and fire 30 parallel wrong attempts:
+    //    only the remaining (accountMaxHits - 2 = 8) attempts may be checked!
+    const login2 = await loginPassword(app, 'mfa-burst@clinic.example');
+    const challengeCookie2 = extractCookiePair(login2.headers['set-cookie']);
+    const challengeCsrf2 = login2.json().csrfToken as string;
+
+    const parallelMfa = await Promise.all(
+      Array.from({ length: 30 }, (_, idx) =>
+        app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/mfa/verify',
+          headers: {
+            origin: TEST_ORIGIN,
+            cookie: challengeCookie2.pair,
+            [CSRF_HEADER_NAME]: challengeCsrf2,
+          },
+          remoteAddress: `192.0.2.${idx + 1}`,
+          payload: { method: 'totp', code: '999999' },
+        }),
+      ),
+    );
+
+    const remainingAllowed = RATE_LIMIT_POLICIES.mfa.accountMaxHits - 2;
+    expect(parallelMfa.filter((r) => r.statusCode === 401)).toHaveLength(remainingAllowed);
+    expect(parallelMfa.filter((r) => r.statusCode === 429)).toHaveLength(30 - remainingAllowed);
+
+    const mfaFailureAudits = await appDb.db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, 'auth.mfa.challenge_failed'));
+    expect(mfaFailureAudits).toHaveLength(RATE_LIMIT_POLICIES.mfa.accountMaxHits);
+    expect(mfaFailureAudits.every((entry) => entry.targetId === user!.id)).toBe(true);
+  });
+
+  it('supports cli:reset-mfa operator command with argument validation, full MFA wipe, session revocation, and audit entry', async () => {
+    // 1. CLI argument parsing
+    expect(parseResetMfaArgs(['--email', 'admin@clinic.example'])).toEqual({
+      email: 'admin@clinic.example',
+      reason: undefined,
+    });
+    expect(
+      parseResetMfaArgs(['--email=admin@clinic.example', '--reason', 'Lost phone in clinic']),
+    ).toEqual({
+      email: 'admin@clinic.example',
+      reason: 'Lost phone in clinic',
+    });
+    expect(parseResetMfaArgs(['--email=a@b.com', '--reason=INC-42'])).toEqual({
+      email: 'a@b.com',
+      reason: 'INC-42',
+    });
+    expect(() => parseResetMfaArgs(['--email'])).toThrow(/requires a value/i);
+    expect(() => parseResetMfaArgs(['--email='])).toThrow(/requires a value/i);
+    expect(() => parseResetMfaArgs(['--reason'])).toThrow(/requires a value/i);
+    expect(() => parseResetMfaArgs(['--reason=   '])).toThrow(/requires a value/i);
+    expect(() => parseResetMfaArgs(['--unknown'])).toThrow(/Unknown argument/i);
+
+    const app = await setupApp();
+    const auditService = createAuditService(appDb.db);
+    const passwordHash = await hashPassword(STRONG_PASSWORD);
+
+    // Unknown user is refused cleanly
+    await expect(
+      operatorResetUserMfa(appDb.db, auditService, { email: 'missing@clinic.example' }),
+    ).rejects.toThrow(/No user found/i);
+
+    // Sole global Admin with require_mfa role, TOTP, passkey, 10 recovery codes, pending challenge, and 2 sessions
+    const [adminRole] = await appDb.db
+      .insert(roles)
+      .values({ slug: ADMIN_ROLE_SLUG, name: 'Administrator', isSystem: true, requireMfa: true })
+      .returning();
+    const [soleAdmin] = await appDb.db
+      .insert(users)
+      .values({ email: 'sole-admin@clinic.example', passwordHash, isActive: true })
+      .returning();
+    await appDb.db
+      .insert(userRoles)
+      .values({ userId: soleAdmin!.id, roleId: adminRole!.id, branchId: null });
+
+    // Enroll TOTP + passkey + recovery codes + extra session + pending WebAuthn challenge
+    const adminLogin = await loginPassword(app, 'sole-admin@clinic.example');
+    const setupCookie = extractCookiePair(adminLogin.headers['set-cookie']);
+    const setupCsrf = adminLogin.json().csrfToken as string;
+
+    const totpSetup = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/setup',
+      headers: { origin: TEST_ORIGIN, cookie: setupCookie.pair, [CSRF_HEADER_NAME]: setupCsrf },
+    });
+    const code = await generateTotpCode({
+      secret: totpSetup.json().secret as string,
+      nowMs: currentTimeMs,
+    });
+    const confirmTotp = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/confirm',
+      headers: { origin: TEST_ORIGIN, cookie: setupCookie.pair, [CSRF_HEADER_NAME]: setupCsrf },
+      payload: { code },
+    });
+    expect(confirmTotp.statusCode).toBe(200);
+    const verifiedCookie = extractCookiePair(confirmTotp.headers['set-cookie']);
+    const verifiedCsrf = confirmTotp.json().csrfToken as string;
+
+    const pkOpts = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/passkeys/register/options',
+      headers: { origin: TEST_ORIGIN, cookie: verifiedCookie.pair, [CSRF_HEADER_NAME]: verifiedCsrf },
+    });
+    const auth = new VirtualAuthenticator(soleAdmin!.id);
+    const pkPayload = auth.createRegistrationResponse({
+      challenge: pkOpts.json().options.challenge as string,
+      origin: TEST_ORIGIN,
+      rpId: TEST_RP_ID,
+      userVerified: true,
+    });
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/passkeys/register/verify',
+          headers: {
+            origin: TEST_ORIGIN,
+            cookie: verifiedCookie.pair,
+            [CSRF_HEADER_NAME]: verifiedCsrf,
+          },
+          payload: { label: 'Admin YubiKey', response: pkPayload },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    // Create a second active session + a pending WebAuthn challenge
+    await createSession(appDb.db, {
+      userId: soleAdmin!.id,
+      mfaStatus: 'verified',
+      ipAddress: '127.0.0.1',
+      userAgent: 'second-device',
+      maxAgeMs: 12 * 60 * 60 * 1000,
+      now: getNow(),
+    });
+    await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/reauthenticate/passkey/options',
+      headers: { origin: TEST_ORIGIN, cookie: verifiedCookie.pair, [CSRF_HEADER_NAME]: verifiedCsrf },
+    });
+
+    // Run operator CLI reset (case-insensitive email)
+    const resetResult = await operatorResetUserMfa(appDb.db, auditService, {
+      email: 'SOLE-ADMIN@Clinic.Example',
+      reason: 'Sole admin lost phone & key; verified via ticket INC-104',
+    });
+
+    expect(resetResult).toEqual({
+      userId: soleAdmin!.id,
+      email: 'sole-admin@clinic.example',
+      deletedTotp: 1,
+      deletedPasskeys: 1,
+      clearedBackupCodes: 10,
+      deletedChallenges: 2,
+      deletedSessions: 2,
+    });
+
+    // Verify all MFA tables and sessions are cleared
+    expect(await appDb.db.select().from(userTotp).where(eq(userTotp.userId, soleAdmin!.id))).toHaveLength(0);
+    expect(await appDb.db.select().from(userPasskeys).where(eq(userPasskeys.userId, soleAdmin!.id))).toHaveLength(0);
+    expect(await appDb.db.select().from(userRecoveryCodes).where(eq(userRecoveryCodes.userId, soleAdmin!.id))).toHaveLength(0);
+    expect(await appDb.db.select().from(webauthnChallenges).where(eq(webauthnChallenges.userId, soleAdmin!.id))).toHaveLength(0);
+    expect(await appDb.db.select().from(sessions).where(eq(sessions.userId, soleAdmin!.id))).toHaveLength(0);
+
+    // Verify append-only audit entry
+    const opAudits = await appDb.db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, 'auth.mfa.operator_reset'));
+    expect(opAudits).toHaveLength(1);
+    expect(opAudits[0]?.actorUserId).toBeNull();
+    expect(opAudits[0]?.targetType).toBe('user');
+    expect(opAudits[0]?.targetId).toBe(soleAdmin!.id);
+    expect(opAudits[0]?.outcome).toBe('success');
+    expect(opAudits[0]?.metadata).toEqual({
+      targetEmail: 'sole-admin@clinic.example',
+      channel: 'cli',
+      deletedTotp: 1,
+      deletedPasskeys: 1,
+      clearedBackupCodes: 10,
+      deletedChallenges: 2,
+      deletedSessions: 2,
+      reason: 'Sole admin lost phone & key; verified via ticket INC-104',
+    });
+
+    // Sole Admin can now log in and enrol fresh MFA (mfa_setup_required because role requires MFA)
+    const afterOpResetLogin = await loginPassword(app, 'sole-admin@clinic.example');
+    expect(afterOpResetLogin.statusCode).toBe(200);
+    expect(afterOpResetLogin.json().status).toBe('mfa_setup_required');
   });
 });

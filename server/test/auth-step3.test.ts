@@ -14,6 +14,7 @@ import {
   hashPassword,
   issueAuthToken,
   parseCreateAdminArgs,
+  RATE_LIMIT_POLICIES,
   requirePermission,
 } from '../src/platform/auth/index.js';
 import { parseConfig } from '../src/platform/config/index.js';
@@ -1173,4 +1174,114 @@ describe('Phase 2 Step 3: CLI admin, sessions, login, reset, reauth, and email c
     expect((await loginAs(app, 'old@clinic.example', STRONG_PASSWORD)).statusCode).toBe(401);
     expect((await loginAs(app, 'new@clinic.example', STRONG_PASSWORD)).statusCode).toBe(200);
   });
+
+  it('atomically reserves login and re-auth rate limits under 100 parallel wrong logins and releases only the single attempt on success', async () => {
+    const app = await setupApp();
+    const passwordHash = await hashPassword(STRONG_PASSWORD);
+
+    await appDb.db.insert(users).values([
+      { email: 'burst-target@clinic.example', passwordHash, isActive: true },
+      { email: 'release-check@clinic.example', passwordHash, isActive: true },
+      { email: 'reauth-burst@clinic.example', passwordHash, isActive: true },
+    ]);
+
+    // 1. 100 parallel wrong logins targeting one account: strictly <= accountMaxHits (10) checked
+    const parallelLoginResponses = await Promise.all(
+      Array.from({ length: 100 }, (_, idx) =>
+        loginAs(
+          app,
+          'burst-target@clinic.example',
+          'wrong-parallel-password',
+          `198.51.100.${(idx % 200) + 1}`,
+        ),
+      ),
+    );
+
+    const loginUnauthorized = parallelLoginResponses.filter((r) => r.statusCode === 401);
+    const loginRateLimited = parallelLoginResponses.filter((r) => r.statusCode === 429);
+    expect(loginUnauthorized.length).toBe(RATE_LIMIT_POLICIES.login.accountMaxHits);
+    expect(loginRateLimited.length).toBe(100 - RATE_LIMIT_POLICIES.login.accountMaxHits);
+
+    // Audit entries prove no more than accountMaxHits (10) password checks executed
+    const loginFailureAudits = await appDb.db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, 'auth.login.failed'));
+    expect(loginFailureAudits.length).toBe(RATE_LIMIT_POLICIES.login.accountMaxHits);
+
+    // 2. Successful login gives back ONLY its own reserved attempt (prior failures are preserved)
+    for (let i = 0; i < RATE_LIMIT_POLICIES.login.accountMaxHits - 1; i += 1) {
+      const fail = await loginAs(
+        app,
+        'release-check@clinic.example',
+        'wrong-pass',
+        `203.0.113.${i + 1}`,
+      );
+      expect(fail.statusCode).toBe(401);
+    }
+    // 10th attempt succeeds -> reserves 10, releases back to 9 (NOT 0!)
+    const okLogin = await loginAs(app, 'release-check@clinic.example', STRONG_PASSWORD, '203.0.113.50');
+    expect(okLogin.statusCode).toBe(200);
+    // 1 more wrong attempt brings failures from 9 -> 10
+    const tenthFail = await loginAs(app, 'release-check@clinic.example', 'wrong-pass', '203.0.113.51');
+    expect(tenthFail.statusCode).toBe(401);
+    // Next attempt is immediately blocked (429), proving prior 9 failures were NOT wiped by the success
+    const blockedAfterTen = await loginAs(
+      app,
+      'release-check@clinic.example',
+      STRONG_PASSWORD,
+      '203.0.113.52',
+    );
+    expect(blockedAfterTen.statusCode).toBe(429);
+
+    // 3. Parallel wrong re-auth attempts: strictly <= reauth.accountMaxHits (8) checked
+    const reauthLogin = await loginAs(app, 'reauth-burst@clinic.example', STRONG_PASSWORD, '203.0.113.99');
+    expect(reauthLogin.statusCode).toBe(200);
+    const reauthCookie = extractCookiePair(reauthLogin.headers['set-cookie']);
+    const reauthCsrf = reauthLogin.json().csrfToken as string;
+
+    // First verify a single successful re-auth gives back its attempt (leaves failure count at 0)
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/reauthenticate',
+          headers: {
+            origin: TEST_ORIGIN,
+            cookie: reauthCookie.pair,
+            [CSRF_HEADER_NAME]: reauthCsrf,
+          },
+          remoteAddress: '203.0.113.99',
+          payload: { password: STRONG_PASSWORD },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    const parallelReauthResponses = await Promise.all(
+      Array.from({ length: 25 }, (_, idx) =>
+        app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/reauthenticate',
+          headers: {
+            origin: TEST_ORIGIN,
+            cookie: reauthCookie.pair,
+            [CSRF_HEADER_NAME]: reauthCsrf,
+          },
+          remoteAddress: `192.0.2.${idx + 1}`,
+          payload: { password: 'wrong-reauth-password' },
+        }),
+      ),
+    );
+
+    const reauthUnauthorized = parallelReauthResponses.filter((r) => r.statusCode === 401);
+    const reauthRateLimited = parallelReauthResponses.filter((r) => r.statusCode === 429);
+    expect(reauthUnauthorized.length).toBe(RATE_LIMIT_POLICIES.reauth.accountMaxHits);
+    expect(reauthRateLimited.length).toBe(25 - RATE_LIMIT_POLICIES.reauth.accountMaxHits);
+
+    const reauthFailureAudits = await appDb.db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, 'auth.reauth.failed'));
+    expect(reauthFailureAudits.length).toBe(RATE_LIMIT_POLICIES.reauth.accountMaxHits);
+  }, 20_000);
 });

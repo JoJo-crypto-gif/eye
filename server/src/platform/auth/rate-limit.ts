@@ -43,22 +43,49 @@ export type RateLimitResult = {
   accountHits: number | null;
 };
 
+export interface RateLimitReservation {
+  readonly ipHits: number;
+  readonly accountHits: number | null;
+  /**
+   * Atomically reserves the account bucket on an existing IP reservation
+   * (used by passwordless passkey login where the account is resolved after credential lookup).
+   * If the account limit is reached, releases the IP reservation before throwing 429.
+   */
+  reserveAccount(accountKey: string): Promise<number>;
+  /**
+   * Gives back ONLY the single attempt reserved by this reservation (idempotent).
+   * Call only when the credential/code verification succeeds.
+   */
+  release(): Promise<void>;
+}
+
 export interface RateLimiter {
+  /**
+   * Atomically reserves an attempt BEFORE verifying any password, TOTP, recovery code, or passkey.
+   * Throws 429 RATE_LIMITED if IP or account limits are already at capacity without running verification.
+   * On success, call `reservation.release()` to give back only this attempt.
+   */
+  reserve(
+    policy: RateLimitPolicy,
+    target: { ip: string; accountKey?: string | null },
+    now?: Date,
+  ): Promise<RateLimitReservation>;
+  /**
+   * Atomically consumes an attempt without releasing (for fixed-quota actions such as reset requests).
+   */
   consume(
     policy: RateLimitPolicy,
     target: { ip: string; accountKey?: string | null },
     now?: Date,
   ): Promise<RateLimitResult>;
+  /**
+   * Read-only preflight check for endpoints that do not verify credentials (e.g. WebAuthn options fetch).
+   */
   assertNotLimited(
     policy: RateLimitPolicy,
     target: { ip: string; accountKey?: string | null },
     now?: Date,
   ): Promise<void>;
-  recordFailure(
-    policy: RateLimitPolicy,
-    target: { ip: string; accountKey?: string | null },
-    now?: Date,
-  ): Promise<RateLimitResult>;
   cleanupExpired(now?: Date): Promise<number>;
 }
 
@@ -94,12 +121,21 @@ async function getActiveBucket(
   return row ?? null;
 }
 
-async function incrementBucket(
+/**
+ * Atomically reserves one slot in `rate_limit_buckets` if the bucket is absent, expired,
+ * or strictly below `maxHits`. Returns `null` without incrementing if capacity is already reached.
+ */
+async function tryReserveBucket(
   db: PlatformDb,
   bucketKey: string,
+  maxHits: number,
   windowMs: number,
   now: Date,
-): Promise<{ hitCount: number; resetAt: Date }> {
+): Promise<{ hitCount: number; resetAt: Date } | null> {
+  if (maxHits <= 0) {
+    return null;
+  }
+
   const nextResetAt = new Date(now.getTime() + windowMs);
 
   const [row] = await db
@@ -118,48 +154,145 @@ async function incrementBucket(
         resetAt: sql`CASE WHEN ${rateLimitBuckets.resetAt} <= ${now} THEN ${nextResetAt} ELSE ${rateLimitBuckets.resetAt} END`,
         updatedAt: now,
       },
+      setWhere: sql`${rateLimitBuckets.resetAt} <= ${now} OR ${rateLimitBuckets.hitCount} < ${maxHits}`,
     })
     .returning({
       hitCount: rateLimitBuckets.hitCount,
       resetAt: rateLimitBuckets.resetAt,
     });
 
-  if (!row) {
-    throw new Error('Rate limit upsert failed');
-  }
+  return row ?? null;
+}
 
-  return row;
+/**
+ * Gives back ONLY a single reserved attempt within the exact window it was reserved in.
+ * Matching `reset_at = reservedResetAt` prevents decrementing a newer window if the bucket rolled over.
+ */
+async function releaseBucket(
+  db: PlatformDb,
+  bucketKey: string,
+  reservedResetAt: Date,
+  now: Date,
+): Promise<void> {
+  await db
+    .update(rateLimitBuckets)
+    .set({
+      hitCount: sql`GREATEST(0, ${rateLimitBuckets.hitCount} - 1)`,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(rateLimitBuckets.bucketKey, bucketKey),
+        eq(rateLimitBuckets.resetAt, reservedResetAt),
+        gt(rateLimitBuckets.hitCount, 0),
+      ),
+    );
+}
+
+async function throwRateLimitedForBucket(
+  db: PlatformDb,
+  bucketKey: string,
+  now: Date,
+): Promise<never> {
+  const active = await getActiveBucket(db, bucketKey, now);
+  throw AppError.rateLimited('Too many requests. Please try again later.', {
+    retryAfterSeconds: active ? computeRetryAfterSeconds(active.resetAt, now) : 1,
+  });
 }
 
 export function createRateLimiter(db: PlatformDb): RateLimiter {
-  return {
-    async consume(policy, target, now = new Date()): Promise<RateLimitResult> {
-      const ipKey = buildIpBucketKey(policy.name, target.ip);
-      const ipState = await incrementBucket(db, ipKey, policy.windowMs, now);
+  const reserve: RateLimiter['reserve'] = async (
+    policy,
+    target,
+    now = new Date(),
+  ): Promise<RateLimitReservation> => {
+    const ipKey = buildIpBucketKey(policy.name, target.ip);
+    const ipState = await tryReserveBucket(db, ipKey, policy.ipMaxHits, policy.windowMs, now);
 
-      // Requests blocked by the IP limit must NEVER count against the target account bucket.
-      if (ipState.hitCount > policy.ipMaxHits) {
-        throw AppError.rateLimited('Too many requests. Please try again later.', {
-          retryAfterSeconds: computeRetryAfterSeconds(ipState.resetAt, now),
-        });
+    // Requests blocked by the IP limit must NEVER count against the target account bucket.
+    if (!ipState) {
+      return throwRateLimitedForBucket(db, ipKey, now);
+    }
+
+    let ipReleased = false;
+    let accountSlot: { bucketKey: string; resetAt: Date } | null = null;
+    let accountHits: number | null = null;
+    let accountReleased = false;
+    let released = false;
+
+    const releaseIpSlot = async () => {
+      if (ipReleased) return;
+      ipReleased = true;
+      await releaseBucket(db, ipKey, ipState.resetAt, now);
+    };
+
+    const reserveAccountInternal = async (rawAccountKey: string): Promise<number> => {
+      const trimmed = rawAccountKey.trim();
+      if (trimmed.length === 0) {
+        throw new Error('Account rate-limit key must be non-empty');
+      }
+      if (released) {
+        throw new Error('Cannot reserve account bucket on an already released reservation');
+      }
+      if (accountSlot) {
+        throw new Error('Account bucket is already reserved for this attempt');
       }
 
-      let accountState: { hitCount: number; resetAt: Date } | null = null;
-      if (target.accountKey && target.accountKey.trim().length > 0) {
-        const accountKey = buildAccountBucketKey(policy.name, target.accountKey);
-        accountState = await incrementBucket(db, accountKey, policy.windowMs, now);
+      const accountKey = buildAccountBucketKey(policy.name, trimmed);
+      const accountState = await tryReserveBucket(
+        db,
+        accountKey,
+        policy.accountMaxHits,
+        policy.windowMs,
+        now,
+      );
 
-        if (accountState.hitCount > policy.accountMaxHits) {
-          throw AppError.rateLimited('Too many requests. Please try again later.', {
-            retryAfterSeconds: computeRetryAfterSeconds(accountState.resetAt, now),
-          });
+      if (!accountState) {
+        // Account limit exceeded: release the IP slot we just reserved so an account-locked
+        // user does not exhaust a shared branch IP's capacity.
+        await releaseIpSlot();
+        return throwRateLimitedForBucket(db, accountKey, now);
+      }
+
+      accountSlot = { bucketKey: accountKey, resetAt: accountState.resetAt };
+      accountHits = accountState.hitCount;
+      return accountState.hitCount;
+    };
+
+    if (target.accountKey && target.accountKey.trim().length > 0) {
+      await reserveAccountInternal(target.accountKey);
+    }
+
+    return {
+      get ipHits() {
+        return ipState.hitCount;
+      },
+      get accountHits() {
+        return accountHits;
+      },
+      reserveAccount: reserveAccountInternal,
+      async release(): Promise<void> {
+        if (released) return;
+        released = true;
+
+        await releaseIpSlot();
+        if (accountSlot && !accountReleased) {
+          accountReleased = true;
+          await releaseBucket(db, accountSlot.bucketKey, accountSlot.resetAt, now);
         }
-      }
+      },
+    };
+  };
 
+  return {
+    reserve,
+
+    async consume(policy, target, now = new Date()): Promise<RateLimitResult> {
+      const reservation = await reserve(policy, target, now);
       return {
         retryAfterSeconds: 0,
-        ipHits: ipState.hitCount,
-        accountHits: accountState?.hitCount ?? null,
+        ipHits: reservation.ipHits,
+        accountHits: reservation.accountHits,
       };
     },
 
@@ -183,37 +316,6 @@ export function createRateLimiter(db: PlatformDb): RateLimiter {
           });
         }
       }
-    },
-
-    async recordFailure(policy, target, now = new Date()): Promise<RateLimitResult> {
-      const ipKey = buildIpBucketKey(policy.name, target.ip);
-      const ipState = await incrementBucket(db, ipKey, policy.windowMs, now);
-
-      // Do not charge the account bucket if the IP has already exceeded its limit.
-      if (ipState.hitCount > policy.ipMaxHits) {
-        return {
-          retryAfterSeconds: computeRetryAfterSeconds(ipState.resetAt, now),
-          ipHits: ipState.hitCount,
-          accountHits: null,
-        };
-      }
-
-      let accountState: { hitCount: number; resetAt: Date } | null = null;
-      if (target.accountKey && target.accountKey.trim().length > 0) {
-        const accountKey = buildAccountBucketKey(policy.name, target.accountKey);
-        accountState = await incrementBucket(db, accountKey, policy.windowMs, now);
-      }
-
-      const retryAfterSeconds =
-        accountState !== null && accountState.hitCount > policy.accountMaxHits
-          ? computeRetryAfterSeconds(accountState.resetAt, now)
-          : 0;
-
-      return {
-        retryAfterSeconds,
-        ipHits: ipState.hitCount,
-        accountHits: accountState?.hitCount ?? null,
-      };
     },
 
     async cleanupExpired(now = new Date()): Promise<number> {
