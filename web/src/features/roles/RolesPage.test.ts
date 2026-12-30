@@ -18,12 +18,14 @@ import {
 } from './RoleFormDialog.js';
 import { RolesPage } from './RolesPage.js';
 import {
+  buildAssignRolePayload,
   buildInvitedRoleConfirmation,
   buildRoleAssignConfirmation,
   needsAdminRoleConfirmation,
   needsElevatedRoleConfirmation,
   needsInvitedRoleConfirmation,
   needsRoleAssignConfirmation,
+  resolveConfirmedLoginEmail,
   StaffRolesCard,
 } from './StaffRolesCard.js';
 
@@ -410,6 +412,29 @@ describe('Roles management and Staff role assignment UI', () => {
 
     expect(needsInvitedRoleConfirmation(invitedStaff)).toBe(true);
     expect(needsInvitedRoleConfirmation(staffWithLogin)).toBe(false);
+    expect(resolveConfirmedLoginEmail(invitedStaff)).toBe('new.invite@clinic.example');
+    expect(resolveConfirmedLoginEmail(staffWithLogin)).toBeNull();
+    expect(
+      buildAssignRolePayload({
+        roleId: branchManagerRole.id,
+        branchId: BRANCH_A,
+        expectedLoginEmail: resolveConfirmedLoginEmail(invitedStaff),
+      }),
+    ).toEqual({
+      roleId: branchManagerRole.id,
+      branchId: BRANCH_A,
+      expectedLoginEmail: 'new.invite@clinic.example',
+    });
+    expect(
+      buildAssignRolePayload({
+        roleId: branchManagerRole.id,
+        branchId: BRANCH_A,
+        expectedLoginEmail: resolveConfirmedLoginEmail(staffWithLogin),
+      }),
+    ).toEqual({
+      roleId: branchManagerRole.id,
+      branchId: BRANCH_A,
+    });
 
     const confirmCopy = buildInvitedRoleConfirmation(
       invitedStaff,

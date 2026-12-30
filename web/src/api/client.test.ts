@@ -651,13 +651,18 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
 
     const assignRes = await assignUserRole(
       userId,
-      { roleId, branchId },
+      { roleId, branchId, expectedLoginEmail: 'invited@clinic.example' },
       { fetchImpl: makeFetch({ assignment: sampleAssignment, terminatedSessions: 1 }) },
     );
     expect(assignRes.terminatedSessions).toBe(1);
     expect(calls.at(-1)?.method).toBe('POST');
     expect(calls.at(-1)?.url).toBe(`/api/v1/users/${userId}/roles`);
     expect(calls.at(-1)?.csrf).toBe('roles-csrf-token');
+    expect(JSON.parse(calls.at(-1)?.body ?? '{}')).toEqual({
+      roleId,
+      branchId,
+      expectedLoginEmail: 'invited@clinic.example',
+    });
 
     const revokeRes = await revokeUserRole(userId, assignmentId, {
       fetchImpl: makeFetch({

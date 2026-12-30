@@ -814,6 +814,8 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
           const [targetUser] = await tx
             .select({
               id: users.id,
+              email: users.email,
+              passwordHash: users.passwordHash,
               isActive: users.isActive,
             })
             .from(users)
@@ -825,6 +827,31 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
           }
           if (!targetUser.isActive) {
             throw AppError.conflict('Cannot assign roles to a disabled user account');
+          }
+
+          // Fail-closed login email verification: when the target account has not set a
+          // password yet, the caller must send the login email they confirmed, and it must
+          // still match users.email under the FOR UPDATE lock. Also refuse a stale
+          // expectedLoginEmail if the caller provided one and users.email has since changed.
+          const currentLoginEmail = targetUser.email.trim().toLowerCase();
+          if (targetUser.passwordHash === null) {
+            if (!input.expectedLoginEmail) {
+              throw AppError.conflict(
+                'This user has not set a password yet. Confirm their current login email and try again.',
+              );
+            }
+            if (input.expectedLoginEmail !== currentLoginEmail) {
+              throw AppError.conflict(
+                "The user's login email no longer matches the confirmed address. Refresh and verify their current login email before assigning a role.",
+              );
+            }
+          } else if (
+            input.expectedLoginEmail !== undefined &&
+            input.expectedLoginEmail !== currentLoginEmail
+          ) {
+            throw AppError.conflict(
+              "The user's login email no longer matches the confirmed address. Refresh and verify their current login email before assigning a role.",
+            );
           }
 
           const beforeAssignments = await loadUserAssignments(db, targetUserId, tx);
@@ -879,6 +906,7 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
                 beforePermissions,
                 afterPermissions,
                 terminatedSessions,
+                confirmedLoginEmail: input.expectedLoginEmail ?? null,
               },
               ipAddress: meta?.ipAddress ?? null,
               userAgent: meta?.userAgent ?? null,
