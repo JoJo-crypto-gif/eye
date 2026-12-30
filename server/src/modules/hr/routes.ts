@@ -1,6 +1,7 @@
 import {
   createStaffLoginRequestSchema,
   createStaffRequestSchema,
+  createStaffResponseSchema,
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
   staffListQuerySchema,
@@ -75,7 +76,7 @@ export const hrRoutesPlugin: FastifyPluginAsync<HrRoutesOptions> = async (app, o
       schema: {
         body: createStaffRequestSchema,
         response: {
-          201: staffSchema,
+          201: createStaffResponseSchema,
         },
       },
     },

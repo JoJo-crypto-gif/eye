@@ -152,6 +152,12 @@ export type CreateStaffRequest = Omit<ParsedCreateStaffRequest, 'createLogin'> &
   createLogin?: boolean;
 };
 
+export const createStaffResponseSchema = staffSchema.extend({
+  inviteEmailSent: z.boolean().optional(),
+  warning: z.string().nullable().optional(),
+});
+export type CreateStaffResponse = z.infer<typeof createStaffResponseSchema>;
+
 export const createStaffLoginRequestSchema = z
   .object({
     email: optionalEmailSchema,
@@ -162,6 +168,8 @@ export type CreateStaffLoginRequest = z.output<typeof createStaffLoginRequestSch
 export const staffLoginInviteResponseSchema = z.object({
   staff: staffSchema,
   inviteExpiresAt: z.iso.datetime(),
+  inviteEmailSent: z.boolean(),
+  warning: z.string().nullable(),
   message: z.string(),
 });
 export type StaffLoginInviteResponse = z.infer<typeof staffLoginInviteResponseSchema>;

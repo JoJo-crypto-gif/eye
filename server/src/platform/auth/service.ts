@@ -4,9 +4,19 @@ import type { AuditService } from '../audit/index.js';
 import { roles, sessions, userRoles, users, type DbExecutor, type PlatformDb } from '../db/index.js';
 import type { EmailService } from '../email/index.js';
 import { AppError } from '../http/errors.js';
+import { assertCanRevokeRole, isGlobalAdmin } from './policy.js';
+import { loadUserAssignments } from './sessions.js';
 import { issueAuthToken, voidPendingAuthTokens } from './tokens.js';
+import type { AuthenticatedPrincipal } from './types.js';
 
 export const INVITE_TOKEN_TTL_MS = 72 * 60 * 60 * 1000; // 72 hours
+
+export const INVITE_NOT_SENT_WARNING =
+  'Invite email was not sent — use Resend invite to try again.';
+
+export type DeliverInviteEmailResult =
+  | { sent: true; warning: null }
+  | { sent: false; warning: string };
 
 export type DisableUserResult = {
   disabled: boolean;
@@ -92,7 +102,7 @@ export interface PlatformUserService {
       userId: string;
       nextEmail: string | null;
       canWriteUsers: boolean;
-      actorUserId: string;
+      actor: AuthenticatedPrincipal;
       branchId: string;
       staffId: string;
       now: Date;
@@ -100,13 +110,18 @@ export interface PlatformUserService {
     },
     executor?: DbExecutor,
   ): Promise<SyncInvitedUserEmailResult>;
-  sendInviteEmail(input: {
+  deliverInviteEmail(input: {
+    userId: string;
+    staffId: string;
+    branchId: string;
+    actorUserId: string;
     to: string;
     staffName: string;
     rawToken: string;
     expiresAt: Date;
     isResend?: boolean;
-  }): Promise<void>;
+    meta?: PlatformUserAuditMeta;
+  }): Promise<DeliverInviteEmailResult>;
   disableUserAndDeleteSessions(
     userId: string,
     actorUserId: string | null,
@@ -336,6 +351,27 @@ export function createPlatformUserService(
         );
       }
 
+      // Security rule: If the unactivated user holds any role the caller could not revoke,
+      // only a global Admin may change their email (prevents account takeover via invite email swap).
+      if (!isGlobalAdmin(input.actor)) {
+        const targetAssignments = await loadUserAssignments(db, user.id, executor);
+        for (const assignment of targetAssignments) {
+          try {
+            assertCanRevokeRole({
+              actor: input.actor,
+              targetUserId: user.id,
+              targetRoleSlug: assignment.roleSlug,
+              targetRolePermissions: assignment.permissions,
+              targetBranchId: assignment.branchId,
+            });
+          } catch {
+            throw AppError.forbidden(
+              'Only a global Admin can change the email of an invited user who holds roles you cannot revoke',
+            );
+          }
+        }
+      }
+
       const normalizedNext = input.nextEmail ? input.nextEmail.trim().toLowerCase() : null;
       if (!normalizedNext) {
         throw AppError.validation(
@@ -362,17 +398,18 @@ export function createPlatformUserService(
         throw error;
       }
 
+      // Void all pending auth links so no link sent to the old email can still be redeemed.
       const voidedTokens = await voidPendingAuthTokens(
         db,
         user.id,
-        ['set_password'],
+        ['set_password', 'password_reset', 'email_change'],
         input.now,
         executor,
       );
 
       await auditService.record(
         {
-          actorUserId: input.actorUserId,
+          actorUserId: input.actor.userId,
           branchId: input.branchId,
           action: 'auth.user.invited_email_updated',
           targetType: 'user',
@@ -383,6 +420,7 @@ export function createPlatformUserService(
             previousEmail: user.email,
             newEmail: normalizedNext,
             voidedInviteCount: voidedTokens,
+            voidedPurposes: ['set_password', 'password_reset', 'email_change'],
           },
           ipAddress: input.meta?.ipAddress ?? null,
           userAgent: input.meta?.userAgent ?? null,
@@ -399,31 +437,65 @@ export function createPlatformUserService(
       };
     },
 
-    async sendInviteEmail(input) {
-      if (!serviceOptions.emailService || !serviceOptions.appOrigin) {
-        throw new Error('PlatformUserService requires emailService and appOrigin to send invites');
+    async deliverInviteEmail(input) {
+      const inviteUrl = serviceOptions.appOrigin
+        ? `${serviceOptions.appOrigin}/set-password?token=${encodeURIComponent(input.rawToken)}`
+        : null;
+
+      try {
+        if (!serviceOptions.emailService || !inviteUrl) {
+          throw new Error('Email transport is not configured');
+        }
+
+        await serviceOptions.emailService.send({
+          to: input.to,
+          category: 'set_password',
+          subject: input.isResend
+            ? 'Your new Eye Clinic ERP password setup link'
+            : 'Set up your Eye Clinic ERP password',
+          text: [
+            `Hello ${input.staffName},`,
+            '',
+            input.isResend
+              ? 'A new Eye Clinic ERP invite link has been issued for your account. Any earlier setup link is no longer valid.'
+              : 'An Eye Clinic ERP login account has been created for you.',
+            '',
+            'Set your password using this single-use link (valid for 72 hours):',
+            inviteUrl,
+            '',
+            `Link expires at: ${input.expiresAt.toISOString()}`,
+            'If you were not expecting this email, contact your clinic administrator.',
+          ].join('\n'),
+        });
+
+        return { sent: true, warning: null };
+      } catch (error) {
+        const rawReason = error instanceof Error ? error.message : 'Email delivery failed';
+        const safeReason = rawReason
+          .replace(/token=[^&\s]+/gi, 'token=[REDACTED]')
+          .slice(0, 200);
+
+        await auditService.record({
+          actorUserId: input.actorUserId,
+          branchId: input.branchId,
+          action: 'auth.user.invite_email_failed',
+          targetType: 'user',
+          targetId: input.userId,
+          outcome: 'failure',
+          metadata: {
+            staffId: input.staffId,
+            email: input.to,
+            isResend: Boolean(input.isResend),
+            errorName: error instanceof Error ? error.name : 'Error',
+            errorMessage: safeReason,
+          },
+          ipAddress: input.meta?.ipAddress ?? null,
+          userAgent: input.meta?.userAgent ?? null,
+          requestId: input.meta?.requestId ?? null,
+        });
+
+        return { sent: false, warning: INVITE_NOT_SENT_WARNING };
       }
-      const inviteUrl = `${serviceOptions.appOrigin}/set-password?token=${encodeURIComponent(input.rawToken)}`;
-      await serviceOptions.emailService.send({
-        to: input.to,
-        category: 'set_password',
-        subject: input.isResend
-          ? 'Your new Eye Clinic ERP password setup link'
-          : 'Set up your Eye Clinic ERP password',
-        text: [
-          `Hello ${input.staffName},`,
-          '',
-          input.isResend
-            ? 'A new Eye Clinic ERP invite link has been issued for your account. Any earlier setup link is no longer valid.'
-            : 'An Eye Clinic ERP login account has been created for you.',
-          '',
-          'Set your password using this single-use link (valid for 72 hours):',
-          inviteUrl,
-          '',
-          `Link expires at: ${input.expiresAt.toISOString()}`,
-          'If you were not expecting this email, contact your clinic administrator.',
-        ].join('\n'),
-      });
     },
 
     async disableUserAndDeleteSessions(userId, actorUserId, options = {}) {

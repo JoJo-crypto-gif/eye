@@ -5,6 +5,7 @@ import {
   PLATFORM_PERMISSIONS,
   type CreateStaffLoginRequest,
   type CreateStaffRequest,
+  type CreateStaffResponse,
   type StaffListQuery,
   type StaffListResponse,
   type StaffLoginInviteResponse,
@@ -42,7 +43,7 @@ export interface StaffService {
     principal: AuthenticatedPrincipal,
     input: CreateStaffRequest,
     meta?: StaffRequestMeta,
-  ): Promise<StaffSummary>;
+  ): Promise<CreateStaffResponse>;
   updateStaff(
     principal: AuthenticatedPrincipal,
     staffId: string,
@@ -369,13 +370,23 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
           return { created: finalStaff, branch: activeBranch, invited: invitedResult };
         });
 
+        let inviteEmailSent: boolean | undefined;
+        let warning: string | null = null;
+
         if (invited) {
-          await platformUserService.sendInviteEmail({
+          const delivery = await platformUserService.deliverInviteEmail({
+            userId: invited.user.userId,
+            staffId: created.id,
+            branchId: created.branchId,
+            actorUserId: principal.userId,
             to: invited.user.email,
             staffName: `${created.firstName} ${created.lastName}`,
             rawToken: invited.rawInviteToken,
             expiresAt: invited.inviteExpiresAt,
+            meta,
           });
+          inviteEmailSent = delivery.sent;
+          warning = delivery.warning;
         }
 
         const branchMap = new Map<string, BranchLookupInfo>([
@@ -392,7 +403,8 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         const loginMap = new Map<string, PlatformUserLoginStatus>(
           invited ? [[invited.user.userId, invited.user]] : [],
         );
-        return toStaffSummary(created, branchMap, loginMap);
+        const summary = toStaffSummary(created, branchMap, loginMap);
+        return invited ? { ...summary, inviteEmailSent, warning } : summary;
       } catch (error) {
         const constraint = extractPgUniqueConstraint(error);
         if (constraint !== null) {
@@ -477,7 +489,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
                 userId: existing.userId,
                 nextEmail: nextEmail ?? null,
                 canWriteUsers,
-                actorUserId: principal.userId,
+                actor: principal,
                 branchId: nextBranchId,
                 staffId: existing.id,
                 now: currentTime,
@@ -652,11 +664,16 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
           return { updated: saved, invited: invitedResult };
         });
 
-        await platformUserService.sendInviteEmail({
+        const delivery = await platformUserService.deliverInviteEmail({
+          userId: invited.user.userId,
+          staffId: updated.id,
+          branchId: updated.branchId,
+          actorUserId: principal.userId,
           to: invited.user.email,
           staffName: `${updated.firstName} ${updated.lastName}`,
           rawToken: invited.rawInviteToken,
           expiresAt: invited.inviteExpiresAt,
+          meta,
         });
 
         const [summary] = await hydrateStaffRows([updated]);
@@ -666,7 +683,11 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         return {
           staff: summary,
           inviteExpiresAt: invited.inviteExpiresAt.toISOString(),
-          message: 'Login created and 72-hour invite email sent.',
+          inviteEmailSent: delivery.sent,
+          warning: delivery.warning,
+          message: delivery.sent
+            ? 'Login created and 72-hour invite email sent.'
+            : `Login created, but ${delivery.warning}`,
         };
       } catch (error) {
         const constraint = extractPgUniqueConstraint(error);
@@ -765,12 +786,17 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         return { updated: locked, resent: resentResult };
       });
 
-      await platformUserService.sendInviteEmail({
+      const delivery = await platformUserService.deliverInviteEmail({
+        userId: resent.user.userId,
+        staffId: updated.id,
+        branchId: updated.branchId,
+        actorUserId: principal.userId,
         to: resent.user.email,
         staffName: `${updated.firstName} ${updated.lastName}`,
         rawToken: resent.rawInviteToken,
         expiresAt: resent.inviteExpiresAt,
         isResend: true,
+        meta,
       });
 
       const [summary] = await hydrateStaffRows([updated]);
@@ -780,7 +806,11 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
       return {
         staff: summary,
         inviteExpiresAt: resent.inviteExpiresAt.toISOString(),
-        message: 'A fresh 72-hour invite email was sent and any previous link was voided.',
+        inviteEmailSent: delivery.sent,
+        warning: delivery.warning,
+        message: delivery.sent
+          ? 'A fresh 72-hour invite email was sent and any previous link was voided.'
+          : delivery.warning,
       };
     },
   };
