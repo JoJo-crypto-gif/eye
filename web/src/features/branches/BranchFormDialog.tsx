@@ -156,7 +156,7 @@ export function BranchFormDialog({
             </svg>
           </span>
           <div>
-            <h1 id={titleId}>{isEdit ? `Edit branch: ${branch.name}` : 'Add clinic branch'}</h1>
+            <h2 id={titleId}>{isEdit ? `Edit branch: ${branch.name}` : 'Add clinic branch'}</h2>
             <p className="app-dialog-desc">
               {isEdit
                 ? 'Update branch details or active status. All changes are audited.'

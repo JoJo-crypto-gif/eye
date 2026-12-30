@@ -628,8 +628,7 @@ export function StaffPage({
             {pagination ? (
               <div className="directory-footer" aria-label="Staff pagination">
                 <span className="field-hint tabular-nums">
-                  Page {pagination.page} of {Math.max(pagination.totalPages, 1)} ·{' '}
-                  {pagination.total} staff member{pagination.total === 1 ? '' : 's'}
+                  {`Page ${pagination.page} of ${Math.max(pagination.totalPages, 1)} · ${pagination.total} ${pagination.total === 1 ? 'staff member' : 'staff members'}`}
                 </span>
                 <div className="btn-row">
                   <button

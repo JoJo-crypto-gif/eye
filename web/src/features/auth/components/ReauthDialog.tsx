@@ -176,7 +176,7 @@ export function ReauthDialog({
             </svg>
           </span>
           <div>
-            <h1 id={titleId}>Verify your identity</h1>
+            <h2 id={titleId}>Verify your identity</h2>
             <p className="app-dialog-desc">
               {reasonText ??
                 'Re-authentication is required before changing sensitive security settings. Verification remains active for 5 minutes.'}

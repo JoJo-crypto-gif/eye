@@ -259,9 +259,9 @@ export function StaffFormDialog({
             </svg>
           </span>
           <div>
-            <h1 id={titleId}>
+            <h2 id={titleId}>
               {isEdit ? `Edit staff: ${staff.firstName} ${staff.lastName}` : 'Add staff member'}
-            </h1>
+            </h2>
             <p className="app-dialog-desc">
               {isEdit
                 ? 'Update staff profile or transfer to another active branch where you hold write access.'

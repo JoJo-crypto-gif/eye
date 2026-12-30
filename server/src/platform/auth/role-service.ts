@@ -52,7 +52,10 @@ import {
   hasPermission,
   isGlobalAdmin,
 } from './policy.js';
-import { listSignInCapableActiveGlobalAdminIds } from './service.js';
+import {
+  isActiveGlobalAdminInDb,
+  listSignInCapableActiveGlobalAdminIds,
+} from './service.js';
 import { loadUserAssignments } from './sessions.js';
 import type { AuthenticatedPrincipal, RoleAssignment } from './types.js';
 
@@ -352,6 +355,27 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
 
       try {
         const created = await db.transaction(async (tx) => {
+          // Lock the shared admin role row FOR SHARE (obeying global lock order
+          // roles(admin) -> roles(other) -> staff -> branches -> users) and re-verify
+          // live active global Admin status so a concurrently demoted/disabled caller
+          // cannot create roles.
+          const [adminRole] = await tx
+            .select({ id: roles.id })
+            .from(roles)
+            .where(eq(roles.slug, ADMIN_ROLE_SLUG))
+            .for('share');
+
+          if (adminRole) {
+            const actorStillGlobalAdmin = await isActiveGlobalAdminInDb(
+              principal.userId,
+              adminRole.id,
+              tx,
+            );
+            if (!actorStillGlobalAdmin) {
+              throw AppError.forbidden('Only an active global Admin can create roles');
+            }
+          }
+
           const [inserted] = await tx
             .insert(roles)
             .values({
@@ -421,13 +445,48 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
 
       try {
         const result = await db.transaction(async (tx) => {
-          // Lock the role row FOR UPDATE so edits serialize cleanly with role assignment (FOR SHARE)
-          // and role deletion (FOR UPDATE).
-          const [existing] = await tx
-            .select()
+          // Obey strict lock order roles(admin) -> roles(other) -> users without upgrading
+          // FOR SHARE -> FOR UPDATE on the same row when roleId IS the admin role.
+          const [adminRoleRef] = await tx
+            .select({ id: roles.id })
             .from(roles)
-            .where(eq(roles.id, roleId))
-            .for('update');
+            .where(eq(roles.slug, ADMIN_ROLE_SLUG))
+            .limit(1);
+
+          let existing: RoleRow | undefined;
+          if (adminRoleRef && adminRoleRef.id === roleId) {
+            const [lockedAdminRole] = await tx
+              .select()
+              .from(roles)
+              .where(eq(roles.id, roleId))
+              .for('update');
+            existing = lockedAdminRole;
+          } else {
+            if (adminRoleRef) {
+              await tx
+                .select({ id: roles.id })
+                .from(roles)
+                .where(eq(roles.id, adminRoleRef.id))
+                .for('share');
+            }
+            const [lockedRole] = await tx
+              .select()
+              .from(roles)
+              .where(eq(roles.id, roleId))
+              .for('update');
+            existing = lockedRole;
+          }
+
+          if (adminRoleRef) {
+            const actorStillGlobalAdmin = await isActiveGlobalAdminInDb(
+              principal.userId,
+              adminRoleRef.id,
+              tx,
+            );
+            if (!actorStillGlobalAdmin) {
+              throw AppError.forbidden('Only an active global Admin can edit roles');
+            }
+          }
 
           if (!existing) {
             throw AppError.notFound('Role not found');
@@ -558,6 +617,28 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
 
       try {
         await db.transaction(async (tx) => {
+          // Acquire FOR SHARE on admin role FIRST (obeying roles(admin) -> roles(other))
+          // and re-verify live active global Admin status inside the transaction.
+          const [adminRole] = await tx
+            .select({ id: roles.id })
+            .from(roles)
+            .where(eq(roles.slug, ADMIN_ROLE_SLUG))
+            .for('share');
+
+          if (adminRole) {
+            const actorStillGlobalAdmin = await isActiveGlobalAdminInDb(
+              principal.userId,
+              adminRole.id,
+              tx,
+            );
+            if (!actorStillGlobalAdmin) {
+              throw AppError.forbidden('Only an active global Admin can delete roles');
+            }
+            if (adminRole.id === roleId) {
+              throw AppError.forbidden('The Administrator system role cannot be deleted');
+            }
+          }
+
           const [existing] = await tx
             .select()
             .from(roles)
@@ -740,9 +821,19 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
 
       try {
         return await db.transaction(async (tx) => {
-          // Strict global lock order across all services: roles -> staff -> branches -> users.
-          // 1. Lock the target role FOR SHARE so assignment cannot race with role delete/edit
-          //    (including require_mfa toggling).
+          // Strict global lock order across all services:
+          // roles(admin) -> roles(other) -> staff -> branches -> users.
+          // 1a. Lock the shared admin role row FOR SHARE FIRST so role assignment serializes
+          //     with concurrent role revocations and user/staff deactivations (which lock
+          //     roles(admin) FOR UPDATE), ensuring the live-actor check sees committed state.
+          const [adminRole] = await tx
+            .select({ id: roles.id })
+            .from(roles)
+            .where(eq(roles.slug, ADMIN_ROLE_SLUG))
+            .for('share');
+
+          // 1b. Lock the target role FOR SHARE so assignment cannot race with role delete/edit
+          //     (including require_mfa toggling).
           const [targetRole] = await tx
             .select()
             .from(roles)
@@ -753,13 +844,37 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
             throw AppError.notFound('Role not found');
           }
 
+          // Re-verify live actor active status and current role assignments inside the
+          // transaction so a concurrently disabled or demoted caller cannot grant roles.
+          const [actorRow] = await tx
+            .select({ id: users.id, isActive: users.isActive })
+            .from(users)
+            .where(eq(users.id, principal.userId))
+            .limit(1);
+
+          if (!actorRow || !actorRow.isActive) {
+            throw AppError.forbidden('Your account is no longer active');
+          }
+
+          const liveActorAssignments = await loadUserAssignments(db, principal.userId, tx);
+          const liveActor: AuthenticatedPrincipal = {
+            ...principal,
+            assignments: liveActorAssignments,
+          };
+          const liveCallerIsAdmin =
+            adminRole !== undefined
+              ? isGlobalAdmin(liveActor) &&
+                (await isActiveGlobalAdminInDb(principal.userId, adminRole.id, tx))
+              : isGlobalAdmin(liveActor);
+
           const permissionsMap = await loadPermissionsByRoleIds([targetRole.id], tx);
           const targetRolePermissions = permissionsMap.get(targetRole.id) ?? [];
 
-          // Enforce full assignment policy (Admin-only for admin/all-branches/auth.roles.manage,
-          // no self-assign, no assigning permissions the caller does not hold in target branch).
+          // Enforce full assignment policy against liveActor (Admin-only for
+          // admin/all-branches/auth.roles.manage, no self-assign, no assigning permissions
+          // the caller does not currently hold in target branch).
           assertCanAssignRole({
-            actor: principal,
+            actor: liveActor,
             targetUserId,
             targetRoleSlug: targetRole.slug,
             targetRolePermissions,
@@ -769,7 +884,7 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
           // 2. Non-Admin home-branch scope rule: a non-Admin may assign roles ONLY to active
           //    staff whose home branch is a branch where the caller holds auth.roles.manage.
           //    Acquires FOR SHARE on staff so a concurrent branch transfer cannot race.
-          if (!callerIsAdmin) {
+          if (!liveCallerIsAdmin) {
             const staffRecord = await targetStaffLookup.getStaffByUserId(targetUserId, tx, {
               forShare: true,
             });
@@ -780,7 +895,7 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
             }
             if (
               !hasPermission(
-                principal,
+                liveActor,
                 PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE,
                 staffRecord.branchId,
               )

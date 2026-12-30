@@ -119,7 +119,10 @@ describe('BranchesPage UI', () => {
     expect(html).toContain('Add branch');
     expect(html).toContain('>Edit<');
     expect(html).toContain('<dialog');
+    expect(html).toContain('<h2 id=');
+    expect(html).not.toContain('<h1 id=');
     expect(html).toContain('Page 1 of 1 · 2 branches');
+    expect(html).not.toContain('branch<!--');
   });
 
   it('renders read-only branches table without Add/Edit controls for non-Admin with platform.branches.read', () => {
@@ -136,6 +139,7 @@ describe('BranchesPage UI', () => {
 
     expect(html).toContain('Main Eye Clinic');
     expect(html).toContain('120 Vision Way, Suite 200');
+    expect(html).toContain('Page 1 of 1 · 1 branch');
     expect(html).not.toContain('Add branch');
     expect(html).not.toContain('>Edit<');
     expect(html).not.toContain('<dialog');

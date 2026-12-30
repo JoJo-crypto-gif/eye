@@ -220,6 +220,9 @@ describe('Roles management and Staff role assignment UI', () => {
     expect(adminHtml).toContain('Optional');
     expect(adminHtml).toContain('Unassigned');
     expect(adminHtml).toContain('Page 1 of 1 · 3 roles');
+    expect(adminHtml).not.toContain('role<!--');
+    expect(adminHtml).toContain('<h2 id=');
+    expect(adminHtml).not.toContain('<h1 id=');
 
     // HR Manager has auth.roles.read + auth.roles.manage, but CANNOT create/edit/delete roles
     const hrHtml = renderToStaticMarkup(
@@ -260,6 +263,8 @@ describe('Roles management and Staff role assignment UI', () => {
       }),
     );
     expect(createHtml).toContain('Create role');
+    expect(createHtml).toContain('<h2 id=');
+    expect(createHtml).not.toContain('<h1');
     expect(createHtml).toContain('Require two-step verification (MFA)');
     expect(createHtml).toContain('role="switch"');
     expect(createHtml).toContain('hr.staff.read');
