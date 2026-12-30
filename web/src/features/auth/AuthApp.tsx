@@ -1,11 +1,13 @@
 import type { AuthMeResponse, HealthResponse } from '@eye-clinic/shared';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchAuthMe } from '../../api/auth.js';
 import {
   clearCsrfToken,
   CSRF_SESSION_CHANGED_MESSAGE,
   fetchHealth,
   onCsrfFailure,
+  onUnauthorized,
+  SESSION_EXPIRED_MESSAGE,
 } from '../../api/client.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { AppShell } from '../../components/AppShell.js';
@@ -60,6 +62,37 @@ export function handleCsrfSessionChange(params: {
 }): void {
   params.setSessionNotice(CSRF_SESSION_CHANGED_MESSAGE);
   void params.refreshSession();
+}
+
+const PUBLIC_LINK_ROUTES = new Set([
+  '/login',
+  '/forgot-password',
+  '/reset-password',
+  '/set-password',
+  '/confirm-email',
+]);
+
+/**
+ * Handles a 401 session-expired response while the app believes the user is signed in:
+ * clears the in-memory session/CSRF state and shows the sign-in screen with a short notice.
+ */
+export function handleSessionUnauthorized(params: {
+  isSignedIn: boolean;
+  currentPathname: string;
+  clearSession: () => void;
+  setSessionNotice: (message: string | null) => void;
+  navigate: (path: string) => void;
+}): boolean {
+  if (!params.isSignedIn) {
+    return false;
+  }
+  clearCsrfToken();
+  params.clearSession();
+  params.setSessionNotice(SESSION_EXPIRED_MESSAGE);
+  if (!PUBLIC_LINK_ROUTES.has(params.currentPathname)) {
+    params.navigate('/login');
+  }
+  return true;
 }
 
 /**
@@ -205,6 +238,16 @@ export function AuthApp() {
   const [session, setSession] = useState<SessionState>({ kind: 'loading' });
   const [health, setHealth] = useState<HealthState>({ kind: 'loading' });
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const isSignedInRef = useRef(false);
+  const pathnameRef = useRef(route.pathname);
+
+  useEffect(() => {
+    isSignedInRef.current = session.kind === 'authenticated';
+  }, [session.kind]);
+
+  useEffect(() => {
+    pathnameRef.current = route.pathname;
+  }, [route.pathname]);
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath || window.location.search.length > 0) {
@@ -236,6 +279,18 @@ export function AuthApp() {
       handleCsrfSessionChange({ setSessionNotice, refreshSession });
     });
   }, [refreshSession]);
+
+  useEffect(() => {
+    return onUnauthorized(() => {
+      handleSessionUnauthorized({
+        isSignedIn: isSignedInRef.current,
+        currentPathname: pathnameRef.current,
+        clearSession: () => setSession({ kind: 'anonymous' }),
+        setSessionNotice,
+        navigate,
+      });
+    });
+  }, [navigate]);
 
   useEffect(() => {
     const onPopState = () => setRoute(readLocation());

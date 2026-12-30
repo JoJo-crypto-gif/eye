@@ -24,6 +24,7 @@ export type HrModuleOptions = {
   branchService: BranchService;
   platformUserService: PlatformUserService;
   rateLimiter: RateLimiter;
+  reauthWindowMs: number;
   now?: () => Date;
 };
 
@@ -40,5 +41,9 @@ export const hrModulePlugin: FastifyPluginAsync<HrModuleOptions> = async (app, o
     now: options.now,
   });
 
-  await app.register(hrRoutesPlugin, { staffService });
+  await app.register(hrRoutesPlugin, {
+    staffService,
+    reauthWindowMs: options.reauthWindowMs,
+    now: options.now,
+  });
 };

@@ -1,4 +1,5 @@
 import {
+  ADMIN_ROLE_SLUG,
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
   type AuthMeResponse,
@@ -9,6 +10,16 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { StaffDetailPage } from './StaffDetailPage.js';
+import {
+  BRANCH_TRANSFER_ROLES_NOTICE,
+  isBranchTransferSelection,
+  StaffFormDialog,
+} from './StaffFormDialog.js';
+import {
+  DeactivateStaffDialog,
+  ReactivateStaffDialog,
+  ResetStaffLoginDialog,
+} from './StaffLifecycleDialogs.js';
 import { StaffPage } from './StaffPage.js';
 
 const BRANCH_A = '01950000-0000-7000-8000-000000000101';
@@ -84,11 +95,41 @@ const hrBranchAMe: AuthMeResponse = {
         PLATFORM_PERMISSIONS.BRANCHES_READ,
         HR_PERMISSIONS.STAFF_READ,
         HR_PERMISSIONS.STAFF_WRITE,
+        HR_PERMISSIONS.STAFF_DEACTIVATE,
         PLATFORM_PERMISSIONS.AUTH_USERS_WRITE,
       ],
     },
   ],
   mfa: { totpEnabled: true, passkeyCount: 0, mfaRequiredByRole: false },
+  reauthenticatedUntil: null,
+  csrfToken: 'test-csrf',
+};
+
+const adminMe: AuthMeResponse = {
+  authenticated: true,
+  mfaStatus: 'verified',
+  user: { id: '01950000-0000-7000-8000-000000000001', email: 'admin@clinic.example' },
+  assignments: [
+    {
+      roleId: '01950000-0000-7000-8000-000000000010',
+      roleSlug: ADMIN_ROLE_SLUG,
+      branchId: null,
+      branchName: null,
+      permissions: [
+        PLATFORM_PERMISSIONS.BRANCHES_READ,
+        PLATFORM_PERMISSIONS.BRANCHES_MANAGE,
+        HR_PERMISSIONS.STAFF_READ,
+        HR_PERMISSIONS.STAFF_WRITE,
+        HR_PERMISSIONS.STAFF_DEACTIVATE,
+        PLATFORM_PERMISSIONS.AUTH_USERS_READ,
+        PLATFORM_PERMISSIONS.AUTH_USERS_WRITE,
+        PLATFORM_PERMISSIONS.AUTH_ROLES_READ,
+        PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE,
+        PLATFORM_PERMISSIONS.AUDIT_LOGS_READ,
+      ],
+    },
+  ],
+  mfa: { totpEnabled: true, passkeyCount: 0, mfaRequiredByRole: false, sessionMfaVerified: true },
   reauthenticatedUntil: null,
   csrfToken: 'test-csrf',
 };
@@ -237,6 +278,23 @@ describe('Staff directory and detail UI', () => {
     expect(html).not.toContain('<table');
   });
 
+  it('never shows an empty-list message when loading staff fails', () => {
+    const html = renderToStaticMarkup(
+      createElement(StaffPage, {
+        me: hrBranchAMe,
+        onNavigate: () => {},
+        initialBranches: sampleBranches,
+        initialError: 'Unable to reach the clinic server.',
+      }),
+    );
+
+    expect(html).toContain('Unable to reach the clinic server.');
+    expect(html).toContain('Could not load staff records.');
+    expect(html).toContain('>Retry<');
+    expect(html).not.toContain('No staff records yet.');
+    expect(html).not.toContain('No staff records match your filters.');
+  });
+
   it('renders StaffDetailPage with profile/login details and Edit only for active records when caller holds hr.staff.write', () => {
     const hrActiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
@@ -314,6 +372,92 @@ describe('Staff directory and detail UI', () => {
     expect(hrInactiveHtml).toContain('Login disabled');
     expect(hrInactiveHtml).toContain('grace@clinic.example');
     expect(hrInactiveHtml).not.toContain('Edit details');
+    expect(hrInactiveHtml).not.toContain('Reactivate staff');
+    expect(hrInactiveHtml).not.toContain('Reset login &amp; change email');
     expect(hrInactiveHtml).not.toContain('<dialog');
+
+    // Global Admin sees Reactivate staff on inactive records and Reset login on active records with a login
+    const adminInactiveHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: adminMe,
+        staffId: inactiveStaffRecord.id,
+        onNavigate: () => {},
+        initialStaff: inactiveStaffRecord,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(adminInactiveHtml).toContain('Reactivate staff');
+    expect(adminInactiveHtml).not.toContain('Deactivate staff');
+
+    const adminInvitedHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: adminMe,
+        staffId: invitedStaffRecord.id,
+        onNavigate: () => {},
+        initialStaff: invitedStaffRecord,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(adminInvitedHtml).toContain('Deactivate staff');
+    expect(adminInvitedHtml).toContain('Reset login &amp; change email');
+
+    // HR sees Deactivate staff but NEVER Reset login (Admin-only)
+    expect(hrInvitedHtml).toContain('Deactivate staff');
+    expect(hrInvitedHtml).not.toContain('Reset login &amp; change email');
+  });
+
+  it('informs callers on branch transfer that role assignments do not move and renders Step 6 lifecycle dialogs', () => {
+    expect(isBranchTransferSelection(activeStaffRecord, BRANCH_A)).toBe(false);
+    expect(isBranchTransferSelection(activeStaffRecord, BRANCH_B)).toBe(true);
+    expect(isBranchTransferSelection(null, BRANCH_B)).toBe(false);
+
+    const transferFormHtml = renderToStaticMarkup(
+      createElement(StaffFormDialog, {
+        open: true,
+        me: adminMe,
+        staff: activeStaffRecord,
+        writableBranches: sampleBranches,
+        initialBranchId: BRANCH_B,
+        onSaved: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect(transferFormHtml).toContain(BRANCH_TRANSFER_ROLES_NOTICE);
+    expect(transferFormHtml).toContain('Role assignments do not move automatically');
+
+    const deactDialogHtml = renderToStaticMarkup(
+      createElement(DeactivateStaffDialog, {
+        open: true,
+        staff: invitedStaffRecord,
+        onDeactivated: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect(deactDialogHtml).toContain('Deactivate Ada Lovelace?');
+    expect(deactDialogHtml).toContain('disables their login account');
+
+    const reactDialogHtml = renderToStaticMarkup(
+      createElement(ReactivateStaffDialog, {
+        open: true,
+        staff: inactiveStaffRecord,
+        onReactivated: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect(reactDialogHtml).toContain('Reactivate Grace Hopper?');
+    expect(reactDialogHtml).toContain('All previous role assignments for this login will be removed');
+
+    const resetDialogHtml = renderToStaticMarkup(
+      createElement(ResetStaffLoginDialog, {
+        open: true,
+        staff: invitedStaffRecord,
+        onSubmit: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect(resetDialogHtml).toContain('Reset login for Ada Lovelace');
+    expect(resetDialogHtml).toContain('ada@clinic.example');
+    expect(resetDialogHtml).toContain('removes any password, authenticator app, passkeys');
+    expect(resetDialogHtml).toContain('Reset login &amp; send new invite');
   });
 });

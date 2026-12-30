@@ -64,6 +64,7 @@ export function AccountSecurityPage({
     me.reauthenticatedUntil,
   );
   const [loadingDetails, setLoadingDetails] = useState(true);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
 
   const [banner, setBanner] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(
     null,
@@ -97,14 +98,17 @@ export function AccountSecurityPage({
     if (!options?.silent) {
       setLoadingDetails(true);
     }
+    setDetailsError(null);
     try {
       const [pkRes, rcRes] = await Promise.all([fetchPasskeys(), fetchRecoveryCodesStatus()]);
       setPasskeys(pkRes.passkeys);
       setRecoveryRemaining(rcRes.remainingCount);
     } catch (err: unknown) {
+      const message = formatAuthError(err, 'Could not load MFA details.');
+      setDetailsError(message);
       setBanner({
         kind: 'error',
-        text: formatAuthError(err, 'Could not load MFA details.'),
+        text: message,
       });
     } finally {
       setLoadingDetails(false);
@@ -566,6 +570,21 @@ export function AccountSecurityPage({
                 </li>
               ))}
             </ul>
+          ) : detailsError && passkeys.length === 0 ? (
+            <div className="empty-state" style={{ marginBlockEnd: '1rem', padding: '1.25rem' }}>
+              <p className="empty-state-title">Could not load passkeys</p>
+              <p className="empty-state-desc">
+                Try reloading your MFA details to view registered passkeys.
+              </p>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm t-press t-focus-ring"
+                onClick={() => void loadSecurityDetails()}
+                disabled={loadingDetails}
+              >
+                Retry
+              </button>
+            </div>
           ) : (
             <div className="empty-state" style={{ marginBlockEnd: '1rem', padding: '1.25rem' }}>
               <p className="empty-state-title">No passkeys registered yet</p>

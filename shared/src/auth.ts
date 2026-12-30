@@ -46,6 +46,7 @@ export const authMeResponseSchema = z.object({
     totpEnabled: z.boolean(),
     passkeyCount: z.number().int().min(0),
     mfaRequiredByRole: z.boolean(),
+    sessionMfaVerified: z.boolean().optional(),
   }),
   reauthenticatedUntil: z.iso.datetime().nullable(),
   csrfToken: z.string().min(1),

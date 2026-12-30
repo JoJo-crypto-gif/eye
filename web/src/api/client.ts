@@ -10,6 +10,8 @@ export const CSRF_HEADER_NAME = 'X-CSRF-Token';
 export const CSRF_SESSION_CHANGED_MESSAGE =
   'Your session changed in another tab. Please review the updated session state and try again if still needed.';
 
+export const SESSION_EXPIRED_MESSAGE = 'Your session has ended. Please sign in again.';
+
 export const NETWORK_ERROR_MESSAGE =
   'Unable to reach the clinic server. Check your network connection and try again.';
 
@@ -94,8 +96,10 @@ export function isNetworkError(error: unknown): boolean {
 }
 
 export type CsrfFailureListener = (error: ApiClientError) => void;
+export type UnauthorizedListener = (error: ApiClientError) => void;
 
 const csrfFailureListeners = new Set<CsrfFailureListener>();
+const unauthorizedListeners = new Set<UnauthorizedListener>();
 
 /**
  * Registers an in-memory listener notified whenever a state-changing request fails
@@ -108,12 +112,33 @@ export function onCsrfFailure(listener: CsrfFailureListener): () => void {
   };
 }
 
+/**
+ * Registers an in-memory listener notified whenever a request fails with 401
+ * because the server session is no longer valid (expired, revoked, or signed out).
+ */
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
 export type ApiRequestOptions<TResponse> = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   schema: ResponseParser<TResponse>;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
+  /**
+   * Suppress firing `onUnauthorized` (e.g. anonymous login, `/auth/me`, or explicit logout).
+   */
+  suppressSessionExpired?: boolean;
+  /**
+   * Marks endpoints where 401 can mean either an invalid credential/code OR a missing/expired
+   * session; only fires `onUnauthorized` when the server indicates the session itself is gone
+   * (`"Authentication required"`).
+   */
+  credentialCheck401?: boolean;
 };
 
 const API_BASE = '/api/v1';
@@ -192,15 +217,37 @@ export async function apiRequest<TResponse>(
         for (const listener of csrfFailureListeners) {
           listener(apiError);
         }
+      } else if (response.status === 401 && !options.suppressSessionExpired) {
+        const isSessionGone =
+          !options.credentialCheck401 ||
+          serverMessage.trim().toLowerCase() === 'authentication required';
+        if (isSessionGone) {
+          clearCsrfToken();
+          for (const listener of unauthorizedListeners) {
+            listener(apiError);
+          }
+        }
       }
 
       throw apiError;
     }
-    throw new ApiClientError(
+
+    const fallbackError = new ApiClientError(
       response.status,
-      'INTERNAL_ERROR',
+      response.status === 401 ? 'UNAUTHORIZED' : 'INTERNAL_ERROR',
       `Request failed with status ${response.status}`,
     );
+    if (
+      response.status === 401 &&
+      !options.suppressSessionExpired &&
+      !options.credentialCheck401
+    ) {
+      clearCsrfToken();
+      for (const listener of unauthorizedListeners) {
+        listener(fallbackError);
+      }
+    }
+    throw fallbackError;
   }
 
   return options.schema.parse(json);

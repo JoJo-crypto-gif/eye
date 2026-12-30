@@ -31,7 +31,33 @@ export type StaffRolesCardProps = {
   initialAssignments?: readonly UserRoleAssignmentSummary[];
   /** Optional initial available roles (used by render tests). */
   initialRoles?: readonly RoleSummary[];
+  /** Optional initial load error (used by render tests). */
+  initialError?: string | null;
+  /** Optional initial pending confirmation for an invited user (used by render tests). */
+  initialPendingInvitedAssign?: {
+    roleId: string;
+    roleName: string;
+    branchId: string | null;
+    scopeLabel: string;
+  } | null;
 };
+
+export function needsInvitedRoleConfirmation(staff: Pick<StaffSummary, 'loginStatus'>): boolean {
+  return staff.loginStatus.state === 'invited';
+}
+
+export function buildInvitedRoleConfirmation(
+  staff: Pick<StaffSummary, 'firstName' | 'lastName' | 'email' | 'loginStatus'>,
+  roleName: string,
+  scopeLabel: string,
+): { title: string; description: string; loginEmail: string } {
+  const loginEmail = staff.loginStatus.loginEmail ?? staff.email ?? 'the invited email address';
+  return {
+    title: `Assign "${roleName}" before password setup?`,
+    description: `${staff.firstName} ${staff.lastName} has not set a password yet. Confirm that the login email ${loginEmail} belongs to the right person before assigning "${roleName}" (${scopeLabel}).`,
+    loginEmail,
+  };
+}
 
 function canCallerModifyRoleInScope(
   me: AuthMeResponse,
@@ -75,6 +101,8 @@ export function StaffRolesCard({
   branches,
   initialAssignments,
   initialRoles,
+  initialError = null,
+  initialPendingInvitedAssign = null,
 }: StaffRolesCardProps) {
   const userId = staff.userId;
   const callerIsAdmin = isGlobalAdminUser(me);
@@ -94,13 +122,19 @@ export function StaffRolesCard({
   const [assignments, setAssignments] = useState<UserRoleAssignmentSummary[]>(() =>
     initialAssignments ? [...initialAssignments] : [],
   );
+  const [hasLoadedAssignments, setHasLoadedAssignments] = useState(
+    initialAssignments !== undefined,
+  );
   const [availableRoles, setAvailableRoles] = useState<RoleSummary[]>(() =>
     initialRoles ? [...initialRoles] : [],
   );
   const [loading, setLoading] = useState(
-    userId !== null && canReadUserRoles && initialAssignments === undefined,
+    userId !== null &&
+      canReadUserRoles &&
+      initialAssignments === undefined &&
+      initialError === null,
   );
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [banner, setBanner] = useState<string | null>(null);
 
   const manageableBranches = useMemo(() => {
@@ -145,6 +179,12 @@ export function StaffRolesCard({
 
   const [selectedRoleId, setSelectedRoleId] = useState<string>('');
   const [assignBusy, setAssignBusy] = useState(false);
+  const [pendingInvitedAssign, setPendingInvitedAssign] = useState<{
+    roleId: string;
+    roleName: string;
+    branchId: string | null;
+    scopeLabel: string;
+  } | null>(initialPendingInvitedAssign);
 
   const [revokingAssignment, setRevokingAssignment] =
     useState<UserRoleAssignmentSummary | null>(null);
@@ -169,6 +209,7 @@ export function StaffRolesCard({
         const res = await fetchUserRoles(userId, { signal });
         if (signal?.aborted) return;
         setAssignments(res.assignments);
+        setHasLoadedAssignments(true);
       } catch (err: unknown) {
         if (signal?.aborted) return;
         setError(formatAuthError(err, 'Could not load role assignments.'));
@@ -214,6 +255,32 @@ export function StaffRolesCard({
     return null;
   }
 
+  async function executeAssign(roleId: string, branchId: string | null) {
+    if (!userId) return;
+    setError(null);
+    setBanner(null);
+    setAssignBusy(true);
+    try {
+      const result = await assignUserRole(userId, {
+        roleId,
+        branchId,
+      });
+      const scopeLabel = formatAssignmentScope(result.assignment);
+      const sessionNote =
+        result.terminatedSessions > 0
+          ? ` Ended ${result.terminatedSessions} active session${result.terminatedSessions === 1 ? '' : 's'} that had not verified MFA.`
+          : '';
+      setPendingInvitedAssign(null);
+      setBanner(`Assigned "${result.assignment.roleName}" (${scopeLabel}).${sessionNote}`);
+      await loadAssignments();
+    } catch (err: unknown) {
+      setPendingInvitedAssign(null);
+      setError(formatAuthError(err, 'Could not assign role.'));
+    } finally {
+      setAssignBusy(false);
+    }
+  }
+
   async function handleAssignSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!userId || !selectedRoleId) return;
@@ -222,26 +289,27 @@ export function StaffRolesCard({
       return;
     }
 
-    setError(null);
-    setBanner(null);
-    setAssignBusy(true);
-    try {
-      const result = await assignUserRole(userId, {
+    if (needsInvitedRoleConfirmation(staff)) {
+      const role = eligibleRoles.find((item) => item.id === selectedRoleId);
+      const matchedBranch = targetBranchId
+        ? manageableBranches.find((b) => b.id === targetBranchId)
+        : null;
+      const scopeLabel =
+        targetBranchId === null
+          ? 'All branches'
+          : matchedBranch
+            ? `${matchedBranch.name} (${matchedBranch.code})`
+            : 'Selected branch';
+      setPendingInvitedAssign({
         roleId: selectedRoleId,
+        roleName: role?.name ?? 'selected role',
         branchId: targetBranchId,
+        scopeLabel,
       });
-      const scopeLabel = formatAssignmentScope(result.assignment);
-      const sessionNote =
-        result.terminatedSessions > 0
-          ? ` Ended ${result.terminatedSessions} active session${result.terminatedSessions === 1 ? '' : 's'} that had not verified MFA.`
-          : '';
-      setBanner(`Assigned "${result.assignment.roleName}" (${scopeLabel}).${sessionNote}`);
-      await loadAssignments();
-    } catch (err: unknown) {
-      setError(formatAuthError(err, 'Could not assign role.'));
-    } finally {
-      setAssignBusy(false);
+      return;
     }
+
+    await executeAssign(selectedRoleId, targetBranchId);
   }
 
   async function handleConfirmRevoke() {
@@ -302,6 +370,21 @@ export function StaffRolesCard({
             <span className="t-skel-bar" style={{ width: '44%' }} />
             <span className="t-skel-bar" style={{ width: '32%', height: '0.75rem' }} />
           </div>
+        </div>
+      ) : error && (!hasLoadedAssignments || assignments.length === 0) ? (
+        <div className="empty-state" style={{ padding: '1.25rem' }}>
+          <p className="empty-state-title">Could not load role assignments.</p>
+          <p className="empty-state-desc">
+            Review the error above and try loading role assignments again.
+          </p>
+          <button
+            type="button"
+            className="btn btn--secondary btn--sm t-press t-focus-ring"
+            onClick={() => void loadAssignments()}
+            disabled={loading}
+          >
+            Retry
+          </button>
         </div>
       ) : assignments.length === 0 ? (
         <div className="status-inset">
@@ -400,6 +483,14 @@ export function StaffRolesCard({
             </FloatingSelectField>
           </div>
 
+          {needsInvitedRoleConfirmation(staff) ? (
+            <p className="field-hint">
+              Password not set yet (invite sent to{' '}
+              <strong>{staff.loginStatus.loginEmail ?? staff.email ?? 'pending email'}</strong>).
+              You will be asked to confirm this login email before the role is assigned.
+            </p>
+          ) : null}
+
           <div className="btn-row">
             <button
               type="submit"
@@ -418,6 +509,39 @@ export function StaffRolesCard({
             </button>
           </div>
         </form>
+      ) : null}
+
+      {!isSelf && canManageForHomeBranch && needsInvitedRoleConfirmation(staff) ? (
+        <ConfirmDialog
+          open={pendingInvitedAssign !== null}
+          title={
+            pendingInvitedAssign
+              ? buildInvitedRoleConfirmation(
+                  staff,
+                  pendingInvitedAssign.roleName,
+                  pendingInvitedAssign.scopeLabel,
+                ).title
+              : 'Assign role before password setup?'
+          }
+          description={
+            pendingInvitedAssign
+              ? buildInvitedRoleConfirmation(
+                  staff,
+                  pendingInvitedAssign.roleName,
+                  pendingInvitedAssign.scopeLabel,
+                ).description
+              : ''
+          }
+          confirmLabel="Confirm & assign role"
+          danger={false}
+          busy={assignBusy}
+          onConfirm={() => {
+            if (pendingInvitedAssign) {
+              void executeAssign(pendingInvitedAssign.roleId, pendingInvitedAssign.branchId);
+            }
+          }}
+          onCancel={() => setPendingInvitedAssign(null)}
+        />
       ) : null}
 
       {!isSelf && (canManageForHomeBranch || assignments.length > 0) ? (

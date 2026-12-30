@@ -19,18 +19,27 @@ export type BranchesPageProps = {
   onNavigate: (path: string) => void;
   /** Optional initial branch list (used by render tests). */
   initialData?: BranchListResponse;
+  /** Optional initial load error (used by render tests). */
+  initialError?: string | null;
 };
 
 const PAGE_SIZE = 20;
 
-export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps) {
+export function BranchesPage({
+  me,
+  onNavigate,
+  initialData,
+  initialError = null,
+}: BranchesPageProps) {
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
   const canManageBranches =
     isGlobalAdminUser(me) && hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_MANAGE);
 
   const [data, setData] = useState<BranchListResponse | null>(initialData ?? null);
-  const [loading, setLoading] = useState(initialData === undefined && canReadBranches);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(
+    initialData === undefined && initialError === null && canReadBranches,
+  );
+  const [error, setError] = useState<string | null>(initialError);
   const [banner, setBanner] = useState<string | null>(null);
 
   const [page, setPage] = useState(initialData?.pagination.page ?? 1);
@@ -309,6 +318,21 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
               <span className="t-skel-bar" style={{ width: '40%' }} />
               <span className="t-skel-bar" style={{ width: '58%', height: '0.75rem' }} />
             </div>
+          </div>
+        ) : error && items.length === 0 ? (
+          <div className="empty-state">
+            <p className="empty-state-title">Could not load clinic branches.</p>
+            <p className="empty-state-desc">
+              Review the error above and try loading the branches list again.
+            </p>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm t-press t-focus-ring"
+              onClick={() => void loadBranches()}
+              disabled={loading}
+            >
+              Retry
+            </button>
           </div>
         ) : items.length === 0 ? (
           <div className="empty-state">

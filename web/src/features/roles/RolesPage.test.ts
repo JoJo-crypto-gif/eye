@@ -12,9 +12,16 @@ import {
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { RoleFormDialog } from './RoleFormDialog.js';
+import {
+  RoleFormDialog,
+  willTurningOnRequireMfaSignOutCurrentUser,
+} from './RoleFormDialog.js';
 import { RolesPage } from './RolesPage.js';
-import { StaffRolesCard } from './StaffRolesCard.js';
+import {
+  buildInvitedRoleConfirmation,
+  needsInvitedRoleConfirmation,
+  StaffRolesCard,
+} from './StaffRolesCard.js';
 
 const BRANCH_A = '01950000-0000-7000-8000-000000000101';
 const BRANCH_B = '01950000-0000-7000-8000-000000000102';
@@ -91,9 +98,14 @@ const adminMe: AuthMeResponse = {
       permissions: adminRole.permissions,
     },
   ],
-  mfa: { totpEnabled: true, passkeyCount: 0, mfaRequiredByRole: false },
+  mfa: { totpEnabled: true, passkeyCount: 0, mfaRequiredByRole: false, sessionMfaVerified: true },
   reauthenticatedUntil: null,
   csrfToken: 'test-csrf',
+};
+
+const adminUnverifiedSessionMe: AuthMeResponse = {
+  ...adminMe,
+  mfa: { totpEnabled: false, passkeyCount: 0, mfaRequiredByRole: false, sessionMfaVerified: false },
 };
 
 const hrMe: AuthMeResponse = {
@@ -234,6 +246,7 @@ describe('Roles management and Staff role assignment UI', () => {
     const createHtml = renderToStaticMarkup(
       createElement(RoleFormDialog, {
         open: true,
+        me: adminMe,
         role: null,
         permissionCatalog: PERMISSION_CATALOG,
         onSaved: () => {},
@@ -251,6 +264,7 @@ describe('Roles management and Staff role assignment UI', () => {
     const adminEditHtml = renderToStaticMarkup(
       createElement(RoleFormDialog, {
         open: true,
+        me: adminMe,
         role: adminRole,
         permissionCatalog: PERMISSION_CATALOG,
         onSaved: () => {},
@@ -265,6 +279,35 @@ describe('Roles management and Staff role assignment UI', () => {
     expect(adminEditHtml).toContain('<fieldset class="perm-fieldset" disabled=""');
     expect(adminEditHtml).toMatch(/role="switch"[^>]*data-on="false"/);
     expect(adminEditHtml).not.toMatch(/role="switch"[^>]*disabled/);
+    expect(adminEditHtml).not.toContain('will sign you out immediately');
+
+    // Self-sign-out detection & warning when Admin turns on require_mfa without an MFA-verified session
+    expect(willTurningOnRequireMfaSignOutCurrentUser(adminUnverifiedSessionMe, adminRole, true)).toBe(
+      true,
+    );
+    expect(willTurningOnRequireMfaSignOutCurrentUser(adminMe, adminRole, true)).toBe(false);
+    expect(willTurningOnRequireMfaSignOutCurrentUser(adminUnverifiedSessionMe, hrRole, true)).toBe(
+      false,
+    );
+    expect(
+      willTurningOnRequireMfaSignOutCurrentUser(adminUnverifiedSessionMe, adminRole, false),
+    ).toBe(false);
+
+    const selfSignOutWarnHtml = renderToStaticMarkup(
+      createElement(RoleFormDialog, {
+        open: true,
+        me: adminUnverifiedSessionMe,
+        role: adminRole,
+        permissionCatalog: PERMISSION_CATALOG,
+        initialRequireMfa: true,
+        initialConfirmSelfSignOut: true,
+        onSaved: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect(selfSignOutWarnHtml).toContain('will sign you out immediately');
+    expect(selfSignOutWarnHtml).toContain('Save and sign me out');
+    expect(selfSignOutWarnHtml).toContain('Go back');
   });
 
   it('renders StaffRolesCard scoped properly for Admin, HR Manager, and self-profile views', () => {
@@ -321,5 +364,76 @@ describe('Roles management and Staff role assignment UI', () => {
     expect(selfCardHtml).toContain('You cannot assign or revoke your own roles.');
     expect(selfCardHtml).not.toContain('Assign role');
     expect(selfCardHtml).not.toContain('>Revoke<');
+  });
+
+  it('never shows an empty-list message when loading roles or user role assignments fails', () => {
+    const rolesFailedHtml = renderToStaticMarkup(
+      createElement(RolesPage, {
+        me: adminMe,
+        onNavigate: () => {},
+        initialError: 'Unable to reach the clinic server.',
+      }),
+    );
+    expect(rolesFailedHtml).toContain('Unable to reach the clinic server.');
+    expect(rolesFailedHtml).toContain('Could not load roles.');
+    expect(rolesFailedHtml).toContain('>Retry<');
+    expect(rolesFailedHtml).not.toContain('No roles found.');
+    expect(rolesFailedHtml).not.toContain('No roles match your search.');
+
+    const assignmentsFailedHtml = renderToStaticMarkup(
+      createElement(StaffRolesCard, {
+        me: adminMe,
+        staff: staffWithLogin,
+        branches: sampleBranches,
+        initialError: 'Unable to reach the clinic server.',
+      }),
+    );
+    expect(assignmentsFailedHtml).toContain('Unable to reach the clinic server.');
+    expect(assignmentsFailedHtml).toContain('Could not load role assignments.');
+    expect(assignmentsFailedHtml).toContain('>Retry<');
+    expect(assignmentsFailedHtml).not.toContain('No roles assigned');
+  });
+
+  it('requires confirmation showing the login email when assigning a role to someone who has not set a password', () => {
+    const invitedStaff: StaffSummary = {
+      ...staffWithLogin,
+      loginStatus: {
+        state: 'invited',
+        userId: staffWithLogin.userId,
+        loginEmail: 'new.invite@clinic.example',
+      },
+    };
+
+    expect(needsInvitedRoleConfirmation(invitedStaff)).toBe(true);
+    expect(needsInvitedRoleConfirmation(staffWithLogin)).toBe(false);
+
+    const confirmCopy = buildInvitedRoleConfirmation(
+      invitedStaff,
+      'Branch Manager',
+      'Main Eye Clinic (MAIN)',
+    );
+    expect(confirmCopy.loginEmail).toBe('new.invite@clinic.example');
+    expect(confirmCopy.description).toContain('new.invite@clinic.example');
+    expect(confirmCopy.description).toContain('has not set a password yet');
+
+    const invitedCardHtml = renderToStaticMarkup(
+      createElement(StaffRolesCard, {
+        me: adminMe,
+        staff: invitedStaff,
+        branches: sampleBranches,
+        initialAssignments: [],
+        initialRoles: sampleRoleList.items,
+        initialPendingInvitedAssign: {
+          roleId: branchManagerRole.id,
+          roleName: branchManagerRole.name,
+          branchId: BRANCH_A,
+          scopeLabel: 'Main Eye Clinic (MAIN)',
+        },
+      }),
+    );
+    expect(invitedCardHtml).toContain('new.invite@clinic.example');
+    expect(invitedCardHtml).toContain('Password not set yet');
+    expect(invitedCardHtml).toContain('Assign &quot;Branch Manager&quot; before password setup?');
+    expect(invitedCardHtml).toContain('Confirm &amp; assign role');
   });
 });
