@@ -29,12 +29,23 @@ export interface BranchActiveStaffChecker {
   hasActiveStaffInBranch(branchId: string, executor?: DbExecutor): Promise<boolean>;
 }
 
+export type BranchLookupInfo = {
+  id: string;
+  code: string;
+  name: string;
+  isActive: boolean;
+};
+
 export interface BranchService {
   listBranches(
     principal: AuthenticatedPrincipal,
     query: BranchListQuery,
   ): Promise<BranchListResponse>;
   getBranchById(principal: AuthenticatedPrincipal, branchId: string): Promise<BranchSummary>;
+  getBranchesByIds(
+    branchIds: readonly string[],
+    executor?: DbExecutor,
+  ): Promise<Map<string, BranchLookupInfo>>;
   createBranch(
     principal: AuthenticatedPrincipal,
     input: CreateBranchRequest,
@@ -181,6 +192,29 @@ export function createBranchService(
       }
 
       return toBranchSummary(row);
+    },
+
+    async getBranchesByIds(branchIds, executor = db) {
+      const uniqueIds = [...new Set(branchIds)];
+      const result = new Map<string, BranchLookupInfo>();
+      if (uniqueIds.length === 0) {
+        return result;
+      }
+
+      const rows = await executor
+        .select({
+          id: branches.id,
+          code: branches.code,
+          name: branches.name,
+          isActive: branches.isActive,
+        })
+        .from(branches)
+        .where(inArray(branches.id, uniqueIds));
+
+      for (const row of rows) {
+        result.set(row.id, row);
+      }
+      return result;
     },
 
     async createBranch(principal, input, meta) {

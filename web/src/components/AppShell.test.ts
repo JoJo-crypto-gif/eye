@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ADMIN_ROLE_SLUG, PLATFORM_PERMISSIONS, type AuthMeResponse } from '@eye-clinic/shared';
+import {
+  ADMIN_ROLE_SLUG,
+  HR_PERMISSIONS,
+  PLATFORM_PERMISSIONS,
+  type AuthMeResponse,
+} from '@eye-clinic/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -36,6 +41,8 @@ const sampleAdminMe: AuthMeResponse = {
       permissions: [
         PLATFORM_PERMISSIONS.BRANCHES_READ,
         PLATFORM_PERMISSIONS.BRANCHES_MANAGE,
+        HR_PERMISSIONS.STAFF_READ,
+        HR_PERMISSIONS.STAFF_WRITE,
         PLATFORM_PERMISSIONS.AUTH_ROLES_READ,
         PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE,
       ],
@@ -63,7 +70,11 @@ const sampleBranchHrMe: AuthMeResponse = {
       roleSlug: 'hr',
       branchId: '01950000-0000-7000-8000-0000000000aa',
       branchName: 'Downtown Eye Clinic',
-      permissions: [PLATFORM_PERMISSIONS.BRANCHES_READ],
+      permissions: [
+        PLATFORM_PERMISSIONS.BRANCHES_READ,
+        HR_PERMISSIONS.STAFF_READ,
+        HR_PERMISSIONS.STAFF_WRITE,
+      ],
     },
   ],
   mfa: {
@@ -138,6 +149,7 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(html).toContain('aria-label="Open navigation menu"');
     expect(html).toContain('href="/"');
     expect(html).toContain('href="/branches"');
+    expect(html).toContain('href="/staff"');
     expect(html).toContain('href="/account"');
     expect(html).toContain('aria-current="page"');
     expect(html).toContain('Welcome back');
@@ -229,6 +241,7 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
       }),
     );
     expect(staffHtml).not.toContain('href="/branches"');
+    expect(staffHtml).not.toContain('href="/staff"');
     expect(staffHtml).toContain('staff · Downtown Eye Clinic');
     expect(staffHtml).not.toContain('01950000');
   });

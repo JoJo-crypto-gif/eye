@@ -12,6 +12,8 @@ import { AppShell } from '../../components/AppShell.js';
 import { Spinner } from '../../components/Spinner.js';
 import { BranchesPage } from '../branches/BranchesPage.js';
 import { DashboardPage } from '../dashboard/DashboardPage.js';
+import { StaffDetailPage } from '../hr/StaffDetailPage.js';
+import { StaffPage } from '../hr/StaffPage.js';
 import { SettingsPage } from '../settings/SettingsPage.js';
 import { AuthLayout } from './components/AuthLayout.js';
 import { formatAuthError } from './errors.js';
@@ -113,32 +115,43 @@ export function renderAuthenticatedSession(params: {
     );
   }
 
+  const staffDetailMatch = /^\/staff\/([0-9a-f-]{36})$/i.exec(pathname);
+  const staffDetailId = staffDetailMatch?.[1] ?? null;
+
   const activeRoute =
     pathname === '/account'
       ? '/account'
       : pathname === '/branches'
         ? '/branches'
-        : pathname === '/settings'
-          ? '/settings'
-          : '/';
+        : pathname === '/staff' || staffDetailId !== null
+          ? '/staff'
+          : pathname === '/settings'
+            ? '/settings'
+            : '/';
 
   const pageTitle =
     activeRoute === '/account'
       ? 'Account & Security'
       : activeRoute === '/branches'
         ? 'Branches'
-        : activeRoute === '/settings'
-          ? 'Settings'
-          : 'Dashboard';
+        : activeRoute === '/staff'
+          ? staffDetailId
+            ? 'Staff profile'
+            : 'Staff'
+          : activeRoute === '/settings'
+            ? 'Settings'
+            : 'Dashboard';
 
   const pageSubtitle =
     activeRoute === '/account'
       ? 'Manage MFA, passkeys, recovery codes, password, and email.'
       : activeRoute === '/branches'
         ? 'Clinic branch directory and branch status'
-        : activeRoute === '/settings'
-          ? 'Appearance, contrast, reduced motion, and layout sizing.'
-          : 'Eye Clinic ERP workspace overview';
+        : activeRoute === '/staff'
+          ? 'Branch-scoped clinic staff directory and profiles'
+          : activeRoute === '/settings'
+            ? 'Appearance, contrast, reduced motion, and layout sizing.'
+            : 'Eye Clinic ERP workspace overview';
 
   return (
     <AppShell
@@ -163,6 +176,12 @@ export function renderAuthenticatedSession(params: {
         />
       ) : activeRoute === '/branches' ? (
         <BranchesPage me={me} onNavigate={onNavigate} />
+      ) : activeRoute === '/staff' ? (
+        staffDetailId ? (
+          <StaffDetailPage me={me} staffId={staffDetailId} onNavigate={onNavigate} />
+        ) : (
+          <StaffPage me={me} onNavigate={onNavigate} />
+        )
       ) : activeRoute === '/settings' ? (
         <SettingsPage me={me} onNavigate={onNavigate} />
       ) : (

@@ -1,4 +1,5 @@
 import {
+  HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
   type AuthMeResponse,
   type HealthResponse,
@@ -20,20 +21,26 @@ export type ShellHealthState =
 export type AppNavItem = {
   path: string;
   label: string;
-  icon: 'dashboard' | 'branches' | 'account' | 'settings';
+  icon: 'dashboard' | 'branches' | 'staff' | 'account' | 'settings';
   group: 'top' | 'hr' | 'footer';
 };
 
 export const APP_NAV_ITEMS: readonly AppNavItem[] = [
   { path: '/', label: 'Dashboard', icon: 'dashboard', group: 'top' },
   { path: '/branches', label: 'Branches', icon: 'branches', group: 'hr' },
+  { path: '/staff', label: 'Staff', icon: 'staff', group: 'hr' },
   { path: '/account', label: 'Account', icon: 'account', group: 'footer' },
   { path: '/settings', label: 'Settings', icon: 'settings', group: 'footer' },
 ];
 
 export function getVisibleNavItems(me: AuthMeResponse): AppNavItem[] {
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
-  return APP_NAV_ITEMS.filter((item) => item.path !== '/branches' || canReadBranches);
+  const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
+  return APP_NAV_ITEMS.filter((item) => {
+    if (item.path === '/branches') return canReadBranches;
+    if (item.path === '/staff') return canReadStaff;
+    return true;
+  });
 }
 
 export type AppShellProps = {
@@ -108,6 +115,25 @@ function NavIcon({ kind }: { kind: AppNavItem['icon'] }) {
         <path d="M12.5 8.5h3a1 1 0 0 1 1 1v8" />
         <path d="M2 17.5h16" />
         <path d="M6.5 7h2M6.5 10h2M6.5 13h2" />
+      </svg>
+    );
+  }
+  if (kind === 'staff') {
+    return (
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="8" cy="6.75" r="3" />
+        <path d="M2.5 16.5a5.5 5.5 0 0 1 11 0" />
+        <path d="M13.5 6.25a2.5 2.5 0 0 1 0 4.5M15.5 16.5a4.5 4.5 0 0 0-2-3.75" />
       </svg>
     );
   }
@@ -198,9 +224,11 @@ export function AppShell({
       ? '/account'
       : currentPath === '/branches'
         ? '/branches'
-        : currentPath === '/settings'
-          ? '/settings'
-          : '/';
+        : currentPath === '/staff' || currentPath.startsWith('/staff/')
+          ? '/staff'
+          : currentPath === '/settings'
+            ? '/settings'
+            : '/';
 
   const closeDrawer = useCallback(() => {
     const scroller = scrollerRef.current;

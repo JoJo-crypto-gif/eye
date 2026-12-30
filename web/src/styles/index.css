@@ -2019,6 +2019,119 @@ code {
   .branches-table td:nth-child(6)::before {
     content: var(--label-6);
   }
+
+  .staff-table {
+    --label-2: 'Job title';
+    --label-3: 'Home branch';
+    --label-4: 'Status';
+    --label-5: 'Login';
+    --label-6: 'Actions';
+  }
+
+  .staff-table td::before {
+    text-align: start;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-muted);
+  }
+
+  .staff-table td:nth-child(2)::before {
+    content: var(--label-2);
+  }
+  .staff-table td:nth-child(3)::before {
+    content: var(--label-3);
+  }
+  .staff-table td:nth-child(4)::before {
+    content: var(--label-4);
+  }
+  .staff-table td:nth-child(5)::before {
+    content: var(--label-5);
+  }
+  .staff-table td:nth-child(6)::before {
+    content: var(--label-6);
+  }
+}
+
+/* ── Staff Directory, Detail & Modal Grid Helpers ─────────────────────────── */
+.staff-name-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.staff-name-link {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .staff-name-link:hover {
+    color: var(--brand-orange-ink);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
+.btn-row--end {
+  justify-content: flex-end;
+}
+
+.form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0 0.875rem;
+}
+
+@media (min-width: 34rem) {
+  .form-row-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.detail-breadcrumb {
+  display: flex;
+  align-items: center;
+}
+
+.detail-dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.detail-dl-row {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 10rem) minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--border);
+  align-items: baseline;
+}
+
+.detail-dl-row:first-child {
+  padding-block-start: 0.125rem;
+}
+
+.detail-dl-row:last-child {
+  border-bottom: 0;
+  padding-block-end: 0;
+}
+
+.detail-dl-row dt {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.detail-dl-row dd {
+  margin: 0;
+  font-size: var(--text-base);
+  color: var(--ink);
+  word-break: break-word;
 }
 
 /* ── Account Toolbar, MFA QR, Recovery Codes & Lists ──────────────────────── */

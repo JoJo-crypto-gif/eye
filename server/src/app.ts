@@ -3,11 +3,12 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
-import { createHrBranchStaffService } from './modules/hr/index.js';
+import { createHrBranchStaffService, hrModulePlugin } from './modules/hr/index.js';
 import { createAuditService } from './platform/audit/index.js';
 import {
   authRoutesPlugin,
   createCsrfPreHandler,
+  createPlatformUserService,
   createRateLimiter,
   mfaRoutesPlugin,
   registerAuthContext,
@@ -134,6 +135,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const hrBranchStaffService = createHrBranchStaffService(db);
     const branchService = createBranchService(db, auditService, hrBranchStaffService, now);
     await app.register(branchRoutesPlugin, { branchService });
+
+    const platformUserService = createPlatformUserService(db, auditService);
+    await app.register(hrModulePlugin, {
+      db,
+      auditService,
+      branchService,
+      platformUserService,
+      now,
+    });
   }
 
   return app;

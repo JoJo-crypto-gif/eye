@@ -20,6 +20,18 @@ export function hasAnyPermission(me: AuthMeResponse, permission: Permission): bo
   return me.assignments.some((assignment) => assignment.permissions.includes(permission));
 }
 
+export function hasPermissionForBranch(
+  me: AuthMeResponse,
+  permission: Permission,
+  branchId: string,
+): boolean {
+  return me.assignments.some(
+    (assignment) =>
+      assignment.permissions.includes(permission) &&
+      (assignment.branchId === null || assignment.branchId === branchId),
+  );
+}
+
 export function formatAssignmentBranch(
   assignment: Pick<AuthRoleAssignment, 'branchId' | 'branchName'>,
 ): string {

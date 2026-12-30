@@ -1,4 +1,4 @@
-import { PLATFORM_PERMISSIONS, type AuthMeResponse } from '@eye-clinic/shared';
+import { HR_PERMISSIONS, PLATFORM_PERMISSIONS, type AuthMeResponse } from '@eye-clinic/shared';
 import type { ShellHealthState } from '../../components/AppShell.js';
 import { PageHeader } from '../../components/PageHeader.js';
 import { formatAssignmentBranch, hasAnyPermission } from '../auth/access.js';
@@ -28,6 +28,7 @@ function summarizeBranchAccess(me: AuthMeResponse): string {
 export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
   const hasAnyMfa = me.mfa.totpEnabled || me.mfa.passkeyCount > 0;
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
+  const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
   const factorCount = (me.mfa.totpEnabled ? 1 : 0) + me.mfa.passkeyCount;
 
   const mfaDetail = [
@@ -42,6 +43,30 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
         description={`Signed in as ${me.user.email}.`}
         actions={
           <>
+            {canReadStaff ? (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm t-press t-focus-ring"
+                onClick={() => onNavigate('/staff')}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="8" cy="6.75" r="3" />
+                  <path d="M2.5 16.5a5.5 5.5 0 0 1 11 0" />
+                  <path d="M13.5 6.25a2.5 2.5 0 0 1 0 4.5M15.5 16.5a4.5 4.5 0 0 0-2-3.75" />
+                </svg>
+                <span>Staff</span>
+              </button>
+            ) : null}
             {canReadBranches ? (
               <button
                 type="button"

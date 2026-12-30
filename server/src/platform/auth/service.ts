@@ -1,5 +1,5 @@
 import { ADMIN_ROLE_SLUG } from '@eye-clinic/shared';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { AuditService } from '../audit/index.js';
 import { roles, sessions, userRoles, users, type DbExecutor, type PlatformDb } from '../db/index.js';
 import { AppError } from '../http/errors.js';
@@ -9,11 +9,23 @@ export type DisableUserResult = {
   deletedSessions: number;
 };
 
+export type PlatformUserLoginStatus = {
+  userId: string;
+  email: string;
+  isActive: boolean;
+  hasPassword: boolean;
+  disabledAt: Date | null;
+};
+
 /**
  * Platform user lifecycle service interface.
  * Modules (such as HR) call this interface rather than querying `users` or `sessions` directly.
  */
 export interface PlatformUserService {
+  getLoginStatusesByUserIds(
+    userIds: readonly string[],
+    executor?: DbExecutor,
+  ): Promise<Map<string, PlatformUserLoginStatus>>;
   disableUserAndDeleteSessions(
     userId: string,
     actorUserId: string | null,
@@ -30,6 +42,30 @@ export function createPlatformUserService(
   auditService: AuditService,
 ): PlatformUserService {
   return {
+    async getLoginStatusesByUserIds(userIds, executor = db) {
+      const uniqueIds = [...new Set(userIds)];
+      const result = new Map<string, PlatformUserLoginStatus>();
+      if (uniqueIds.length === 0) {
+        return result;
+      }
+
+      const rows = await executor
+        .select({
+          userId: users.id,
+          email: users.email,
+          isActive: users.isActive,
+          hasPassword: sql<boolean>`${users.passwordHash} IS NOT NULL`,
+          disabledAt: users.disabledAt,
+        })
+        .from(users)
+        .where(inArray(users.id, uniqueIds));
+
+      for (const row of rows) {
+        result.set(row.userId, row);
+      }
+      return result;
+    },
+
     async disableUserAndDeleteSessions(userId, actorUserId, options = {}) {
       const execute = async (tx: DbExecutor): Promise<DisableUserResult> => {
         // Lock the admin role row so concurrent disable-admin calls serialize safely

@@ -1,12 +1,38 @@
 import type { FastifyPluginAsync } from 'fastify';
+import type { AuditService } from '../../platform/audit/index.js';
+import type { PlatformUserService } from '../../platform/auth/index.js';
+import type { BranchService } from '../../platform/branches/index.js';
+import type { PlatformDb } from '../../platform/db/index.js';
+import { hrRoutesPlugin } from './routes.js';
+import { createStaffService } from './staff-service.js';
 
 export { createHrBranchStaffService, type HrBranchStaffService } from './service.js';
+export {
+  createStaffService,
+  type CreateStaffServiceDeps,
+  type StaffRequestMeta,
+  type StaffService,
+} from './staff-service.js';
+
+export type HrModuleOptions = {
+  db: PlatformDb;
+  auditService: AuditService;
+  branchService: BranchService;
+  platformUserService: PlatformUserService;
+  now?: () => Date;
+};
 
 /**
- * HR module Fastify plugin placeholder.
- * Schema (`staff`) is defined in `./schema.ts`.
- * Staff HTTP routes will be added in Phase 3 Step 3.
+ * HR module Fastify plugin owning staff records, routes, services, and permissions.
  */
-export const hrModulePlugin: FastifyPluginAsync = async () => {
-  // Staff routes are added in Phase 3 Step 3.
+export const hrModulePlugin: FastifyPluginAsync<HrModuleOptions> = async (app, options) => {
+  const staffService = createStaffService({
+    db: options.db,
+    auditService: options.auditService,
+    branchService: options.branchService,
+    platformUserService: options.platformUserService,
+    now: options.now,
+  });
+
+  await app.register(hrRoutesPlugin, { staffService });
 };

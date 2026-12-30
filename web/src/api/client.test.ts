@@ -11,6 +11,7 @@ import {
   verifyMfaChallenge,
 } from './auth.js';
 import { createBranch, fetchBranchById, fetchBranches, updateBranch } from './branches.js';
+import { createStaff, fetchStaffById, fetchStaffList, updateStaff } from './staff.js';
 import {
   ApiClientError,
   ApiNetworkError,
@@ -344,6 +345,89 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
     expect(calls.at(-1)?.url).toBe(`/api/v1/branches/${branchId}`);
     expect(calls.at(-1)?.csrf).toBe('branches-csrf-token');
     expect(JSON.parse(calls.at(-1)?.body ?? '{}')).toEqual({ isActive: false });
+  });
+
+  it('calls staff GET/POST/PATCH endpoints with branch/status/search filters and CSRF headers on writes', async () => {
+    setCsrfToken('staff-csrf-token');
+    const branchId = '01950000-0000-7000-8000-000000000099';
+    const staffId = '01950000-0000-7000-8000-000000000199';
+    const sampleStaff = {
+      id: staffId,
+      branchId,
+      branchCode: 'MAIN',
+      branchName: 'Main Eye Clinic',
+      userId: null,
+      employeeCode: 'EMP-001',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: 'ada@clinic.example',
+      phone: '+1 555-0100',
+      jobTitle: 'Optometrist',
+      department: 'Clinical',
+      hireDate: '2026-01-15',
+      isActive: true,
+      deactivatedAt: null,
+      loginStatus: { state: 'none' as const, userId: null, loginEmail: null },
+      createdAt: '2026-12-29T10:00:00.000Z',
+      updatedAt: '2026-12-29T10:00:00.000Z',
+    };
+
+    const calls: Array<{ url: string; method: string; csrf?: string; body?: string }> = [];
+    const makeFetch = (payload: unknown): typeof fetch => async (input, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        csrf: headers[CSRF_HEADER_NAME],
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      return jsonResponse(payload);
+    };
+
+    const listRes = await fetchStaffList(
+      { page: 1, pageSize: 20, branchId, isActive: true, search: 'Ada' },
+      {
+        fetchImpl: makeFetch({
+          items: [sampleStaff],
+          pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+        }),
+      },
+    );
+    expect(listRes.items[0]?.employeeCode).toBe('EMP-001');
+    expect(calls.at(-1)).toEqual({
+      url: `/api/v1/staff?page=1&pageSize=20&branchId=${branchId}&isActive=true&search=Ada`,
+      method: 'GET',
+      csrf: undefined,
+      body: undefined,
+    });
+
+    const detailRes = await fetchStaffById(staffId, { fetchImpl: makeFetch(sampleStaff) });
+    expect(detailRes.firstName).toBe('Ada');
+    expect(calls.at(-1)?.csrf).toBeUndefined();
+
+    await createStaff(
+      {
+        branchId,
+        employeeCode: 'EMP-001',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        jobTitle: 'Optometrist',
+      },
+      { fetchImpl: makeFetch(sampleStaff) },
+    );
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe('/api/v1/staff');
+    expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
+
+    await updateStaff(
+      staffId,
+      { jobTitle: 'Lead Optometrist' },
+      { fetchImpl: makeFetch({ ...sampleStaff, jobTitle: 'Lead Optometrist' }) },
+    );
+    expect(calls.at(-1)?.method).toBe('PATCH');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}`);
+    expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
+    expect(JSON.parse(calls.at(-1)?.body ?? '{}')).toEqual({ jobTitle: 'Lead Optometrist' });
   });
 
   it('does not retry on CSRF failure, clears stale token, notifies session reload listeners, and shows plain message', async () => {

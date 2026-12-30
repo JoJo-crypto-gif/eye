@@ -1,0 +1,236 @@
+import {
+  HR_PERMISSIONS,
+  PLATFORM_PERMISSIONS,
+  type AuthMeResponse,
+  type StaffListResponse,
+  type StaffSummary,
+} from '@eye-clinic/shared';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { StaffDetailPage } from './StaffDetailPage.js';
+import { StaffPage } from './StaffPage.js';
+
+const BRANCH_A = '01950000-0000-7000-8000-000000000101';
+const BRANCH_B = '01950000-0000-7000-8000-000000000102';
+
+const activeStaffRecord: StaffSummary = {
+  id: '01950000-0000-7000-8000-000000000201',
+  branchId: BRANCH_A,
+  branchCode: 'MAIN',
+  branchName: 'Main Eye Clinic',
+  userId: null,
+  employeeCode: 'EMP-001',
+  firstName: 'Ada',
+  lastName: 'Lovelace',
+  email: 'ada@clinic.example',
+  phone: '+1 (555) 010-2001',
+  jobTitle: 'Senior Optometrist',
+  department: 'Clinical Optometry',
+  hireDate: '2026-01-15',
+  isActive: true,
+  deactivatedAt: null,
+  loginStatus: { state: 'none', userId: null, loginEmail: null },
+  createdAt: '2026-12-29T10:00:00.000Z',
+  updatedAt: '2026-12-29T10:00:00.000Z',
+};
+
+const inactiveStaffRecord: StaffSummary = {
+  id: '01950000-0000-7000-8000-000000000202',
+  branchId: BRANCH_A,
+  branchCode: 'MAIN',
+  branchName: 'Main Eye Clinic',
+  userId: '01950000-0000-7000-8000-000000000302',
+  employeeCode: 'EMP-002',
+  firstName: 'Grace',
+  lastName: 'Hopper',
+  email: 'grace@clinic.example',
+  phone: null,
+  jobTitle: 'Clinic Coordinator',
+  department: null,
+  hireDate: null,
+  isActive: false,
+  deactivatedAt: '2026-12-28T12:00:00.000Z',
+  loginStatus: {
+    state: 'disabled',
+    userId: '01950000-0000-7000-8000-000000000302',
+    loginEmail: 'grace@clinic.example',
+  },
+  createdAt: '2026-12-28T10:00:00.000Z',
+  updatedAt: '2026-12-28T12:00:00.000Z',
+};
+
+const sampleStaffList: StaffListResponse = {
+  items: [activeStaffRecord, inactiveStaffRecord],
+  pagination: { page: 1, pageSize: 20, total: 2, totalPages: 1 },
+};
+
+const sampleBranches = [
+  { id: BRANCH_A, code: 'MAIN', name: 'Main Eye Clinic', isActive: true },
+  { id: BRANCH_B, code: 'NORTH', name: 'North Clinic', isActive: true },
+];
+
+const hrBranchAMe: AuthMeResponse = {
+  authenticated: true,
+  mfaStatus: 'verified',
+  user: { id: '01950000-0000-7000-8000-000000000002', email: 'hr@clinic.example' },
+  assignments: [
+    {
+      roleId: '01950000-0000-7000-8000-000000000011',
+      roleSlug: 'hr',
+      branchId: BRANCH_A,
+      branchName: 'Main Eye Clinic',
+      permissions: [
+        PLATFORM_PERMISSIONS.BRANCHES_READ,
+        HR_PERMISSIONS.STAFF_READ,
+        HR_PERMISSIONS.STAFF_WRITE,
+      ],
+    },
+  ],
+  mfa: { totpEnabled: true, passkeyCount: 0, mfaRequiredByRole: false },
+  reauthenticatedUntil: null,
+  csrfToken: 'test-csrf',
+};
+
+const branchManagerMe: AuthMeResponse = {
+  authenticated: true,
+  mfaStatus: 'verified',
+  user: { id: '01950000-0000-7000-8000-000000000003', email: 'bm@clinic.example' },
+  assignments: [
+    {
+      roleId: '01950000-0000-7000-8000-000000000012',
+      roleSlug: 'branch_manager',
+      branchId: BRANCH_A,
+      branchName: 'Main Eye Clinic',
+      permissions: [PLATFORM_PERMISSIONS.BRANCHES_READ, HR_PERMISSIONS.STAFF_READ],
+    },
+  ],
+  mfa: { totpEnabled: false, passkeyCount: 0, mfaRequiredByRole: false },
+  reauthenticatedUntil: null,
+  csrfToken: 'test-csrf',
+};
+
+const staffOnlyMe: AuthMeResponse = {
+  authenticated: true,
+  mfaStatus: 'verified',
+  user: { id: '01950000-0000-7000-8000-000000000004', email: 'staff@clinic.example' },
+  assignments: [
+    {
+      roleId: '01950000-0000-7000-8000-000000000013',
+      roleSlug: 'staff',
+      branchId: BRANCH_A,
+      branchName: 'Main Eye Clinic',
+      permissions: [],
+    },
+  ],
+  mfa: { totpEnabled: false, passkeyCount: 0, mfaRequiredByRole: false },
+  reauthenticatedUntil: null,
+  csrfToken: 'test-csrf',
+};
+
+describe('Staff directory and detail UI', () => {
+  it('renders an accessible responsive table with Add/Edit controls for HR with hr.staff.write', () => {
+    const html = renderToStaticMarkup(
+      createElement(StaffPage, {
+        me: hrBranchAMe,
+        onNavigate: () => {},
+        initialData: sampleStaffList,
+        initialBranches: sampleBranches,
+      }),
+    );
+
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('role="region"');
+    expect(html).toContain('aria-labelledby="staff-table-caption"');
+    expect(html).toContain('<caption id="staff-table-caption"');
+    expect(html).toContain('<th scope="col">Staff member</th>');
+    expect(html).toContain('Ada Lovelace');
+    expect(html).toContain('EMP-001');
+    expect(html).toContain('Senior Optometrist');
+    expect(html).toContain('Clinical Optometry');
+    expect(html).toContain('Main Eye Clinic');
+    expect(html).toContain('No login');
+    expect(html).toContain('Login disabled');
+    expect(html).toContain('Add staff');
+    // Only the active staff row has Edit; inactive staff cannot be edited
+    expect((html.match(/>Edit</g) ?? []).length).toBe(1);
+    expect(html).toContain('<dialog');
+    expect(html).toContain('Page 1 of 1 · 2 staff members');
+  });
+
+  it('renders read-only staff table without Add/Edit controls or modal for Branch Manager', () => {
+    const html = renderToStaticMarkup(
+      createElement(StaffPage, {
+        me: branchManagerMe,
+        onNavigate: () => {},
+        initialData: sampleStaffList,
+        initialBranches: sampleBranches,
+      }),
+    );
+
+    expect(html).toContain('Ada Lovelace');
+    expect(html).toContain('>View<');
+    expect(html).not.toContain('Add staff');
+    expect(html).not.toContain('>Edit<');
+    expect(html).not.toContain('<dialog');
+  });
+
+  it('renders an access-required notice instead of table for users without hr.staff.read', () => {
+    const html = renderToStaticMarkup(
+      createElement(StaffPage, {
+        me: staffOnlyMe,
+        onNavigate: () => {},
+      }),
+    );
+
+    expect(html).toContain('Staff access required');
+    expect(html).not.toContain('<table');
+  });
+
+  it('renders StaffDetailPage with profile/login details and Edit only for active records when caller holds hr.staff.write', () => {
+    const hrActiveHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: hrBranchAMe,
+        staffId: activeStaffRecord.id,
+        onNavigate: () => {},
+        initialStaff: activeStaffRecord,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(hrActiveHtml).toContain('Ada Lovelace');
+    expect(hrActiveHtml).toContain('EMP-001');
+    expect(hrActiveHtml).toContain('Main Eye Clinic');
+    expect(hrActiveHtml).toContain('2026-01-15');
+    expect(hrActiveHtml).toContain('No login');
+    expect(hrActiveHtml).toContain('Edit details');
+    expect(hrActiveHtml).toContain('<dialog');
+
+    const bmActiveHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: branchManagerMe,
+        staffId: activeStaffRecord.id,
+        onNavigate: () => {},
+        initialStaff: activeStaffRecord,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(bmActiveHtml).toContain('Ada Lovelace');
+    expect(bmActiveHtml).not.toContain('Edit details');
+    expect(bmActiveHtml).not.toContain('<dialog');
+
+    const hrInactiveHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: hrBranchAMe,
+        staffId: inactiveStaffRecord.id,
+        onNavigate: () => {},
+        initialStaff: inactiveStaffRecord,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(hrInactiveHtml).toContain('Grace Hopper');
+    expect(hrInactiveHtml).toContain('Login disabled');
+    expect(hrInactiveHtml).toContain('grace@clinic.example');
+    expect(hrInactiveHtml).not.toContain('Edit details');
+    expect(hrInactiveHtml).not.toContain('<dialog');
+  });
+});
