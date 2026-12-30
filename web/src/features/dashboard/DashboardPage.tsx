@@ -29,6 +29,7 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
   const hasAnyMfa = me.mfa.totpEnabled || me.mfa.passkeyCount > 0;
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
   const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
+  const canReadRoles = hasAnyPermission(me, PLATFORM_PERMISSIONS.AUTH_ROLES_READ);
   const factorCount = (me.mfa.totpEnabled ? 1 : 0) + me.mfa.passkeyCount;
 
   const mfaDetail = [
@@ -89,6 +90,29 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
                   <path d="M2 17.5h16" />
                 </svg>
                 <span>Branches</span>
+              </button>
+            ) : null}
+            {canReadRoles ? (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm t-press t-focus-ring"
+                onClick={() => onNavigate('/roles')}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M10 2.5 4 5v4.5c0 4 2.55 6.85 6 8 3.45-1.15 6-4 6-8V5l-6-2.5Z" />
+                  <path d="m7.5 10 1.75 1.75L12.75 8" />
+                </svg>
+                <span>Roles</span>
               </button>
             ) : null}
             <button

@@ -176,6 +176,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
       const { session, rawToken } = await createSession(db, {
         userId: user.id,
         mfaStatus,
+        mfaVerifiedAt: null,
         ipAddress: request.ip,
         userAgent,
         maxAgeMs: config.SESSION_MAX_AGE_MS,
@@ -715,7 +716,11 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
 
       await db
         .update(sessions)
-        .set({ reauthenticatedAt: currentTime, updatedAt: currentTime })
+        .set({
+          reauthenticatedAt: currentTime,
+          ...(secondFactorUsed !== 'none' ? { mfaVerifiedAt: currentTime } : {}),
+          updatedAt: currentTime,
+        })
         .where(eq(sessions.id, principal.sessionId));
 
       await auditService.record({
@@ -775,16 +780,24 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           tx,
         );
 
+        const [currentSession] = await tx
+          .select({ mfaVerifiedAt: sessions.mfaVerifiedAt })
+          .from(sessions)
+          .where(eq(sessions.id, principal.sessionId))
+          .limit(1);
+
         const deleted = await tx
           .delete(sessions)
           .where(eq(sessions.userId, principal.userId))
           .returning({ id: sessions.id });
 
+        // Session rotation copies mfa_verified_at verbatim and never fabricates one.
         const rotated = await createSession(
           db,
           {
             userId: principal.userId,
             mfaStatus: 'verified',
+            mfaVerifiedAt: currentSession?.mfaVerifiedAt ?? null,
             ipAddress: request.ip,
             userAgent,
             maxAgeMs: config.SESSION_MAX_AGE_MS,

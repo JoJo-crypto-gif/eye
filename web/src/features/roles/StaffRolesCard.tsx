@@ -1,0 +1,445 @@
+import {
+  ADMIN_ROLE_SLUG,
+  PLATFORM_PERMISSIONS,
+  type AuthMeResponse,
+  type RoleSummary,
+  type StaffSummary,
+  type UserRoleAssignmentSummary,
+} from '@eye-clinic/shared';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import {
+  assignUserRole,
+  fetchRoles,
+  fetchUserRoles,
+  revokeUserRole,
+} from '../../api/roles.js';
+import { AlertBanner } from '../../components/AlertBanner.js';
+import { FloatingSelectField } from '../../components/FloatingField.js';
+import { Spinner } from '../../components/Spinner.js';
+import { hasAnyPermission, hasPermissionForBranch, isGlobalAdminUser } from '../auth/access.js';
+import { ConfirmDialog } from '../auth/components/ConfirmDialog.js';
+import { formatAuthError } from '../auth/errors.js';
+import type { StaffBranchOption } from '../hr/StaffFormDialog.js';
+
+const ALL_BRANCHES_OPTION = '__ALL_BRANCHES__';
+
+export type StaffRolesCardProps = {
+  me: AuthMeResponse;
+  staff: StaffSummary;
+  branches: readonly StaffBranchOption[];
+  /** Optional initial assignments (used by render tests). */
+  initialAssignments?: readonly UserRoleAssignmentSummary[];
+  /** Optional initial available roles (used by render tests). */
+  initialRoles?: readonly RoleSummary[];
+};
+
+function canCallerModifyRoleInScope(
+  me: AuthMeResponse,
+  callerIsAdmin: boolean,
+  role: Pick<RoleSummary, 'slug' | 'permissions'>,
+  branchId: string | null,
+): boolean {
+  if (callerIsAdmin) {
+    return true;
+  }
+  if (branchId === null) {
+    return false;
+  }
+  if (role.slug === ADMIN_ROLE_SLUG) {
+    return false;
+  }
+  if (role.permissions.includes(PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE)) {
+    return false;
+  }
+  if (!hasPermissionForBranch(me, PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE, branchId)) {
+    return false;
+  }
+  return role.permissions.every((permission) => hasPermissionForBranch(me, permission, branchId));
+}
+
+function formatAssignmentScope(assignment: UserRoleAssignmentSummary): string {
+  if (assignment.branchId === null) {
+    return 'All branches';
+  }
+  if (assignment.branchName) {
+    return assignment.branchCode
+      ? `${assignment.branchName} (${assignment.branchCode})`
+      : assignment.branchName;
+  }
+  return 'Assigned branch';
+}
+
+export function StaffRolesCard({
+  me,
+  staff,
+  branches,
+  initialAssignments,
+  initialRoles,
+}: StaffRolesCardProps) {
+  const userId = staff.userId;
+  const callerIsAdmin = isGlobalAdminUser(me);
+  const canReadUserRoles =
+    callerIsAdmin || hasAnyPermission(me, PLATFORM_PERMISSIONS.AUTH_USERS_READ);
+  const isSelf = userId !== null && userId === me.user.id;
+  const canManageForHomeBranch =
+    !isSelf &&
+    staff.isActive &&
+    staff.loginStatus.state !== 'disabled' &&
+    (callerIsAdmin ||
+      hasPermissionForBranch(me, PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE, staff.branchId));
+
+  const roleSelectId = useId();
+  const branchSelectId = useId();
+
+  const [assignments, setAssignments] = useState<UserRoleAssignmentSummary[]>(() =>
+    initialAssignments ? [...initialAssignments] : [],
+  );
+  const [availableRoles, setAvailableRoles] = useState<RoleSummary[]>(() =>
+    initialRoles ? [...initialRoles] : [],
+  );
+  const [loading, setLoading] = useState(
+    userId !== null && canReadUserRoles && initialAssignments === undefined,
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+
+  const manageableBranches = useMemo(() => {
+    const activeBranches = branches.filter((branch) => branch.isActive);
+    const hasHomeInList = activeBranches.some((branch) => branch.id === staff.branchId);
+    const list =
+      !hasHomeInList && staff.isActive
+        ? [
+            ...activeBranches,
+            { id: staff.branchId, code: staff.branchCode, name: staff.branchName, isActive: true },
+          ]
+        : activeBranches;
+
+    if (callerIsAdmin) {
+      return list;
+    }
+    return list.filter((branch) =>
+      hasPermissionForBranch(me, PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE, branch.id),
+    );
+  }, [branches, callerIsAdmin, me, staff.branchCode, staff.branchId, staff.branchName, staff.isActive]);
+
+  const [selectedBranchValue, setSelectedBranchValue] = useState<string>(() => {
+    if (manageableBranches.some((b) => b.id === staff.branchId)) {
+      return staff.branchId;
+    }
+    if (manageableBranches[0]) {
+      return manageableBranches[0].id;
+    }
+    return callerIsAdmin ? ALL_BRANCHES_OPTION : '';
+  });
+
+  const targetBranchId =
+    selectedBranchValue === ALL_BRANCHES_OPTION ? null : selectedBranchValue || null;
+
+  const eligibleRoles = useMemo(
+    () =>
+      availableRoles.filter((role) =>
+        canCallerModifyRoleInScope(me, callerIsAdmin, role, targetBranchId),
+      ),
+    [availableRoles, callerIsAdmin, me, targetBranchId],
+  );
+
+  const [selectedRoleId, setSelectedRoleId] = useState<string>('');
+  const [assignBusy, setAssignBusy] = useState(false);
+
+  const [revokingAssignment, setRevokingAssignment] =
+    useState<UserRoleAssignmentSummary | null>(null);
+  const [revokeBusy, setRevokeBusy] = useState(false);
+
+  useEffect(() => {
+    if (eligibleRoles.length === 0) {
+      setSelectedRoleId('');
+      return;
+    }
+    if (!eligibleRoles.some((role) => role.id === selectedRoleId)) {
+      setSelectedRoleId(eligibleRoles[0]!.id);
+    }
+  }, [eligibleRoles, selectedRoleId]);
+
+  const loadAssignments = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!userId || !canReadUserRoles) return;
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetchUserRoles(userId, { signal });
+        if (signal?.aborted) return;
+        setAssignments(res.assignments);
+      } catch (err: unknown) {
+        if (signal?.aborted) return;
+        setError(formatAuthError(err, 'Could not load role assignments.'));
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [userId, canReadUserRoles],
+  );
+
+  useEffect(() => {
+    if (!userId || !canReadUserRoles || initialAssignments !== undefined) return;
+    const controller = new AbortController();
+    void loadAssignments(controller.signal);
+    return () => controller.abort();
+  }, [userId, canReadUserRoles, initialAssignments, loadAssignments]);
+
+  useEffect(() => {
+    if (
+      !userId ||
+      !canManageForHomeBranch ||
+      initialRoles !== undefined ||
+      !hasAnyPermission(me, PLATFORM_PERMISSIONS.AUTH_ROLES_READ)
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    fetchRoles({ page: 1, pageSize: 100 }, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setAvailableRoles(res.items);
+        }
+      })
+      .catch(() => {
+        // Error surfaces cleanly if assignment cannot proceed.
+      });
+    return () => controller.abort();
+  }, [userId, canManageForHomeBranch, initialRoles, me]);
+
+  if (!userId || (!canReadUserRoles && !canManageForHomeBranch)) {
+    return null;
+  }
+
+  async function handleAssignSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!userId || !selectedRoleId) return;
+    if (!callerIsAdmin && !targetBranchId) {
+      setError('Select an active branch within your role management scope.');
+      return;
+    }
+
+    setError(null);
+    setBanner(null);
+    setAssignBusy(true);
+    try {
+      const result = await assignUserRole(userId, {
+        roleId: selectedRoleId,
+        branchId: targetBranchId,
+      });
+      const scopeLabel = formatAssignmentScope(result.assignment);
+      const sessionNote =
+        result.terminatedSessions > 0
+          ? ` Ended ${result.terminatedSessions} active session${result.terminatedSessions === 1 ? '' : 's'} that had not verified MFA.`
+          : '';
+      setBanner(`Assigned "${result.assignment.roleName}" (${scopeLabel}).${sessionNote}`);
+      await loadAssignments();
+    } catch (err: unknown) {
+      setError(formatAuthError(err, 'Could not assign role.'));
+    } finally {
+      setAssignBusy(false);
+    }
+  }
+
+  async function handleConfirmRevoke() {
+    if (!userId || !revokingAssignment) return;
+    setRevokeBusy(true);
+    setError(null);
+    setBanner(null);
+    try {
+      await revokeUserRole(userId, revokingAssignment.id);
+      const label = `${revokingAssignment.roleName} (${formatAssignmentScope(revokingAssignment)})`;
+      setRevokingAssignment(null);
+      setBanner(`Revoked "${label}".`);
+      await loadAssignments();
+    } catch (err: unknown) {
+      setRevokingAssignment(null);
+      setError(formatAuthError(err, 'Could not revoke role assignment.'));
+    } finally {
+      setRevokeBusy(false);
+    }
+  }
+
+  return (
+    <section className="security-card" aria-labelledby="staff-roles-heading">
+      <div className="security-card-header">
+        <div className="security-card-title-group">
+          <h2 id="staff-roles-heading">Role assignments</h2>
+          <p className="security-card-sub">
+            {callerIsAdmin
+              ? 'All roles and branch scopes currently assigned to this login account.'
+              : 'Showing role assignments within your authorized branches.'}
+          </p>
+        </div>
+        <span className="status-badge" data-state={assignments.length > 0 ? 'info' : 'neutral'}>
+          {assignments.length} assigned
+        </span>
+      </div>
+
+      {banner ? (
+        <AlertBanner kind="success" onDismiss={() => setBanner(null)}>
+          {banner}
+        </AlertBanner>
+      ) : null}
+
+      {error ? (
+        <AlertBanner kind="error" onDismiss={() => setError(null)}>
+          {error}
+        </AlertBanner>
+      ) : null}
+
+      {loading ? (
+        <div
+          className="skel-list"
+          role="status"
+          aria-live="polite"
+          aria-label="Loading role assignments"
+        >
+          <div className="t-skel-skeleton is-pulsing skel-card-row">
+            <span className="t-skel-bar" style={{ width: '44%' }} />
+            <span className="t-skel-bar" style={{ width: '32%', height: '0.75rem' }} />
+          </div>
+        </div>
+      ) : assignments.length === 0 ? (
+        <div className="status-inset">
+          No roles assigned{callerIsAdmin ? ' to this account yet.' : ' in your authorized branches.'}
+        </div>
+      ) : (
+        <ul className="role-assignments-list" aria-label="Current role assignments">
+          {assignments.map((assignment) => {
+            const canRevoke =
+              !isSelf &&
+              canCallerModifyRoleInScope(
+                me,
+                callerIsAdmin,
+                { slug: assignment.roleSlug, permissions: assignment.permissions },
+                assignment.branchId,
+              );
+            return (
+              <li key={assignment.id} className="role-assignment-row">
+                <div className="role-assignment-info">
+                  <div className="role-name-head">
+                    <strong>{assignment.roleName}</strong>
+                    <span className="code-pill">{assignment.roleSlug}</span>
+                    {assignment.requireMfa ? (
+                      <span className="status-badge" data-state="info">
+                        MFA required
+                      </span>
+                    ) : null}
+                  </div>
+                  <span className="field-hint">
+                    {formatAssignmentScope(assignment)} ·{' '}
+                    {assignment.permissions.length === 0
+                      ? 'No elevated permissions'
+                      : `${assignment.permissions.length} permission${assignment.permissions.length === 1 ? '' : 's'}`}
+                  </span>
+                </div>
+                {canRevoke ? (
+                  <button
+                    type="button"
+                    className="btn btn--danger btn--sm t-press t-focus-ring"
+                    onClick={() => setRevokingAssignment(assignment)}
+                  >
+                    Revoke
+                  </button>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {isSelf ? (
+        <p className="field-hint" style={{ marginBlockStart: '0.875rem' }}>
+          You cannot assign or revoke your own roles. Ask another authorized Administrator if your
+          access needs to change.
+        </p>
+      ) : canManageForHomeBranch ? (
+        <form className="role-assign-form" onSubmit={handleAssignSubmit}>
+          <div className="form-row-2">
+            <FloatingSelectField
+              id={branchSelectId}
+              name="branchId"
+              label="Branch scope"
+              value={selectedBranchValue}
+              onChange={setSelectedBranchValue}
+              required
+            >
+              {callerIsAdmin ? (
+                <option value={ALL_BRANCHES_OPTION}>All branches (global)</option>
+              ) : null}
+              {manageableBranches.map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name} ({branch.code})
+                </option>
+              ))}
+            </FloatingSelectField>
+
+            <FloatingSelectField
+              id={roleSelectId}
+              name="roleId"
+              label="Role to assign"
+              value={selectedRoleId}
+              onChange={setSelectedRoleId}
+              required
+              disabled={eligibleRoles.length === 0}
+            >
+              {eligibleRoles.length === 0 ? (
+                <option value="">No assignable roles for this scope</option>
+              ) : (
+                eligibleRoles.map((role) => (
+                  <option key={role.id} value={role.id}>
+                    {role.name} ({role.slug})
+                    {role.requireMfa ? ' · MFA required' : ''}
+                  </option>
+                ))
+              )}
+            </FloatingSelectField>
+          </div>
+
+          <div className="btn-row">
+            <button
+              type="submit"
+              className="btn btn--primary btn--sm t-press t-focus-ring"
+              disabled={assignBusy || !selectedRoleId}
+              aria-busy={assignBusy || undefined}
+            >
+              {assignBusy ? (
+                <>
+                  <Spinner size={14} decorative />
+                  <span>Assigning…</span>
+                </>
+              ) : (
+                'Assign role'
+              )}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {!isSelf && (canManageForHomeBranch || assignments.length > 0) ? (
+        <ConfirmDialog
+          open={revokingAssignment !== null}
+          title={
+            revokingAssignment
+              ? `Revoke "${revokingAssignment.roleName}"?`
+              : 'Revoke role assignment?'
+          }
+          description={
+            revokingAssignment
+              ? `Remove ${revokingAssignment.roleName} for ${formatAssignmentScope(revokingAssignment)} from ${staff.firstName} ${staff.lastName}. This change takes effect immediately and is audited.`
+              : 'Remove this role assignment.'
+          }
+          confirmLabel="Revoke role"
+          danger
+          busy={revokeBusy}
+          onConfirm={() => void handleConfirmRevoke()}
+          onCancel={() => setRevokingAssignment(null)}
+        />
+      ) : null}
+    </section>
+  );
+}

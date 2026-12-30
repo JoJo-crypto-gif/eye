@@ -13,6 +13,7 @@ import { PageHeader } from '../../components/PageHeader.js';
 import { Spinner } from '../../components/Spinner.js';
 import { hasAnyPermission, hasPermissionForBranch } from '../auth/access.js';
 import { formatAuthError } from '../auth/errors.js';
+import { StaffRolesCard } from '../roles/StaffRolesCard.js';
 import { StaffFormDialog, type StaffBranchOption } from './StaffFormDialog.js';
 import { formatLoginStatusBadge } from './StaffPage.js';
 
@@ -415,13 +416,17 @@ export function StaffDetailPage({
                 <p className="field-hint" style={{ marginBlockStart: '1rem' }}>
                   {record.isActive
                     ? record.loginStatus.state === 'active'
-                      ? 'Password is set. Role assignments and staff deactivation will be enabled in the next steps.'
+                      ? 'Password is set. Manage role assignments below; staff deactivation will be enabled in the next step.'
                       : 'Staff records and logins are separate. Creating logins requires user-write permission at this branch.'
                     : 'This staff record is inactive and cannot be edited or invited.'}
                 </p>
               )}
             </section>
           </div>
+
+          {record.userId ? (
+            <StaffRolesCard me={me} staff={record} branches={branches} />
+          ) : null}
 
           {canEditRecord ? (
             <StaffFormDialog

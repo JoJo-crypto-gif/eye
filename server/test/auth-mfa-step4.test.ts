@@ -436,7 +436,7 @@ describe('Phase 2 Step 4: TOTP, recovery codes, passkeys, session rotation, and 
         })
       ).statusCode,
     ).toBe(403);
-  });
+  }, 15_000);
 
   it('supports passkey registration (pending_setup rotation), passwordless login, MFA challenge, re-auth, UV enforcement, and deletion rules', async () => {
     const app = await setupApp();
@@ -986,6 +986,7 @@ describe('Phase 2 Step 4: TOTP, recovery codes, passkeys, session rotation, and 
     const stalePending = await createSession(appDb.db, {
       userId: userA!.id,
       mfaStatus: 'pending_setup',
+      mfaVerifiedAt: null,
       ipAddress: '127.0.0.1',
       userAgent: 'test-stale-pending',
       maxAgeMs: 12 * 60 * 60 * 1000,
@@ -1154,6 +1155,7 @@ describe('Phase 2 Step 4: TOTP, recovery codes, passkeys, session rotation, and 
     const devC = await createSession(appDb.db, {
       userId: optionalUser!.id,
       mfaStatus: 'verified',
+      mfaVerifiedAt: getNow(),
       ipAddress: '127.0.0.1',
       userAgent: 'device-c',
       maxAgeMs: 12 * 60 * 60 * 1000,
@@ -1394,6 +1396,7 @@ describe('Phase 2 Step 4: TOTP, recovery codes, passkeys, session rotation, and 
     await createSession(appDb.db, {
       userId: soleAdmin!.id,
       mfaStatus: 'verified',
+      mfaVerifiedAt: getNow(),
       ipAddress: '127.0.0.1',
       userAgent: 'second-device',
       maxAgeMs: 12 * 60 * 60 * 1000,

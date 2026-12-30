@@ -150,6 +150,7 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(html).toContain('href="/"');
     expect(html).toContain('href="/branches"');
     expect(html).toContain('href="/staff"');
+    expect(html).toContain('href="/roles"');
     expect(html).toContain('href="/account"');
     expect(html).toContain('aria-current="page"');
     expect(html).toContain('Welcome back');
@@ -243,6 +244,7 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     );
     expect(staffHtml).not.toContain('href="/branches"');
     expect(staffHtml).not.toContain('href="/staff"');
+    expect(staffHtml).not.toContain('href="/roles"');
     expect(staffHtml).toContain('staff · Downtown Eye Clinic');
     expect(staffHtml).not.toContain('01950000');
   });

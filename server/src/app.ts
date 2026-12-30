@@ -10,6 +10,7 @@ import {
   createCsrfPreHandler,
   createPlatformUserService,
   createRateLimiter,
+  createRoleService,
   mfaRoutesPlugin,
   registerAuthContext,
   registerSessionResolver,
@@ -130,11 +131,18 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       now,
     });
 
-    await app.register(roleRoutesPlugin);
-
     const hrBranchStaffService = createHrBranchStaffService(db);
     const branchService = createBranchService(db, auditService, hrBranchStaffService, now);
     await app.register(branchRoutesPlugin, { branchService });
+
+    const roleService = createRoleService({
+      db,
+      auditService,
+      branchService,
+      targetStaffLookup: hrBranchStaffService,
+      now,
+    });
+    await app.register(roleRoutesPlugin, { roleService });
 
     const platformUserService = createPlatformUserService(db, auditService, {
       emailService: resolvedEmailService,
