@@ -239,6 +239,9 @@ describe('Staff directory and detail UI', () => {
     expect(html).toContain('role="switch"');
     expect(html).toContain('aria-checked="false"');
     expect(html).toContain('Page 1 of 1 · 2 staff members');
+    expect(html).not.toContain('staff member<!--');
+    expect(html).toContain('<h2 id=');
+    expect(html).not.toContain('<h1 id=');
 
     // Without auth.users.write, the optional create-login toggle is hidden
     const clerkHtml = renderToStaticMarkup(
@@ -428,6 +431,8 @@ describe('Staff directory and detail UI', () => {
     );
     expect(transferFormHtml).toContain(BRANCH_TRANSFER_ROLES_NOTICE);
     expect(transferFormHtml).toContain('Role assignments do not move automatically');
+    expect(transferFormHtml).toContain('<h2 id=');
+    expect(transferFormHtml).not.toContain('<h1');
 
     const deactDialogHtml = renderToStaticMarkup(
       createElement(DeactivateStaffDialog, {
@@ -439,6 +444,8 @@ describe('Staff directory and detail UI', () => {
     );
     expect(deactDialogHtml).toContain('Deactivate Ada Lovelace?');
     expect(deactDialogHtml).toContain('disables their login account');
+    expect(deactDialogHtml).toContain('<h2 id=');
+    expect(deactDialogHtml).not.toContain('<h1');
 
     const reactDialogHtml = renderToStaticMarkup(
       createElement(ReactivateStaffDialog, {
@@ -450,6 +457,8 @@ describe('Staff directory and detail UI', () => {
     );
     expect(reactDialogHtml).toContain('Reactivate Grace Hopper?');
     expect(reactDialogHtml).toContain('All previous role assignments for this login will be removed');
+    expect(reactDialogHtml).toContain('<h2 id=');
+    expect(reactDialogHtml).not.toContain('<h1');
 
     const resetDialogHtml = renderToStaticMarkup(
       createElement(ResetStaffLoginDialog, {
@@ -463,6 +472,8 @@ describe('Staff directory and detail UI', () => {
     expect(resetDialogHtml).toContain('ada@clinic.example');
     expect(resetDialogHtml).toContain('removes any password, authenticator app, passkeys');
     expect(resetDialogHtml).toContain('Reset login &amp; send new invite');
+    expect(resetDialogHtml).toContain('<h2 id=');
+    expect(resetDialogHtml).not.toContain('<h1');
   });
 
   it('uses persistent warning banners for branch transfers and clears stale banners after successful login reset', () => {

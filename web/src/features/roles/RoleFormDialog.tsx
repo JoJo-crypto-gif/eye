@@ -278,7 +278,7 @@ export function RoleFormDialog({
             </svg>
           </span>
           <div>
-            <h1 id={titleId}>{isEdit ? `Edit role: ${role.name}` : 'Create role'}</h1>
+            <h2 id={titleId}>{isEdit ? `Edit role: ${role.name}` : 'Create role'}</h2>
             <p className="app-dialog-desc">
               {isAdminRole
                 ? 'The Administrator system role only allows changing the Require MFA setting.'

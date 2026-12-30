@@ -126,9 +126,9 @@ export function DeactivateStaffDialog({
             </svg>
           </span>
           <div>
-            <h1 id={titleId}>
+            <h2 id={titleId}>
               Deactivate {staff.firstName} {staff.lastName}?
-            </h1>
+            </h2>
             <p className="app-dialog-desc">
               {staff.userId
                 ? 'This marks the staff record inactive, disables their login account, ends all active sessions, and voids any unused invite, reset, or email-change links.'
@@ -250,9 +250,9 @@ export function ReactivateStaffDialog({
             </svg>
           </span>
           <div>
-            <h1 id={titleId}>
+            <h2 id={titleId}>
               Reactivate {staff.firstName} {staff.lastName}?
-            </h1>
+            </h2>
             <p className="app-dialog-desc">
               Marks this staff record active at {staff.branchName} ({staff.branchCode}).
             </p>
@@ -391,9 +391,9 @@ export function ResetStaffLoginDialog({
             </svg>
           </span>
           <div>
-            <h1 id={titleId}>
+            <h2 id={titleId}>
               Reset login for {staff.firstName} {staff.lastName}
-            </h1>
+            </h2>
             <p className="app-dialog-desc">
               Use this when a staff invite or login reached the wrong person. Current login email:{' '}
               <strong>{currentLoginEmail}</strong>.

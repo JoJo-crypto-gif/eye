@@ -449,8 +449,7 @@ export function RolesPage({
             {pagination ? (
               <div className="directory-footer" aria-label="Roles pagination">
                 <span className="field-hint tabular-nums">
-                  Page {pagination.page} of {Math.max(pagination.totalPages, 1)} ·{' '}
-                  {pagination.total} role{pagination.total === 1 ? '' : 's'}
+                  {`Page ${pagination.page} of ${Math.max(pagination.totalPages, 1)} · ${pagination.total} ${pagination.total === 1 ? 'role' : 'roles'}`}
                 </span>
                 <div className="btn-row">
                   <button

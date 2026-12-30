@@ -1,10 +1,10 @@
 # Phase 3 Plan: HR & Access Management
 
-**Status:** Approved (incorporating all owner refinements)
+**Status:** Completed (Steps 1–8 implemented and verified)
 **Context Roadmap:**
 1. Foundation *(done)*
 2. Authentication, MFA, account security *(done)*
-3. **HR and access management *(this phase)***
+3. **HR and access management *(done)***
 4. Leave, licences with expiry reminders, documents
 5. Pre-release readiness, then a pilot at one branch
 6. Shifts, attendance, fuller dashboard (completes HR v1)
@@ -184,5 +184,14 @@ All core tables already exist with UUIDv7 keys, indexes, and `eye_clinic_app` gr
 - **Tests:** Wrong roles (`branch_manager`, `staff`, custom role without `audit.logs.read`) refused `403`; anonymous `401`; branch isolation; branch transfers visible in both source and destination branch audit logs (hidden from third branch) with source-branch-only snapshot redaction proving `phone` and `email` are absent; `ipAddress`/`userAgent` Admin-only; strict `globalOnly` parsing (`"false"` stays `false`, invalid values `400`); whole-day `to` date inclusive check; PostgreSQL `EXPLAIN` check with `enable_seqscan = off` proving the transfer query uses `audit_logs_from_branch_idx` and `audit_logs_to_branch_idx`; pagination, filter, and read-only tests.
 
 ### Step 8: Phase 3 Verification Pass
-- Security & architecture review across every Phase 3 endpoint (deny-by-default, DB-derived branch checks, CSRF, Zod schemas, pagination, no N+1, append-only audits, module boundaries).
-- Fresh-clone `typecheck`, full `build`, `db:migrate`, full Vitest suite, and `npm audit --omit=dev`.
+- **Security & architecture hardening:**
+  - Central `onSend` hook in `server/src/app.ts` setting `Cache-Control: no-store` and `Pragma: no-cache` on all `/api/v1/*` routes other than `/api/v1/health`.
+  - In-transaction live-actor re-verification (`users.is_active = true` + live role/permission check under `roles(admin) FOR SHARE`) in `createRole`, `updateRole`, `deleteRole`, and `assignUserRole` (matching `revokeUserRole` and `resetStaffLogin`).
+  - Modal dialog heading (`<h2>`) and single-text pagination consistency across all Phase 3 directory pages and dialogs.
+- **Verification suite (`server/test/phase3-verification-step8.test.ts`):**
+  - Central `no-store` verification across Phase 2 & Phase 3 endpoints (excluding `/api/v1/health`).
+  - Exhaustive 23-endpoint matrix verifying anonymous (`401`), MFA-pending (`pending_challenge` & `pending_setup` `401`), wrong-role (`staff`, `branch_manager`, cross-branch `hr` `403`), central CSRF (`403`), NUL-byte (`400`), and pagination-cap (`pageSize > 100` `400`).
+  - Deterministic lock-waiter regression tests for live-actor checks on `createRole`, `updateRole`, `deleteRole`, and `assignUserRole`.
+  - Real SQL query-count O(1) "no N+1" verification on `/branches`, `/staff`, `/roles`, `/users/:userId/roles`, and `/audit-logs` as dataset size grows.
+  - Static module-boundary verification (`modules/hr` vs `platform`) and PostgreSQL `eye_clinic_app` privilege verification across all 14 tables (`0000`–`0009`).
+- **Sign-off gate:** Fresh-clone `typecheck`, full `build`, `db:migrate`, full Vitest suite, and `npm audit --omit=dev`.

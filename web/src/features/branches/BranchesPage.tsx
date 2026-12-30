@@ -439,8 +439,7 @@ export function BranchesPage({
             {pagination ? (
               <div className="directory-footer" aria-label="Branches pagination">
                 <span className="field-hint tabular-nums">
-                  Page {pagination.page} of {Math.max(pagination.totalPages, 1)} ·{' '}
-                  {pagination.total} branch{pagination.total === 1 ? '' : 'es'}
+                  {`Page ${pagination.page} of ${Math.max(pagination.totalPages, 1)} · ${pagination.total} ${pagination.total === 1 ? 'branch' : 'branches'}`}
                 </span>
                 <div className="btn-row">
                   <button

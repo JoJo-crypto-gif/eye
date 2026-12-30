@@ -110,7 +110,7 @@ export function ConfirmDialog({
             )}
           </span>
           <div>
-            <h1 id={titleId}>{title}</h1>
+            <h2 id={titleId}>{title}</h2>
             <p className="app-dialog-desc">{description}</p>
           </div>
         </div>

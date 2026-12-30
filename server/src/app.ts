@@ -110,6 +110,18 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   //    never surface as 500s).
   app.addHook('preValidation', createNullBytePreHandler());
 
+  // 6. Central no-store caching policy for all /api/v1/* endpoints other than /api/v1/health
+  //    so staff PII, role assignments, passkey lists, and CSRF tokens are never cached on
+  //    shared clinic workstations or intermediate proxies.
+  app.addHook('onSend', async (request, reply, payload) => {
+    const pathname = request.url.split('?', 1)[0] ?? '';
+    if (pathname.startsWith('/api/v1/') && pathname !== '/api/v1/health') {
+      reply.header('Cache-Control', 'no-store');
+      reply.header('Pragma', 'no-cache');
+    }
+    return payload;
+  });
+
   registerErrorHandlers(app);
 
   await app.register(healthPlugin, { checkDatabaseHealth });
