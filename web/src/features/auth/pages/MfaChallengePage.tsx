@@ -28,6 +28,8 @@ export type MfaChallengePageProps = {
   logoutFn?: () => Promise<unknown>;
   /** Initial error message (used by render tests). */
   initialError?: string | null;
+  sessionNotice?: string | null;
+  onDismissSessionNotice?: () => void;
 };
 
 export async function runMfaChallengeSignOut(params: {
@@ -57,6 +59,8 @@ export function MfaChallengePage({
   onSignedOut,
   logoutFn,
   initialError = null,
+  sessionNotice = null,
+  onDismissSessionNotice,
 }: MfaChallengePageProps) {
   const canUsePasskey = me.mfa.passkeyCount > 0 && isWebAuthnSupported();
   const options: Array<{ value: ChallengeMethod; label: string }> = [];
@@ -148,6 +152,12 @@ export function MfaChallengePage({
             options={options}
           />
         </div>
+      ) : null}
+
+      {sessionNotice ? (
+        <AlertBanner kind="warn" onDismiss={onDismissSessionNotice}>
+          {sessionNotice}
+        </AlertBanner>
       ) : null}
 
       {error ? <AlertBanner kind="error">{error}</AlertBanner> : null}

@@ -2,7 +2,13 @@ import type { AuthMeResponse } from '@eye-clinic/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClientError, clearCsrfToken, getCsrfToken, setCsrfToken } from '../../api/client.js';
+import {
+  ApiClientError,
+  clearCsrfToken,
+  getCsrfToken,
+  NETWORK_ERROR_MESSAGE,
+  setCsrfToken,
+} from '../../api/client.js';
 import { MfaChallengePage, runMfaChallengeSignOut } from './pages/MfaChallengePage.js';
 import { MfaSetupPage, runMfaSetupSignOut } from './pages/MfaSetupPage.js';
 
@@ -94,7 +100,7 @@ describe('MfaChallengePage and MfaSetupPage safe sign-out behaviour', () => {
     expect(busyStates3).toEqual([true, false]);
     expect(errors3).toEqual([null, 'Logout service unavailable']);
 
-    // 4. Network error -> stays signed in, preserves CSRF token, surfaces error
+    // 4. Network error -> stays signed in, preserves CSRF token, surfaces plain network message
     const errors4: Array<string | null> = [];
     const onSignedOut4 = vi.fn();
     await runMfaChallengeSignOut({
@@ -107,7 +113,8 @@ describe('MfaChallengePage and MfaSetupPage safe sign-out behaviour', () => {
     });
     expect(onSignedOut4).not.toHaveBeenCalled();
     expect(getCsrfToken()).toBe('challenge-token-3');
-    expect(errors4[1]).toContain('Failed to fetch');
+    expect(errors4[1]).toBe(NETWORK_ERROR_MESSAGE);
+    expect(errors4[1]).not.toContain('Failed to fetch');
 
     // 5. Renders error banner while staying on two-step verification
     const html = renderToStaticMarkup(
@@ -174,7 +181,7 @@ describe('MfaChallengePage and MfaSetupPage safe sign-out behaviour', () => {
     expect(signingOutStates3).toEqual([true, false]);
     expect(errors3).toEqual([null, 'Database temporarily unavailable']);
 
-    // 4. Network error -> stays signed in, preserves CSRF token, surfaces error
+    // 4. Network error -> stays signed in, preserves CSRF token, surfaces plain network message
     const errors4: Array<string | null> = [];
     const onSignedOut4 = vi.fn();
     await runMfaSetupSignOut({
@@ -187,7 +194,8 @@ describe('MfaChallengePage and MfaSetupPage safe sign-out behaviour', () => {
     });
     expect(onSignedOut4).not.toHaveBeenCalled();
     expect(getCsrfToken()).toBe('setup-token-3');
-    expect(errors4[1]).toContain('Failed to fetch');
+    expect(errors4[1]).toBe(NETWORK_ERROR_MESSAGE);
+    expect(errors4[1]).not.toContain('Failed to fetch');
 
     // 5. Renders sign-out error banner while staying on MFA setup
     const html = renderToStaticMarkup(

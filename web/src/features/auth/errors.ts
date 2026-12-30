@@ -1,6 +1,21 @@
-import { ApiClientError } from '../../api/client.js';
+import {
+  ApiClientError,
+  CSRF_SESSION_CHANGED_MESSAGE,
+  isCsrfError,
+  isNetworkError,
+  NETWORK_ERROR_MESSAGE,
+} from '../../api/client.js';
 
-export function formatAuthError(error: unknown, fallback = 'Something went wrong. Please try again.'): string {
+export function formatAuthError(
+  error: unknown,
+  fallback = 'Something went wrong. Please try again.',
+): string {
+  if (isCsrfError(error)) {
+    return CSRF_SESSION_CHANGED_MESSAGE;
+  }
+  if (isNetworkError(error)) {
+    return NETWORK_ERROR_MESSAGE;
+  }
   if (error instanceof ApiClientError) {
     if (error.code === 'RATE_LIMITED') {
       const details = error.details as { retryAfterSeconds?: unknown } | undefined;

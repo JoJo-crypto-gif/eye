@@ -134,10 +134,10 @@ All core tables already exist with UUIDv7 keys, indexes, and `eye_clinic_app` gr
 - **API (`server/src/modules/hr/`):**
   - `GET /api/v1/staff` (paginated, branch-filtered, search, active filter; `403` on unauthorized `branchId` filter; batched login status via `PlatformUserService`)
   - `GET /api/v1/staff/:staffId` (`hr.staff.read` against DB `staff.branchId`)
-  - `POST /api/v1/staff` (`hr.staff.write` against `body.branchId`; refuses inactive branch `409`; `userId = null`; audited)
-  - `PATCH /api/v1/staff/:staffId` (`FOR UPDATE`; `hr.staff.write` against DB `existing.branchId`; moving branches requires `hr.staff.write` at **both** branches and an active target branch; refuses editing deactivated staff `409`; audited)
+  - `POST /api/v1/staff` (`hr.staff.write` against `body.branchId`; must call `branchService.assertBranchActive(body.branchId, tx, { forShare: true })` inside the same transaction as the staff insert so it cannot race with branch deactivation (`FOR UPDATE` in `updateBranch`); refuses inactive branch `409`; `userId = null`; audited)
+  - `PATCH /api/v1/staff/:staffId` (`FOR UPDATE`; `hr.staff.write` against DB `existing.branchId`; moving branches requires `hr.staff.write` at **both** branches and must call `branchService.assertBranchActive(nextBranchId, tx, { forShare: true })` inside the same transaction as the staff update so it cannot race with branch deactivation; refuses editing deactivated staff `409`; audited)
 - **Frontend:** `web/src/features/hr/` staff directory, filters, detail view, create/edit forms.
-- **Tests:** Cross-branch refusals (`403`); transfer requires write at both branches; inactive branch refused (`409`); Branch Manager read-only; audit entries verified.
+- **Tests:** Cross-branch refusals (`403`); transfer requires write at both branches; inactive branch refused (`409`); creating/moving staff acquires `FOR SHARE` via `assertBranchActive` inside the same transaction so concurrent branch deactivation cannot race; Branch Manager read-only; audit entries verified.
 
 ### Step 4: Optional Login with Emailed Invite (Off by Default)
 - **API:**

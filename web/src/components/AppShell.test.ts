@@ -2,7 +2,15 @@ import { ADMIN_ROLE_SLUG, PLATFORM_PERMISSIONS, type AuthMeResponse } from '@eye
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClientError, clearCsrfToken, getCsrfToken, setCsrfToken } from '../api/client.js';
+import {
+  ApiClientError,
+  clearCsrfToken,
+  CSRF_SESSION_CHANGED_MESSAGE,
+  getCsrfToken,
+  NETWORK_ERROR_MESSAGE,
+  setCsrfToken,
+} from '../api/client.js';
+import { handleCsrfSessionChange } from '../features/auth/AuthApp.js';
 import { AccountSecurityPage } from '../features/auth/pages/AccountSecurityPage.js';
 import { LoginPage } from '../features/auth/pages/LoginPage.js';
 import { performSignOut } from '../features/auth/sign-out.js';
@@ -287,7 +295,7 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(onSignedOut).not.toHaveBeenCalled();
     expect(getCsrfToken()).toBe('active-token-3');
 
-    // 4. Network error -> stays signed in, preserves CSRF token, returns error message
+    // 4. Network error -> stays signed in, preserves CSRF token, returns plain network message (not "Failed to fetch")
     const networkResult = await performSignOut({
       logoutFn: async () => {
         throw new TypeError('Failed to fetch');
@@ -295,11 +303,49 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     });
     expect(networkResult.signedOut).toBe(false);
     if (!networkResult.signedOut) {
-      expect(networkResult.errorMessage).toContain('Failed to fetch');
+      expect(networkResult.errorMessage).toBe(NETWORK_ERROR_MESSAGE);
+      expect(networkResult.errorMessage).not.toContain('Failed to fetch');
     }
     expect(getCsrfToken()).toBe('active-token-3');
 
-    // 5. AppShell displays the error alert while keeping the user signed in
+    // 5. CSRF failure handler reloads session state and surfaces "another tab" notice in AppShell & LoginPage
+    const notices: Array<string | null> = [];
+    const refreshSession = vi.fn(async () => {});
+    handleCsrfSessionChange({
+      setSessionNotice: (msg) => notices.push(msg),
+      refreshSession,
+    });
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(notices).toEqual([CSRF_SESSION_CHANGED_MESSAGE]);
+
+    const shellNoticeHtml = renderToStaticMarkup(
+      createElement(AppShell, {
+        me: sampleAdminMe,
+        health: sampleHealth,
+        currentPath: '/',
+        pageTitle: 'Dashboard',
+        onNavigate: () => {},
+        onSignedOut: () => {},
+        sessionNotice: CSRF_SESSION_CHANGED_MESSAGE,
+        children: createElement(DashboardPage, {
+          me: sampleAdminMe,
+          health: sampleHealth,
+          onNavigate: () => {},
+        }),
+      }),
+    );
+    expect(shellNoticeHtml).toContain('another tab');
+
+    const loginNoticeHtml = renderToStaticMarkup(
+      createElement(LoginPage, {
+        onAuthenticated: async () => {},
+        onNavigate: () => {},
+        sessionNotice: CSRF_SESSION_CHANGED_MESSAGE,
+      }),
+    );
+    expect(loginNoticeHtml).toContain('another tab');
+
+    // 6. AppShell displays the error alert while keeping the user signed in
     const htmlWithError = renderToStaticMarkup(
       createElement(AppShell, {
         me: sampleAdminMe,

@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClientError } from '../../api/client.js';
+import {
+  ApiClientError,
+  ApiNetworkError,
+  CSRF_SESSION_CHANGED_MESSAGE,
+  NETWORK_ERROR_MESSAGE,
+} from '../../api/client.js';
 import { formatAuthError, isReauthRequiredError } from './errors.js';
 import {
   authenticateWithPasskeyCredential,
@@ -93,7 +98,7 @@ describe('WebAuthn client adapter & auth error formatting', () => {
     await expect(signalUnknownCredentialSafe('clinic.example.com', 'cred-1')).resolves.toBeUndefined();
   });
 
-  it('formats rate-limit Retry-After messages and detects re-authentication errors', () => {
+  it('formats rate-limit Retry-After, network, and CSRF errors cleanly and detects re-authentication errors', () => {
     const rateLimited = new ApiClientError(429, 'RATE_LIMITED', 'Too many requests', {
       details: { retryAfterSeconds: 45 },
     });
@@ -102,5 +107,18 @@ describe('WebAuthn client adapter & auth error formatting', () => {
     const reauthErr = new ApiClientError(403, 'FORBIDDEN', 'Recent re-authentication required');
     expect(isReauthRequiredError(reauthErr)).toBe(true);
     expect(isReauthRequiredError(rateLimited)).toBe(false);
+
+    // Network errors never leak raw browser "Failed to fetch" messages
+    expect(formatAuthError(new TypeError('Failed to fetch'))).toBe(NETWORK_ERROR_MESSAGE);
+    expect(formatAuthError(new TypeError('Load failed'))).toBe(NETWORK_ERROR_MESSAGE);
+    expect(
+      formatAuthError(new TypeError('NetworkError when attempting to fetch resource.')),
+    ).toBe(NETWORK_ERROR_MESSAGE);
+    expect(formatAuthError(new ApiNetworkError())).toBe(NETWORK_ERROR_MESSAGE);
+    expect(formatAuthError(new TypeError('Failed to fetch'))).not.toContain('Failed to fetch');
+
+    // CSRF failures show the clear session-changed-in-another-tab message
+    const csrfErr = new ApiClientError(403, 'FORBIDDEN', 'Invalid or missing CSRF token');
+    expect(formatAuthError(csrfErr)).toBe(CSRF_SESSION_CHANGED_MESSAGE);
   });
 });

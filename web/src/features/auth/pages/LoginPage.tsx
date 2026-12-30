@@ -22,9 +22,16 @@ import {
 export type LoginPageProps = {
   onAuthenticated: () => Promise<void>;
   onNavigate: (path: string) => void;
+  sessionNotice?: string | null;
+  onDismissSessionNotice?: () => void;
 };
 
-export function LoginPage({ onAuthenticated, onNavigate }: LoginPageProps) {
+export function LoginPage({
+  onAuthenticated,
+  onNavigate,
+  sessionNotice = null,
+  onDismissSessionNotice,
+}: LoginPageProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -103,6 +110,12 @@ export function LoginPage({ onAuthenticated, onNavigate }: LoginPageProps) {
       <p id="login-subtitle" className="auth-subtitle">
         Sign in to continue to your clinic workspace.
       </p>
+
+      {sessionNotice ? (
+        <AlertBanner kind="warn" onDismiss={onDismissSessionNotice}>
+          {sessionNotice}
+        </AlertBanner>
+      ) : null}
 
       {error ? <AlertBanner kind="error">{error}</AlertBanner> : null}
 

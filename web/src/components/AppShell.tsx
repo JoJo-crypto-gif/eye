@@ -48,6 +48,9 @@ export type AppShellProps = {
   logoutFn?: () => Promise<unknown>;
   /** Initial sign-out error message (used by render tests). */
   initialSignOutError?: string | null;
+  /** Session-change notice (e.g. after CSRF mismatch in another tab). */
+  sessionNotice?: string | null;
+  onDismissSessionNotice?: () => void;
   children: React.ReactNode;
 };
 
@@ -160,6 +163,8 @@ export function AppShell({
   onSignedOut,
   logoutFn,
   initialSignOutError = null,
+  sessionNotice = null,
+  onDismissSessionNotice,
   children,
 }: AppShellProps) {
   const { preferences, updatePreferences } = useUiPreferences();
@@ -995,6 +1000,11 @@ export function AppShell({
         </header>
 
         <main className="app-main">
+          {sessionNotice ? (
+            <AlertBanner kind="warn" onDismiss={onDismissSessionNotice}>
+              {sessionNotice}
+            </AlertBanner>
+          ) : null}
           {signOutError ? (
             <AlertBanner kind="error" onDismiss={() => setSignOutError(null)}>
               Sign-out failed: {signOutError}

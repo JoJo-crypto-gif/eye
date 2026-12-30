@@ -7,7 +7,21 @@ import {
 
 export const CSRF_HEADER_NAME = 'X-CSRF-Token';
 
+export const CSRF_SESSION_CHANGED_MESSAGE =
+  'Your session changed in another tab. Your session has been refreshed — please review the page and try again if still needed.';
+
+export const NETWORK_ERROR_MESSAGE =
+  'Unable to reach the clinic server. Check your network connection and try again.';
+
 const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+const NETWORK_ERROR_PATTERNS = [
+  'failed to fetch',
+  'networkerror',
+  'load failed',
+  'fetch failed',
+  'network request failed',
+];
 
 /**
  * In-memory CSRF token store.
@@ -31,17 +45,25 @@ export type ResponseParser<TResponse> = {
   parse(input: unknown): TResponse;
 };
 
+export class ApiNetworkError extends Error {
+  constructor(message = NETWORK_ERROR_MESSAGE, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'ApiNetworkError';
+  }
+}
+
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: ErrorCode;
   readonly details?: unknown;
   readonly requestId?: string;
+  readonly isCsrfFailure: boolean;
 
   constructor(
     status: number,
     code: ErrorCode,
     message: string,
-    options?: { details?: unknown; requestId?: string },
+    options?: { details?: unknown; requestId?: string; isCsrfFailure?: boolean },
   ) {
     super(message);
     this.name = 'ApiClientError';
@@ -49,7 +71,41 @@ export class ApiClientError extends Error {
     this.code = code;
     this.details = options?.details;
     this.requestId = options?.requestId;
+    this.isCsrfFailure = options?.isCsrfFailure ?? false;
   }
+}
+
+export function isCsrfError(error: unknown): boolean {
+  if (!(error instanceof ApiClientError)) return false;
+  return (
+    error.isCsrfFailure ||
+    (error.status === 403 &&
+      error.code === 'FORBIDDEN' &&
+      error.message.toLowerCase().includes('csrf'))
+  );
+}
+
+export function isNetworkError(error: unknown): boolean {
+  if (error instanceof ApiNetworkError) return true;
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'AbortError' || error instanceof ApiClientError) return false;
+  const lower = error.message.toLowerCase();
+  return NETWORK_ERROR_PATTERNS.some((pattern) => lower.includes(pattern));
+}
+
+export type CsrfFailureListener = (error: ApiClientError) => void;
+
+const csrfFailureListeners = new Set<CsrfFailureListener>();
+
+/**
+ * Registers an in-memory listener notified whenever a state-changing request fails
+ * CSRF validation so the app can reload `/auth/me` without retrying the failed action.
+ */
+export function onCsrfFailure(listener: CsrfFailureListener): () => void {
+  csrfFailureListeners.add(listener);
+  return () => {
+    csrfFailureListeners.delete(listener);
+  };
 }
 
 export type ApiRequestOptions<TResponse> = {
@@ -82,15 +138,24 @@ export async function apiRequest<TResponse>(
     serializedBody = JSON.stringify(options.body);
   }
 
-  const response = await fetchFn(`${API_BASE}${path}`, {
-    method,
-    credentials: 'include',
-    headers,
-    body: serializedBody,
-    signal: options.signal,
-  });
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetchFn(`${API_BASE}${path}`, {
+      method,
+      credentials: 'include',
+      headers,
+      body: serializedBody,
+      signal: options.signal,
+    });
+    text = await response.text();
+  } catch (error: unknown) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw error;
+    }
+    throw new ApiNetworkError(NETWORK_ERROR_MESSAGE, { cause: error });
+  }
 
-  const text = await response.text();
   let json: unknown = undefined;
   if (text.length > 0) {
     try {
@@ -103,15 +168,33 @@ export async function apiRequest<TResponse>(
   if (!response.ok) {
     const parsedError = apiErrorEnvelopeSchema.safeParse(json);
     if (parsedError.success) {
-      throw new ApiClientError(
+      const serverMessage = parsedError.data.error.message;
+      const csrfFailure =
+        response.status === 403 &&
+        parsedError.data.error.code === 'FORBIDDEN' &&
+        serverMessage.toLowerCase().includes('csrf');
+
+      const apiError = new ApiClientError(
         response.status,
         parsedError.data.error.code,
-        parsedError.data.error.message,
+        csrfFailure ? CSRF_SESSION_CHANGED_MESSAGE : serverMessage,
         {
           details: parsedError.data.error.details,
           requestId: parsedError.data.error.requestId,
+          isCsrfFailure: csrfFailure,
         },
       );
+
+      if (csrfFailure) {
+        // Never retry the failed action automatically. Drop the stale token and let
+        // subscribers reload `/auth/me` so the user sees the updated session state.
+        clearCsrfToken();
+        for (const listener of csrfFailureListeners) {
+          listener(apiError);
+        }
+      }
+
+      throw apiError;
     }
     throw new ApiClientError(
       response.status,

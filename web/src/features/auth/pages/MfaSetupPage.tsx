@@ -13,6 +13,8 @@ export type MfaSetupPageProps = {
   logoutFn?: () => Promise<unknown>;
   /** Initial sign-out error message (used by render tests). */
   initialSignOutError?: string | null;
+  sessionNotice?: string | null;
+  onDismissSessionNotice?: () => void;
 };
 
 export async function runMfaSetupSignOut(params: {
@@ -42,6 +44,8 @@ export function MfaSetupPage({
   onSignedOut,
   logoutFn,
   initialSignOutError = null,
+  sessionNotice = null,
+  onDismissSessionNotice,
 }: MfaSetupPageProps) {
   const [signingOut, setSigningOut] = useState(false);
   const [enrolled, setEnrolled] = useState(false);
@@ -64,6 +68,12 @@ export function MfaSetupPage({
         an authenticator app or passkey to continue. Completing enrolment signs out any other open
         sessions on your account.
       </p>
+
+      {sessionNotice ? (
+        <AlertBanner kind="warn" onDismiss={onDismissSessionNotice}>
+          {sessionNotice}
+        </AlertBanner>
+      ) : null}
 
       {signOutError ? (
         <AlertBanner kind="error" onDismiss={() => setSignOutError(null)}>

@@ -1,7 +1,12 @@
 import type { AuthMeResponse, HealthResponse } from '@eye-clinic/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { fetchAuthMe } from '../../api/auth.js';
-import { clearCsrfToken, fetchHealth } from '../../api/client.js';
+import {
+  clearCsrfToken,
+  CSRF_SESSION_CHANGED_MESSAGE,
+  fetchHealth,
+  onCsrfFailure,
+} from '../../api/client.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { AppShell } from '../../components/AppShell.js';
 import { Spinner } from '../../components/Spinner.js';
@@ -9,6 +14,7 @@ import { BranchesPage } from '../branches/BranchesPage.js';
 import { DashboardPage } from '../dashboard/DashboardPage.js';
 import { SettingsPage } from '../settings/SettingsPage.js';
 import { AuthLayout } from './components/AuthLayout.js';
+import { formatAuthError } from './errors.js';
 import { AccountSecurityPage } from './pages/AccountSecurityPage.js';
 import { ConfirmEmailPage } from './pages/ConfirmEmailPage.js';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage.js';
@@ -41,10 +47,23 @@ function readLocation(): RouteLocation {
   };
 }
 
+/**
+ * Handles a CSRF failure without retrying the user's action: informs the user
+ * that their session changed in another tab and reloads `/auth/me`.
+ */
+export function handleCsrfSessionChange(params: {
+  setSessionNotice: (message: string | null) => void;
+  refreshSession: () => Promise<void>;
+}): void {
+  params.setSessionNotice(CSRF_SESSION_CHANGED_MESSAGE);
+  void params.refreshSession();
+}
+
 export function AuthApp() {
   const [route, setRoute] = useState<RouteLocation>(() => readLocation());
   const [session, setSession] = useState<SessionState>({ kind: 'loading' });
   const [health, setHealth] = useState<HealthState>({ kind: 'loading' });
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath || window.location.search.length > 0) {
@@ -64,11 +83,18 @@ export function AuthApp() {
       }
     } catch (error: unknown) {
       if (signal?.aborted) return;
-      const message =
-        error instanceof Error ? error.message : 'Unable to reach authentication server.';
-      setSession({ kind: 'error', message });
+      setSession({
+        kind: 'error',
+        message: formatAuthError(error, 'Unable to reach the clinic server.'),
+      });
     }
   }, []);
+
+  useEffect(() => {
+    return onCsrfFailure(() => {
+      handleCsrfSessionChange({ setSessionNotice, refreshSession });
+    });
+  }, [refreshSession]);
 
   useEffect(() => {
     const onPopState = () => setRoute(readLocation());
@@ -84,8 +110,10 @@ export function AuthApp() {
       .then((data) => setHealth({ kind: 'ok', data }))
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        const message = error instanceof Error ? error.message : 'Unable to reach API';
-        setHealth({ kind: 'error', message });
+        setHealth({
+          kind: 'error',
+          message: formatAuthError(error, 'Unable to reach the clinic server.'),
+        });
       });
 
     return () => controller.abort();
@@ -100,6 +128,7 @@ export function AuthApp() {
         onNavigate={navigate}
         onSessionCleared={() => {
           clearCsrfToken();
+          setSessionNotice(null);
           setSession({ kind: 'anonymous' });
         }}
       />
@@ -138,9 +167,7 @@ export function AuthApp() {
         <p className="auth-subtitle">
           We could not verify your session with the clinic server.
         </p>
-        <AlertBanner kind="error">
-          Unable to connect to the clinic server: {session.message}
-        </AlertBanner>
+        <AlertBanner kind="error">{session.message}</AlertBanner>
         <button
           type="button"
           className="btn btn--primary btn--lg btn--full t-press t-focus-ring"
@@ -160,12 +187,16 @@ export function AuthApp() {
       return (
         <MfaChallengePage
           me={session.me}
+          sessionNotice={sessionNotice}
+          onDismissSessionNotice={() => setSessionNotice(null)}
           onVerified={async () => {
+            setSessionNotice(null);
             await refreshSession();
             navigate('/');
           }}
           onSignedOut={() => {
             clearCsrfToken();
+            setSessionNotice(null);
             setSession({ kind: 'anonymous' });
             navigate('/login');
           }}
@@ -177,12 +208,16 @@ export function AuthApp() {
       return (
         <MfaSetupPage
           me={session.me}
+          sessionNotice={sessionNotice}
+          onDismissSessionNotice={() => setSessionNotice(null)}
           onEnrolled={async () => {
+            setSessionNotice(null);
             await refreshSession();
             navigate('/');
           }}
           onSignedOut={() => {
             clearCsrfToken();
+            setSessionNotice(null);
             setSession({ kind: 'anonymous' });
             navigate('/login');
           }}
@@ -192,6 +227,7 @@ export function AuthApp() {
 
     const handleSignedOut = () => {
       clearCsrfToken();
+      setSessionNotice(null);
       setSession({ kind: 'anonymous' });
       navigate('/login');
     };
@@ -232,6 +268,8 @@ export function AuthApp() {
         pageSubtitle={pageSubtitle}
         onNavigate={navigate}
         onSignedOut={handleSignedOut}
+        sessionNotice={sessionNotice}
+        onDismissSessionNotice={() => setSessionNotice(null)}
       >
         {activeRoute === '/account' ? (
           <AccountSecurityPage
@@ -260,7 +298,10 @@ export function AuthApp() {
 
   return (
     <LoginPage
+      sessionNotice={sessionNotice}
+      onDismissSessionNotice={() => setSessionNotice(null)}
       onAuthenticated={async () => {
+        setSessionNotice(null);
         await refreshSession();
         navigate('/');
       }}

@@ -13,10 +13,15 @@ import {
 import { createBranch, fetchBranchById, fetchBranches, updateBranch } from './branches.js';
 import {
   ApiClientError,
+  ApiNetworkError,
   clearCsrfToken,
   CSRF_HEADER_NAME,
+  CSRF_SESSION_CHANGED_MESSAGE,
   fetchHealth,
   getCsrfToken,
+  isCsrfError,
+  NETWORK_ERROR_MESSAGE,
+  onCsrfFailure,
   setCsrfToken,
 } from './client.js';
 
@@ -339,5 +344,100 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
     expect(calls.at(-1)?.url).toBe(`/api/v1/branches/${branchId}`);
     expect(calls.at(-1)?.csrf).toBe('branches-csrf-token');
     expect(JSON.parse(calls.at(-1)?.body ?? '{}')).toEqual({ isActive: false });
+  });
+
+  it('does not retry on CSRF failure, clears stale token, notifies session reload listeners, and shows plain message', async () => {
+    setCsrfToken('stale-csrf-token');
+    let fetchCalls = 0;
+    const notifications: ApiClientError[] = [];
+    const unsubscribe = onCsrfFailure((err) => {
+      notifications.push(err);
+    });
+
+    try {
+      let thrown: unknown;
+      try {
+        await createBranch(
+          { code: 'EAST', name: 'East Clinic' },
+          {
+            fetchImpl: async () => {
+              fetchCalls += 1;
+              return jsonResponse(
+                { error: { code: 'FORBIDDEN', message: 'Invalid or missing CSRF token' } },
+                403,
+              );
+            },
+          },
+        );
+      } catch (err) {
+        thrown = err;
+      }
+
+      // Strictly 1 call — NEVER retries the state-changing action
+      expect(fetchCalls).toBe(1);
+      expect(thrown).toBeInstanceOf(ApiClientError);
+      expect(isCsrfError(thrown)).toBe(true);
+      expect((thrown as ApiClientError).message).toBe(CSRF_SESSION_CHANGED_MESSAGE);
+      expect((thrown as ApiClientError).message).toContain('another tab');
+      expect(getCsrfToken()).toBeNull();
+      expect(notifications).toHaveLength(1);
+      expect(notifications[0]).toBe(thrown);
+
+      // Ordinary non-CSRF 403 FORBIDDEN must NOT trigger CSRF listener or clear the live token
+      setCsrfToken('live-csrf-token');
+      await expect(
+        createBranch(
+          { code: 'WEST', name: 'West Clinic' },
+          {
+            fetchImpl: async () =>
+              jsonResponse(
+                { error: { code: 'FORBIDDEN', message: 'Only an Admin can create branches' } },
+                403,
+              ),
+          },
+        ),
+      ).rejects.toMatchObject({
+        status: 403,
+        code: 'FORBIDDEN',
+        message: 'Only an Admin can create branches',
+        isCsrfFailure: false,
+      });
+      expect(notifications).toHaveLength(1);
+      expect(getCsrfToken()).toBe('live-csrf-token');
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('converts fetch network errors into a plain ApiNetworkError while preserving AbortError', async () => {
+    for (const rawMessage of [
+      'Failed to fetch',
+      'Load failed',
+      'NetworkError when attempting to fetch resource.',
+    ]) {
+      let caught: unknown;
+      try {
+        await fetchHealth({
+          fetchImpl: async () => {
+            throw new TypeError(rawMessage);
+          },
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(ApiNetworkError);
+      expect((caught as Error).message).toBe(NETWORK_ERROR_MESSAGE);
+      expect((caught as Error).message).not.toContain('Failed to fetch');
+    }
+
+    const abortErr = new DOMException('The operation was aborted.', 'AbortError');
+    await expect(
+      fetchHealth({
+        fetchImpl: async () => {
+          throw abortErr;
+        },
+      }),
+    ).rejects.toBe(abortErr);
   });
 });

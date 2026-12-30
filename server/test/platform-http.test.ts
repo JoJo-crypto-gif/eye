@@ -315,4 +315,95 @@ describe('platform config & http core', () => {
     expect(crash.json().error.code).toBe('INTERNAL_ERROR');
     expect(crash.json().error.message).not.toContain('Sensitive internal crash');
   });
+
+  it('rejects null characters (\\u0000) in body, nested fields, keys, query strings, and path params with 400 on all routes', async () => {
+    appToClose = await buildApp({
+      config: testConfig,
+      checkDatabaseHealth: async () => true,
+    });
+
+    appToClose.post('/api/v1/test-echo', async (req) => ({ body: req.body }));
+    appToClose.get('/api/v1/test-items/:itemId', async (req) => ({
+      params: req.params,
+      query: req.query,
+    }));
+
+    // 1. Direct string field in JSON body
+    const bodyNull = await appToClose.inject({
+      method: 'POST',
+      url: '/api/v1/test-echo',
+      headers: { origin: testConfig.CORS_ORIGIN },
+      payload: { name: 'Main\u0000Clinic' },
+    });
+    expect(bodyNull.statusCode).toBe(400);
+    expect(bodyNull.json().error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message: 'Input must not contain null characters',
+    });
+
+    // 2. Deeply nested array/object value in JSON body
+    const nestedNull = await appToClose.inject({
+      method: 'POST',
+      url: '/api/v1/test-echo',
+      headers: { origin: testConfig.CORS_ORIGIN },
+      payload: { nested: { tags: ['valid', 'bad\u0000tag'] } },
+    });
+    expect(nestedNull.statusCode).toBe(400);
+    expect(nestedNull.json().error.code).toBe('VALIDATION_ERROR');
+
+    // 3. Object key containing NUL character
+    const keyNull = await appToClose.inject({
+      method: 'POST',
+      url: '/api/v1/test-echo',
+      headers: { origin: testConfig.CORS_ORIGIN },
+      payload: { ['bad\u0000key']: 'value' },
+    });
+    expect(keyNull.statusCode).toBe(400);
+    expect(keyNull.json().error.code).toBe('VALIDATION_ERROR');
+
+    // 4. Query parameter containing percent-encoded NUL (%00) — even on routes with no Zod schema (e.g. /health)
+    const queryNull = await appToClose.inject({
+      method: 'GET',
+      url: '/api/v1/health?search=clinic%00name',
+    });
+    expect(queryNull.statusCode).toBe(400);
+    expect(queryNull.json().error.code).toBe('VALIDATION_ERROR');
+
+    // 5. Path parameter containing percent-encoded NUL (%00)
+    const paramNull = await appToClose.inject({
+      method: 'GET',
+      url: '/api/v1/test-items/branch%00123',
+    });
+    expect(paramNull.statusCode).toBe(400);
+    expect(paramNull.json().error.code).toBe('VALIDATION_ERROR');
+
+    // 6. Clean input (including literal "%00" double-encoded as %2500) still succeeds
+    const cleanGet = await appToClose.inject({
+      method: 'GET',
+      url: '/api/v1/test-items/branch-123?search=ok%2500',
+    });
+    expect(cleanGet.statusCode).toBe(200);
+    expect(cleanGet.json()).toEqual({
+      params: { itemId: 'branch-123' },
+      query: { search: 'ok%00' },
+    });
+
+    const cleanPost = await appToClose.inject({
+      method: 'POST',
+      url: '/api/v1/test-echo',
+      headers: { origin: testConfig.CORS_ORIGIN },
+      payload: { name: 'Main Eye Clinic' },
+    });
+    expect(cleanPost.statusCode).toBe(200);
+
+    // 7. Cross-origin POST with NUL still fails closed with CSRF 403 first
+    const crossOriginNull = await appToClose.inject({
+      method: 'POST',
+      url: '/api/v1/test-echo',
+      headers: { origin: 'https://evil.example' },
+      payload: { name: 'Main\u0000Clinic' },
+    });
+    expect(crossOriginNull.statusCode).toBe(403);
+    expect(crossOriginNull.json().error.code).toBe('FORBIDDEN');
+  });
 });

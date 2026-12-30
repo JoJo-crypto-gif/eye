@@ -20,6 +20,7 @@ import type { PlatformDb } from './platform/db/index.js';
 import { createEmailService, type EmailService } from './platform/email/index.js';
 import {
   buildLoggerOptions,
+  createNullBytePreHandler,
   healthPlugin,
   registerErrorHandlers,
 } from './platform/http/index.js';
@@ -95,6 +96,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       csrfSecret: config.CSRF_SECRET,
     }),
   );
+
+  // 5. Central NUL-character rejection (preValidation — runs on all routes after CSRF
+  //    and before Zod validation or database queries so PostgreSQL UTF-8 0x00 errors
+  //    never surface as 500s).
+  app.addHook('preValidation', createNullBytePreHandler());
 
   registerErrorHandlers(app);
 
