@@ -125,18 +125,46 @@ export type StaffListQuery = z.infer<typeof staffListQuerySchema>;
 export const staffListResponseSchema = paginatedResponseSchema(staffSchema);
 export type StaffListResponse = z.infer<typeof staffListResponseSchema>;
 
-export const createStaffRequestSchema = z.object({
-  branchId: z.string().uuid(),
-  employeeCode: employeeCodeSchema,
-  firstName: z.string().trim().min(1, 'First name is required').max(100),
-  lastName: z.string().trim().min(1, 'Last name is required').max(100),
-  email: optionalEmailSchema,
-  phone: optionalTrimmedText(40),
-  jobTitle: z.string().trim().min(1, 'Job title is required').max(120),
-  department: optionalTrimmedText(120),
-  hireDate: optionalIsoDateSchema,
+export const createStaffRequestSchema = z
+  .object({
+    branchId: z.string().uuid(),
+    employeeCode: employeeCodeSchema,
+    firstName: z.string().trim().min(1, 'First name is required').max(100),
+    lastName: z.string().trim().min(1, 'Last name is required').max(100),
+    email: optionalEmailSchema,
+    phone: optionalTrimmedText(40),
+    jobTitle: z.string().trim().min(1, 'Job title is required').max(120),
+    department: optionalTrimmedText(120),
+    hireDate: optionalIsoDateSchema,
+    createLogin: z.boolean().default(false),
+  })
+  .superRefine((data, ctx) => {
+    if (data.createLogin && !data.email) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['email'],
+        message: 'Work email is required when creating a login',
+      });
+    }
+  });
+export type ParsedCreateStaffRequest = z.output<typeof createStaffRequestSchema>;
+export type CreateStaffRequest = Omit<ParsedCreateStaffRequest, 'createLogin'> & {
+  createLogin?: boolean;
+};
+
+export const createStaffLoginRequestSchema = z
+  .object({
+    email: optionalEmailSchema,
+  })
+  .default({});
+export type CreateStaffLoginRequest = z.output<typeof createStaffLoginRequestSchema>;
+
+export const staffLoginInviteResponseSchema = z.object({
+  staff: staffSchema,
+  inviteExpiresAt: z.iso.datetime(),
+  message: z.string(),
 });
-export type CreateStaffRequest = z.infer<typeof createStaffRequestSchema>;
+export type StaffLoginInviteResponse = z.infer<typeof staffLoginInviteResponseSchema>;
 
 export const updateStaffRequestSchema = z
   .object({

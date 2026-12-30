@@ -202,7 +202,9 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
     setBanner(
       wasEdit
         ? `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`
-        : `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
+        : saved.loginStatus.state === 'invited' && saved.loginStatus.loginEmail
+          ? `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`
+          : `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
     );
     await loadStaff();
   }
@@ -575,6 +577,7 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
       {canWriteAnyStaff ? (
         <StaffFormDialog
           open={dialogOpen}
+          me={me}
           staff={editingStaff}
           writableBranches={writableBranches}
           onSaved={(saved) => void handleSaved(saved)}

@@ -1,8 +1,11 @@
 import {
+  createStaffLoginRequestSchema,
   createStaffRequestSchema,
   HR_PERMISSIONS,
+  PLATFORM_PERMISSIONS,
   staffListQuerySchema,
   staffListResponseSchema,
+  staffLoginInviteResponseSchema,
   staffSchema,
   updateStaffRequestSchema,
 } from '@eye-clinic/shared';
@@ -110,6 +113,64 @@ export const hrRoutesPlugin: FastifyPluginAsync<HrRoutesOptions> = async (app, o
         },
       );
       return reply.status(200).send(updated);
+    },
+  );
+
+  typedApp.post(
+    '/api/v1/staff/:staffId/login',
+    {
+      preHandler: [
+        requirePermission(HR_PERMISSIONS.STAFF_WRITE, 'any'),
+        requirePermission(PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, 'any'),
+      ],
+      schema: {
+        params: staffIdParamsSchema,
+        body: createStaffLoginRequestSchema.optional(),
+        response: {
+          201: staffLoginInviteResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const result = await staffService.createStaffLogin(
+        request.principal!,
+        request.params.staffId,
+        request.body ?? {},
+        {
+          ipAddress: request.ip,
+          userAgent: getUserAgent(request.headers['user-agent']),
+          requestId: request.id,
+        },
+      );
+      return reply.status(201).send(result);
+    },
+  );
+
+  typedApp.post(
+    '/api/v1/staff/:staffId/login/resend-invite',
+    {
+      preHandler: [
+        requirePermission(HR_PERMISSIONS.STAFF_WRITE, 'any'),
+        requirePermission(PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, 'any'),
+      ],
+      schema: {
+        params: staffIdParamsSchema,
+        response: {
+          200: staffLoginInviteResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const result = await staffService.resendStaffInvite(
+        request.principal!,
+        request.params.staffId,
+        {
+          ipAddress: request.ip,
+          userAgent: getUserAgent(request.headers['user-agent']),
+          requestId: request.id,
+        },
+      );
+      return reply.status(200).send(result);
     },
   );
 };

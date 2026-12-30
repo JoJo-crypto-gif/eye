@@ -41,6 +41,12 @@ export const RATE_LIMIT_POLICIES = {
     ipMaxHits: 200,
     accountMaxHits: 200,
   },
+  inviteResend: {
+    name: 'invite_resend',
+    windowMs: 60 * 60 * 1000,
+    ipMaxHits: 30,
+    accountMaxHits: 5,
+  },
 } as const satisfies Record<string, RateLimitPolicy>;
 
 export type RateLimitResult = {

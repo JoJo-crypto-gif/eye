@@ -84,12 +84,47 @@ const hrBranchAMe: AuthMeResponse = {
         PLATFORM_PERMISSIONS.BRANCHES_READ,
         HR_PERMISSIONS.STAFF_READ,
         HR_PERMISSIONS.STAFF_WRITE,
+        PLATFORM_PERMISSIONS.AUTH_USERS_WRITE,
       ],
     },
   ],
   mfa: { totpEnabled: true, passkeyCount: 0, mfaRequiredByRole: false },
   reauthenticatedUntil: null,
   csrfToken: 'test-csrf',
+};
+
+const hrClerkWithoutUsersWriteMe: AuthMeResponse = {
+  authenticated: true,
+  mfaStatus: 'verified',
+  user: { id: '01950000-0000-7000-8000-000000000005', email: 'clerk@clinic.example' },
+  assignments: [
+    {
+      roleId: '01950000-0000-7000-8000-000000000014',
+      roleSlug: 'hr_clerk',
+      branchId: BRANCH_A,
+      branchName: 'Main Eye Clinic',
+      permissions: [
+        PLATFORM_PERMISSIONS.BRANCHES_READ,
+        HR_PERMISSIONS.STAFF_READ,
+        HR_PERMISSIONS.STAFF_WRITE,
+      ],
+    },
+  ],
+  mfa: { totpEnabled: false, passkeyCount: 0, mfaRequiredByRole: false },
+  reauthenticatedUntil: null,
+  csrfToken: 'test-csrf',
+};
+
+const invitedStaffRecord: StaffSummary = {
+  ...activeStaffRecord,
+  id: '01950000-0000-7000-8000-000000000203',
+  userId: '01950000-0000-7000-8000-000000000303',
+  employeeCode: 'EMP-003',
+  loginStatus: {
+    state: 'invited',
+    userId: '01950000-0000-7000-8000-000000000303',
+    loginEmail: 'ada@clinic.example',
+  },
 };
 
 const branchManagerMe: AuthMeResponse = {
@@ -155,7 +190,22 @@ describe('Staff directory and detail UI', () => {
     // Only the active staff row has Edit; inactive staff cannot be edited
     expect((html.match(/>Edit</g) ?? []).length).toBe(1);
     expect(html).toContain('<dialog');
+    expect(html).toContain('Create login and send invite email');
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('aria-checked="false"');
     expect(html).toContain('Page 1 of 1 · 2 staff members');
+
+    // Without auth.users.write, the optional create-login toggle is hidden
+    const clerkHtml = renderToStaticMarkup(
+      createElement(StaffPage, {
+        me: hrClerkWithoutUsersWriteMe,
+        onNavigate: () => {},
+        initialData: sampleStaffList,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(clerkHtml).toContain('Add staff');
+    expect(clerkHtml).not.toContain('Create login and send invite email');
   });
 
   it('renders read-only staff table without Add/Edit controls or modal for Branch Manager', () => {
@@ -202,8 +252,35 @@ describe('Staff directory and detail UI', () => {
     expect(hrActiveHtml).toContain('Main Eye Clinic');
     expect(hrActiveHtml).toContain('2026-01-15');
     expect(hrActiveHtml).toContain('No login');
+    expect(hrActiveHtml).toContain('Create login &amp; send invite');
     expect(hrActiveHtml).toContain('Edit details');
     expect(hrActiveHtml).toContain('<dialog');
+
+    const hrInvitedHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: hrBranchAMe,
+        staffId: invitedStaffRecord.id,
+        onNavigate: () => {},
+        initialStaff: invitedStaffRecord,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(hrInvitedHtml).toContain('Invite sent');
+    expect(hrInvitedHtml).toContain('Resend invite');
+    expect(hrInvitedHtml).not.toContain('Create login &amp; send invite');
+
+    const clerkActiveHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: hrClerkWithoutUsersWriteMe,
+        staffId: activeStaffRecord.id,
+        onNavigate: () => {},
+        initialStaff: activeStaffRecord,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(clerkActiveHtml).toContain('Edit details');
+    expect(clerkActiveHtml).not.toContain('Create login &amp; send invite');
+    expect(clerkActiveHtml).not.toContain('Resend invite');
 
     const bmActiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {

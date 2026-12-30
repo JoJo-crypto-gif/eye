@@ -11,7 +11,14 @@ import {
   verifyMfaChallenge,
 } from './auth.js';
 import { createBranch, fetchBranchById, fetchBranches, updateBranch } from './branches.js';
-import { createStaff, fetchStaffById, fetchStaffList, updateStaff } from './staff.js';
+import {
+  createStaff,
+  createStaffLogin,
+  fetchStaffById,
+  fetchStaffList,
+  resendStaffInvite,
+  updateStaff,
+} from './staff.js';
 import {
   ApiClientError,
   ApiNetworkError,
@@ -428,6 +435,38 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
     expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}`);
     expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
     expect(JSON.parse(calls.at(-1)?.body ?? '{}')).toEqual({ jobTitle: 'Lead Optometrist' });
+
+    const invitedStaff = {
+      ...sampleStaff,
+      userId: '01950000-0000-7000-8000-000000000299',
+      loginStatus: {
+        state: 'invited' as const,
+        userId: '01950000-0000-7000-8000-000000000299',
+        loginEmail: 'ada@clinic.example',
+      },
+    };
+    const inviteResponse = {
+      staff: invitedStaff,
+      inviteExpiresAt: '2027-01-02T10:00:00.000Z',
+      message: 'Login created and 72-hour invite email sent.',
+    };
+
+    const createdLogin = await createStaffLogin(
+      staffId,
+      { email: 'ada@clinic.example' },
+      { fetchImpl: makeFetch(inviteResponse) },
+    );
+    expect(createdLogin.staff.loginStatus.state).toBe('invited');
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/login`);
+    expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
+    expect(JSON.parse(calls.at(-1)?.body ?? '{}')).toEqual({ email: 'ada@clinic.example' });
+
+    const resent = await resendStaffInvite(staffId, { fetchImpl: makeFetch(inviteResponse) });
+    expect(resent.inviteExpiresAt).toBe('2027-01-02T10:00:00.000Z');
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/login/resend-invite`);
+    expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
   });
 
   it('does not retry on CSRF failure, clears stale token, notifies session reload listeners, and shows plain message', async () => {

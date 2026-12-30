@@ -136,12 +136,16 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const branchService = createBranchService(db, auditService, hrBranchStaffService, now);
     await app.register(branchRoutesPlugin, { branchService });
 
-    const platformUserService = createPlatformUserService(db, auditService);
+    const platformUserService = createPlatformUserService(db, auditService, {
+      emailService: resolvedEmailService,
+      appOrigin: config.APP_ORIGIN,
+    });
     await app.register(hrModulePlugin, {
       db,
       auditService,
       branchService,
       platformUserService,
+      rateLimiter,
       now,
     });
   }

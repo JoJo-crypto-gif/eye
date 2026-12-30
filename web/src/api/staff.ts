@@ -1,9 +1,12 @@
 import {
   staffListResponseSchema,
+  staffLoginInviteResponseSchema,
   staffSchema,
+  type CreateStaffLoginRequest,
   type CreateStaffRequest,
   type StaffListQuery,
   type StaffListResponse,
+  type StaffLoginInviteResponse,
   type StaffSummary,
   type UpdateStaffRequest,
 } from '@eye-clinic/shared';
@@ -78,6 +81,32 @@ export function updateStaff(
     method: 'PATCH',
     body: input,
     schema: staffSchema,
+    signal: options?.signal,
+    fetchImpl: options?.fetchImpl,
+  });
+}
+
+export function createStaffLogin(
+  staffId: string,
+  input: CreateStaffLoginRequest = {},
+  options?: RequestOpts,
+): Promise<StaffLoginInviteResponse> {
+  return apiRequest(`/staff/${encodeURIComponent(staffId)}/login`, {
+    method: 'POST',
+    body: input,
+    schema: staffLoginInviteResponseSchema,
+    signal: options?.signal,
+    fetchImpl: options?.fetchImpl,
+  });
+}
+
+export function resendStaffInvite(
+  staffId: string,
+  options?: RequestOpts,
+): Promise<StaffLoginInviteResponse> {
+  return apiRequest(`/staff/${encodeURIComponent(staffId)}/login/resend-invite`, {
+    method: 'POST',
+    schema: staffLoginInviteResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
   });

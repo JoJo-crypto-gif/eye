@@ -1,16 +1,24 @@
-import type { BranchSummary, StaffSummary } from '@eye-clinic/shared';
+import {
+  PLATFORM_PERMISSIONS,
+  type AuthMeResponse,
+  type BranchSummary,
+  type StaffSummary,
+} from '@eye-clinic/shared';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createStaff, updateStaff } from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { FloatingField, FloatingSelectField } from '../../components/FloatingField.js';
 import { Spinner } from '../../components/Spinner.js';
+import { ToggleSwitch } from '../../components/ToggleSwitch.js';
 import { isReducedMotionActive, readMotionTokenMs } from '../../styles/motion-utils.js';
+import { hasPermissionForBranch } from '../auth/access.js';
 import { formatAuthError } from '../auth/errors.js';
 
 export type StaffBranchOption = Pick<BranchSummary, 'id' | 'code' | 'name' | 'isActive'>;
 
 export type StaffFormDialogProps = {
   open: boolean;
+  me: AuthMeResponse;
   staff: StaffSummary | null;
   writableBranches: readonly StaffBranchOption[];
   onSaved: (staff: StaffSummary) => void;
@@ -23,6 +31,7 @@ export type StaffFormDialogProps = {
  */
 export function StaffFormDialog({
   open,
+  me,
   staff,
   writableBranches,
   onSaved,
@@ -40,6 +49,8 @@ export function StaffFormDialog({
   const emailId = useId();
   const phoneId = useId();
   const hireDateId = useId();
+  const createLoginLabelId = useId();
+  const createLoginDescId = useId();
 
   const selectableBranches = useMemo(() => {
     const activeWritable = writableBranches.filter((branch) => branch.isActive);
@@ -69,8 +80,21 @@ export function StaffFormDialog({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [hireDate, setHireDate] = useState('');
+  const [createLogin, setCreateLogin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const effectiveBranchId = branchId || staff?.branchId || selectableBranches[0]?.id || '';
+  const canCreateLoginForBranch = Boolean(
+    !isEdit &&
+      effectiveBranchId &&
+      hasPermissionForBranch(me, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, effectiveBranchId),
+  );
+  const canWriteUsersForEditedStaff = Boolean(
+    isEdit &&
+      staff &&
+      hasPermissionForBranch(me, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, staff.branchId),
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -83,9 +107,16 @@ export function StaffFormDialog({
     setEmail(staff?.email ?? '');
     setPhone(staff?.phone ?? '');
     setHireDate(staff?.hireDate ?? '');
+    setCreateLogin(false);
     setError(null);
     setBusy(false);
   }, [open, staff, selectableBranches]);
+
+  useEffect(() => {
+    if (!canCreateLoginForBranch && createLogin) {
+      setCreateLogin(false);
+    }
+  }, [canCreateLoginForBranch, createLogin]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -157,10 +188,15 @@ export function StaffFormDialog({
       setError('Job title is required.');
       return;
     }
+    const shouldCreateLogin = !isEdit && canCreateLoginForBranch && createLogin;
+    if (shouldCreateLogin && normalizedEmail.length === 0) {
+      setError('Work email is required when creating a login.');
+      return;
+    }
 
     setBusy(true);
     try {
-      const payload = {
+      const basePayload = {
         branchId,
         employeeCode: normalizedCode,
         firstName: normalizedFirstName,
@@ -171,7 +207,12 @@ export function StaffFormDialog({
         phone: normalizedPhone.length > 0 ? normalizedPhone : null,
         hireDate: normalizedHireDate.length > 0 ? normalizedHireDate : null,
       };
-      const saved = isEdit ? await updateStaff(staff.id, payload) : await createStaff(payload);
+      const saved = isEdit
+        ? await updateStaff(staff.id, basePayload)
+        : await createStaff({
+            ...basePayload,
+            createLogin: shouldCreateLogin,
+          });
       onSaved(saved);
     } catch (err: unknown) {
       setError(formatAuthError(err, 'Could not save staff record.'));
@@ -207,7 +248,7 @@ export function StaffFormDialog({
             <p className="app-dialog-desc">
               {isEdit
                 ? 'Update staff profile or transfer to another active branch where you hold write access.'
-                : 'Create a staff record without a login. Optional login invites will be added in the next step.'}
+                : 'Create a clinic staff profile. Login invites are optional and off by default.'}
             </p>
           </div>
         </div>
@@ -313,7 +354,7 @@ export function StaffFormDialog({
               id={emailId}
               name="email"
               type="email"
-              label="Work email (optional)"
+              label={!isEdit && createLogin ? 'Work email' : 'Work email (optional)'}
               value={email}
               onChange={(val) => setEmail(val)}
               maxLength={254}
@@ -321,6 +362,16 @@ export function StaffFormDialog({
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
+              required={!isEdit && createLogin}
+              hint={
+                isEdit && staff?.loginStatus.state === 'invited'
+                  ? canWriteUsersForEditedStaff
+                    ? 'Pending invite: changing this email also updates their login email and voids the old invite link.'
+                    : 'Changing this email requires auth.users.write because a login invite is pending.'
+                  : isEdit && staff?.loginStatus.state === 'active'
+                    ? 'Password already set: editing staff email will never change their login email.'
+                    : undefined
+              }
             />
 
             <FloatingField
@@ -343,6 +394,27 @@ export function StaffFormDialog({
             value={hireDate}
             onChange={(val) => setHireDate(val)}
           />
+
+          {!isEdit && canCreateLoginForBranch ? (
+            <div className="toggle-field-card">
+              <div className="toggle-field-text">
+                <span id={createLoginLabelId} className="toggle-field-label">
+                  Create login and send invite email
+                </span>
+                <p id={createLoginDescId} className="field-hint">
+                  Off by default. Sends a single-use 72-hour password setup link to the work email
+                  above. Never attaches to an existing user account.
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={createLogin}
+                onChange={setCreateLogin}
+                ariaLabelledBy={createLoginLabelId}
+                ariaDescribedBy={createLoginDescId}
+                disabled={busy}
+              />
+            </div>
+          ) : null}
 
           <div className="app-dialog-actions">
             <button

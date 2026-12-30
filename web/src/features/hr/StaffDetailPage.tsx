@@ -4,11 +4,13 @@ import {
   type AuthMeResponse,
   type StaffSummary,
 } from '@eye-clinic/shared';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { fetchBranches } from '../../api/branches.js';
-import { fetchStaffById } from '../../api/staff.js';
+import { createStaffLogin, fetchStaffById, resendStaffInvite } from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
+import { FloatingField } from '../../components/FloatingField.js';
 import { PageHeader } from '../../components/PageHeader.js';
+import { Spinner } from '../../components/Spinner.js';
 import { hasAnyPermission, hasPermissionForBranch } from '../auth/access.js';
 import { formatAuthError } from '../auth/errors.js';
 import { StaffFormDialog, type StaffBranchOption } from './StaffFormDialog.js';
@@ -41,6 +43,7 @@ export function StaffDetailPage({
   const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
 
+  const inviteEmailInputId = useId();
   const [record, setRecord] = useState<StaffSummary | null>(initialStaff ?? null);
   const [branches, setBranches] = useState<StaffBranchOption[]>(() =>
     initialBranches ? [...initialBranches] : [],
@@ -49,6 +52,8 @@ export function StaffDetailPage({
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [inviteEmailInput, setInviteEmailInput] = useState('');
+  const [inviteBusy, setInviteBusy] = useState(false);
 
   const loadRecord = useCallback(
     async (signal?: AbortSignal) => {
@@ -134,7 +139,60 @@ export function StaffDetailPage({
     record.isActive &&
     hasPermissionForBranch(me, HR_PERMISSIONS.STAFF_WRITE, record.branchId);
 
+  const canManageLogin =
+    canEditRecord &&
+    record !== null &&
+    hasPermissionForBranch(me, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, record.branchId);
+
   const loginBadge = record ? formatLoginStatusBadge(record.loginStatus.state) : null;
+
+  async function handleCreateLogin(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!record) return;
+    setError(null);
+    setBanner(null);
+
+    const emailToUse = record.email ?? inviteEmailInput.trim().toLowerCase();
+    if (!emailToUse) {
+      setError('Enter a work email address before creating a login.');
+      return;
+    }
+
+    setInviteBusy(true);
+    try {
+      const res = await createStaffLogin(
+        record.id,
+        record.email ? {} : { email: emailToUse },
+      );
+      setRecord(res.staff);
+      setInviteEmailInput('');
+      setBanner(
+        `${res.message} Setup link sent to ${res.staff.loginStatus.loginEmail ?? emailToUse} (valid until ${formatDateTime(res.inviteExpiresAt)}).`,
+      );
+    } catch (err: unknown) {
+      setError(formatAuthError(err, 'Could not create login and send invite.'));
+    } finally {
+      setInviteBusy(false);
+    }
+  }
+
+  async function handleResendInvite() {
+    if (!record) return;
+    setError(null);
+    setBanner(null);
+    setInviteBusy(true);
+    try {
+      const res = await resendStaffInvite(record.id);
+      setRecord(res.staff);
+      setBanner(
+        `${res.message} Sent to ${res.staff.loginStatus.loginEmail ?? 'staff email'} (valid until ${formatDateTime(res.inviteExpiresAt)}).`,
+      );
+    } catch (err: unknown) {
+      setError(formatAuthError(err, 'Could not resend invite email.'));
+    } finally {
+      setInviteBusy(false);
+    }
+  }
 
   return (
     <div className="dashboard-stack">
@@ -266,23 +324,100 @@ export function StaffDetailPage({
                 </div>
               </dl>
 
-              <p className="field-hint" style={{ marginBlockStart: '1rem' }}>
-                {record.isActive
-                  ? 'Staff records and logins are separate. Optional invite emails, role assignments, and staff deactivation will be enabled in the next steps.'
-                  : 'This staff record is inactive and cannot be edited.'}
-              </p>
+              {canManageLogin && record.loginStatus.state === 'none' ? (
+                <form className="login-action-panel" onSubmit={handleCreateLogin}>
+                  {!record.email ? (
+                    <FloatingField
+                      id={inviteEmailInputId}
+                      name="email"
+                      type="email"
+                      label="Work email for invite"
+                      value={inviteEmailInput}
+                      onChange={setInviteEmailInput}
+                      maxLength={254}
+                      autoComplete="email"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      required
+                    />
+                  ) : (
+                    <p className="field-hint">
+                      Creates a new login account for <strong>{record.email}</strong> and emails a
+                      single-use 72-hour password setup link.
+                    </p>
+                  )}
+                  <div className="btn-row">
+                    <button
+                      type="submit"
+                      className="btn btn--primary btn--sm t-press t-focus-ring"
+                      disabled={inviteBusy}
+                      aria-busy={inviteBusy || undefined}
+                    >
+                      {inviteBusy ? (
+                        <>
+                          <Spinner size={14} decorative />
+                          <span>Sending invite…</span>
+                        </>
+                      ) : (
+                        'Create login & send invite'
+                      )}
+                    </button>
+                  </div>
+                </form>
+              ) : canManageLogin && record.loginStatus.state === 'invited' ? (
+                <div className="login-action-panel">
+                  <p className="field-hint">
+                    This staff member has not set a password yet. Resending sends a fresh 72-hour
+                    link and immediately voids any previous unused invite link.
+                  </p>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm t-press t-focus-ring"
+                      onClick={() => void handleResendInvite()}
+                      disabled={inviteBusy}
+                      aria-busy={inviteBusy || undefined}
+                    >
+                      {inviteBusy ? (
+                        <>
+                          <Spinner size={14} decorative />
+                          <span>Resending…</span>
+                        </>
+                      ) : (
+                        'Resend invite'
+                      )}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="field-hint" style={{ marginBlockStart: '1rem' }}>
+                  {record.isActive
+                    ? record.loginStatus.state === 'active'
+                      ? 'Password is set. Role assignments and staff deactivation will be enabled in the next steps.'
+                      : 'Staff records and logins are separate. Creating logins requires user-write permission at this branch.'
+                    : 'This staff record is inactive and cannot be edited or invited.'}
+                </p>
+              )}
             </section>
           </div>
 
           {canEditRecord ? (
             <StaffFormDialog
               open={editOpen}
+              me={me}
               staff={record}
               writableBranches={writableBranches}
               onSaved={(saved) => {
+                const invitedEmailChanged =
+                  record.loginStatus.state === 'invited' && saved.email !== record.email;
                 setEditOpen(false);
                 setRecord(saved);
-                setBanner(`Updated staff record for ${saved.firstName} ${saved.lastName}.`);
+                setBanner(
+                  invitedEmailChanged
+                    ? `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. The previous invite link was voided — click Resend invite to email a fresh link.`
+                    : `Updated staff record for ${saved.firstName} ${saved.lastName}.`,
+                );
               }}
               onCancel={() => setEditOpen(false)}
             />

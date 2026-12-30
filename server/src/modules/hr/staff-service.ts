@@ -2,9 +2,12 @@ import {
   buildPaginationMeta,
   getPaginationOffset,
   HR_PERMISSIONS,
+  PLATFORM_PERMISSIONS,
+  type CreateStaffLoginRequest,
   type CreateStaffRequest,
   type StaffListQuery,
   type StaffListResponse,
+  type StaffLoginInviteResponse,
   type StaffLoginStatus,
   type StaffSummary,
   type UpdateStaffRequest,
@@ -14,9 +17,12 @@ import type { AuditService } from '../../platform/audit/index.js';
 import {
   getAuthorizedBranchScope,
   hasPermission,
+  RATE_LIMIT_POLICIES,
   type AuthenticatedPrincipal,
+  type CreateInvitedUserResult,
   type PlatformUserLoginStatus,
   type PlatformUserService,
+  type RateLimiter,
 } from '../../platform/auth/index.js';
 import type { BranchLookupInfo, BranchService } from '../../platform/branches/index.js';
 import type { PlatformDb } from '../../platform/db/index.js';
@@ -43,6 +49,17 @@ export interface StaffService {
     input: UpdateStaffRequest,
     meta?: StaffRequestMeta,
   ): Promise<StaffSummary>;
+  createStaffLogin(
+    principal: AuthenticatedPrincipal,
+    staffId: string,
+    input?: CreateStaffLoginRequest,
+    meta?: StaffRequestMeta,
+  ): Promise<StaffLoginInviteResponse>;
+  resendStaffInvite(
+    principal: AuthenticatedPrincipal,
+    staffId: string,
+    meta?: StaffRequestMeta,
+  ): Promise<StaffLoginInviteResponse>;
 }
 
 function escapeLikePattern(value: string): string {
@@ -137,11 +154,12 @@ export type CreateStaffServiceDeps = {
   auditService: AuditService;
   branchService: BranchService;
   platformUserService: PlatformUserService;
+  rateLimiter: RateLimiter;
   now?: () => Date;
 };
 
 export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
-  const { db, auditService, branchService, platformUserService } = deps;
+  const { db, auditService, branchService, platformUserService, rateLimiter } = deps;
   const now = deps.now ?? (() => new Date());
 
   async function hydrateStaffRows(rows: StaffRow[]): Promise<StaffSummary[]> {
@@ -253,12 +271,21 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         throw AppError.forbidden();
       }
 
+      const wantsLogin = input.createLogin === true;
+      if (wantsLogin && !hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, input.branchId)) {
+        throw AppError.forbidden('Creating a staff login requires auth.users.write permission');
+      }
+
       const normalizedEmployeeCode = input.employeeCode.trim().toUpperCase();
       const normalizedEmail = input.email ? input.email.trim().toLowerCase() : null;
+      if (wantsLogin && !normalizedEmail) {
+        throw AppError.validation('Work email is required when creating a login');
+      }
+
       const currentTime = now();
 
       try {
-        const { created, branch } = await db.transaction(async (tx) => {
+        const { created, branch, invited } = await db.transaction(async (tx) => {
           // Acquire FOR SHARE on the home branch inside the same transaction so
           // concurrent branch deactivation (FOR UPDATE) cannot race with staff creation.
           const activeBranch = await branchService.assertBranchActive(input.branchId, tx, {
@@ -289,16 +316,48 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
             throw new Error('Failed to create staff record');
           }
 
+          let finalStaff = inserted;
+          let invitedResult: CreateInvitedUserResult | null = null;
+
+          if (wantsLogin) {
+            invitedResult = await platformUserService.createInvitedUser(
+              {
+                email: normalizedEmail!,
+                actorUserId: principal.userId,
+                branchId: activeBranch.id,
+                staffId: inserted.id,
+                now: currentTime,
+                meta,
+              },
+              tx,
+            );
+
+            const [linked] = await tx
+              .update(staff)
+              .set({
+                userId: invitedResult.user.userId,
+                updatedAt: currentTime,
+              })
+              .where(eq(staff.id, inserted.id))
+              .returning();
+
+            if (!linked) {
+              throw new Error('Failed to link invited login to staff record');
+            }
+            finalStaff = linked;
+          }
+
           await auditService.record(
             {
               actorUserId: principal.userId,
-              branchId: inserted.branchId,
+              branchId: finalStaff.branchId,
               action: 'hr.staff.created',
               targetType: 'staff',
-              targetId: inserted.id,
+              targetId: finalStaff.id,
               outcome: 'success',
               metadata: {
-                after: toStaffAuditSnapshot(inserted),
+                after: toStaffAuditSnapshot(finalStaff),
+                loginCreated: wantsLogin,
               },
               ipAddress: meta?.ipAddress ?? null,
               userAgent: meta?.userAgent ?? null,
@@ -307,8 +366,17 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
             tx,
           );
 
-          return { created: inserted, branch: activeBranch };
+          return { created: finalStaff, branch: activeBranch, invited: invitedResult };
         });
+
+        if (invited) {
+          await platformUserService.sendInviteEmail({
+            to: invited.user.email,
+            staffName: `${created.firstName} ${created.lastName}`,
+            rawToken: invited.rawInviteToken,
+            expiresAt: invited.inviteExpiresAt,
+          });
+        }
 
         const branchMap = new Map<string, BranchLookupInfo>([
           [
@@ -321,7 +389,10 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
             },
           ],
         ]);
-        return toStaffSummary(created, branchMap, new Map());
+        const loginMap = new Map<string, PlatformUserLoginStatus>(
+          invited ? [[invited.user.userId, invited.user]] : [],
+        );
+        return toStaffSummary(created, branchMap, loginMap);
       } catch (error) {
         const constraint = extractPgUniqueConstraint(error);
         if (constraint !== null) {
@@ -388,6 +459,35 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
             await branchService.assertBranchActive(nextBranchId, tx, { forShare: true });
           }
 
+          // Invited-user email edit rule:
+          // - If linked user has password_hash IS NULL, changing staff email requires auth.users.write,
+          //   updates users.email (409 on collision), and voids old set_password tokens.
+          // - Once password_hash IS NOT NULL, editing staff.email NEVER changes users.email.
+          const emailChanged = nextEmail !== undefined && nextEmail !== existing.email;
+          let invitedUserEmailSynced = false;
+
+          if (emailChanged && existing.userId !== null) {
+            const canWriteUsers =
+              hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, existing.branchId) &&
+              (!isBranchTransfer ||
+                hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, nextBranchId));
+
+            const syncResult = await platformUserService.syncInvitedUserEmailIfUnactivated(
+              {
+                userId: existing.userId,
+                nextEmail: nextEmail ?? null,
+                canWriteUsers,
+                actorUserId: principal.userId,
+                branchId: nextBranchId,
+                staffId: existing.id,
+                now: currentTime,
+                meta,
+              },
+              tx,
+            );
+            invitedUserEmailSynced = syncResult.synced;
+          }
+
           const [saved] = await tx
             .update(staff)
             .set({
@@ -423,6 +523,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
                 before: toStaffAuditSnapshot(existing),
                 after: toStaffAuditSnapshot(saved),
                 transferred: isBranchTransfer,
+                invitedUserEmailSynced,
                 ...(isBranchTransfer
                   ? { fromBranchId: existing.branchId, toBranchId: saved.branchId }
                   : {}),
@@ -454,6 +555,233 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         }
         throw error;
       }
+    },
+
+    async createStaffLogin(principal, staffId, input = {}, meta) {
+      if (
+        !hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, 'any') ||
+        !hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, 'any')
+      ) {
+        throw AppError.forbidden();
+      }
+
+      const providedEmail = input.email ? input.email.trim().toLowerCase() : null;
+      const currentTime = now();
+
+      try {
+        const { updated, invited } = await db.transaction(async (tx) => {
+          const [existing] = await tx
+            .select()
+            .from(staff)
+            .where(eq(staff.id, staffId))
+            .for('update');
+
+          if (!existing) {
+            throw AppError.notFound('Staff member not found');
+          }
+
+          if (
+            !hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, existing.branchId) ||
+            !hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, existing.branchId)
+          ) {
+            throw AppError.forbidden();
+          }
+
+          if (!existing.isActive) {
+            throw AppError.conflict('Cannot create a login for a deactivated staff member');
+          }
+
+          if (existing.userId !== null) {
+            throw AppError.conflict('This staff member already has a login account');
+          }
+
+          // Acquire FOR SHARE on home branch so login creation cannot run on an inactive branch.
+          await branchService.assertBranchActive(existing.branchId, tx, { forShare: true });
+
+          const effectiveEmail = providedEmail ?? existing.email;
+          if (!effectiveEmail) {
+            throw AppError.validation('A work email address is required to create a login');
+          }
+
+          const invitedResult = await platformUserService.createInvitedUser(
+            {
+              email: effectiveEmail,
+              actorUserId: principal.userId,
+              branchId: existing.branchId,
+              staffId: existing.id,
+              now: currentTime,
+              meta,
+            },
+            tx,
+          );
+
+          const [saved] = await tx
+            .update(staff)
+            .set({
+              userId: invitedResult.user.userId,
+              email: existing.email ?? effectiveEmail,
+              updatedAt: currentTime,
+            })
+            .where(eq(staff.id, existing.id))
+            .returning();
+
+          if (!saved) {
+            throw new Error('Failed to link login to staff record');
+          }
+
+          await auditService.record(
+            {
+              actorUserId: principal.userId,
+              branchId: saved.branchId,
+              action: 'hr.staff.login_created',
+              targetType: 'staff',
+              targetId: saved.id,
+              outcome: 'success',
+              metadata: {
+                userId: invitedResult.user.userId,
+                loginEmail: invitedResult.user.email,
+                inviteExpiresAt: invitedResult.inviteExpiresAt.toISOString(),
+              },
+              ipAddress: meta?.ipAddress ?? null,
+              userAgent: meta?.userAgent ?? null,
+              requestId: meta?.requestId ?? null,
+            },
+            tx,
+          );
+
+          return { updated: saved, invited: invitedResult };
+        });
+
+        await platformUserService.sendInviteEmail({
+          to: invited.user.email,
+          staffName: `${updated.firstName} ${updated.lastName}`,
+          rawToken: invited.rawInviteToken,
+          expiresAt: invited.inviteExpiresAt,
+        });
+
+        const [summary] = await hydrateStaffRows([updated]);
+        if (!summary) {
+          throw new Error('Failed to hydrate staff summary');
+        }
+        return {
+          staff: summary,
+          inviteExpiresAt: invited.inviteExpiresAt.toISOString(),
+          message: 'Login created and 72-hour invite email sent.',
+        };
+      } catch (error) {
+        const constraint = extractPgUniqueConstraint(error);
+        if (constraint !== null && constraint.includes('email')) {
+          throw AppError.conflict('A staff record with that email address already exists');
+        }
+        throw error;
+      }
+    },
+
+    async resendStaffInvite(principal, staffId, meta) {
+      if (
+        !hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, 'any') ||
+        !hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, 'any')
+      ) {
+        throw AppError.forbidden();
+      }
+
+      const [preflight] = await db.select().from(staff).where(eq(staff.id, staffId)).limit(1);
+      if (!preflight) {
+        throw AppError.notFound('Staff member not found');
+      }
+
+      if (
+        !hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, preflight.branchId) ||
+        !hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, preflight.branchId)
+      ) {
+        throw AppError.forbidden();
+      }
+
+      if (!preflight.isActive) {
+        throw AppError.conflict('Cannot resend an invite for a deactivated staff member');
+      }
+      if (!preflight.userId) {
+        throw AppError.conflict('This staff member does not have a login account');
+      }
+
+      const statusMap = await platformUserService.getLoginStatusesByUserIds([preflight.userId]);
+      const loginStatus = statusMap.get(preflight.userId);
+      if (!loginStatus) {
+        throw AppError.notFound('Linked login account not found');
+      }
+      if (!loginStatus.isActive) {
+        throw AppError.conflict('Cannot resend invite for a disabled login account');
+      }
+      if (loginStatus.hasPassword) {
+        throw AppError.conflict(
+          'This user has already set a password. Ask them to use password reset instead.',
+        );
+      }
+
+      const currentTime = now();
+      await rateLimiter.consume(
+        RATE_LIMIT_POLICIES.inviteResend,
+        { ip: meta?.ipAddress ?? 'unknown', accountKey: preflight.userId },
+        currentTime,
+      );
+
+      const { updated, resent } = await db.transaction(async (tx) => {
+        const [locked] = await tx
+          .select()
+          .from(staff)
+          .where(eq(staff.id, staffId))
+          .for('update');
+
+        if (!locked) {
+          throw AppError.notFound('Staff member not found');
+        }
+        if (
+          !hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, locked.branchId) ||
+          !hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, locked.branchId)
+        ) {
+          throw AppError.forbidden();
+        }
+        if (!locked.isActive) {
+          throw AppError.conflict('Cannot resend an invite for a deactivated staff member');
+        }
+        if (!locked.userId) {
+          throw AppError.conflict('This staff member does not have a login account');
+        }
+
+        await branchService.assertBranchActive(locked.branchId, tx, { forShare: true });
+
+        const resentResult = await platformUserService.resendUserInvite(
+          {
+            userId: locked.userId,
+            actorUserId: principal.userId,
+            branchId: locked.branchId,
+            staffId: locked.id,
+            now: currentTime,
+            meta,
+          },
+          tx,
+        );
+
+        return { updated: locked, resent: resentResult };
+      });
+
+      await platformUserService.sendInviteEmail({
+        to: resent.user.email,
+        staffName: `${updated.firstName} ${updated.lastName}`,
+        rawToken: resent.rawInviteToken,
+        expiresAt: resent.inviteExpiresAt,
+        isResend: true,
+      });
+
+      const [summary] = await hydrateStaffRows([updated]);
+      if (!summary) {
+        throw new Error('Failed to hydrate staff summary');
+      }
+      return {
+        staff: summary,
+        inviteExpiresAt: resent.inviteExpiresAt.toISOString(),
+        message: 'A fresh 72-hour invite email was sent and any previous link was voided.',
+      };
     },
   };
 }

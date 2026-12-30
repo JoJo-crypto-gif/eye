@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { AuditService } from '../../platform/audit/index.js';
-import type { PlatformUserService } from '../../platform/auth/index.js';
+import type { PlatformUserService, RateLimiter } from '../../platform/auth/index.js';
 import type { BranchService } from '../../platform/branches/index.js';
 import type { PlatformDb } from '../../platform/db/index.js';
 import { hrRoutesPlugin } from './routes.js';
@@ -19,6 +19,7 @@ export type HrModuleOptions = {
   auditService: AuditService;
   branchService: BranchService;
   platformUserService: PlatformUserService;
+  rateLimiter: RateLimiter;
   now?: () => Date;
 };
 
@@ -31,6 +32,7 @@ export const hrModulePlugin: FastifyPluginAsync<HrModuleOptions> = async (app, o
     auditService: options.auditService,
     branchService: options.branchService,
     platformUserService: options.platformUserService,
+    rateLimiter: options.rateLimiter,
     now: options.now,
   });
 
