@@ -154,6 +154,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       branchService,
       platformUserService,
       rateLimiter,
+      reauthWindowMs: config.REAUTH_WINDOW_MS,
       now,
     });
   }

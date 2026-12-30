@@ -2,8 +2,14 @@ import {
   createStaffLoginRequestSchema,
   createStaffRequestSchema,
   createStaffResponseSchema,
+  deactivateStaffRequestSchema,
+  deactivateStaffResponseSchema,
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
+  reactivateStaffRequestSchema,
+  reactivateStaffResponseSchema,
+  resetStaffLoginRequestSchema,
+  resetStaffLoginResponseSchema,
   staffListQuerySchema,
   staffListResponseSchema,
   staffLoginInviteResponseSchema,
@@ -13,7 +19,11 @@ import {
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { requirePermission } from '../../platform/auth/guards.js';
+import {
+  requireFreshReauthentication,
+  requireGlobalAdmin,
+  requirePermission,
+} from '../../platform/auth/guards.js';
 import type { StaffService } from './staff-service.js';
 
 const staffIdParamsSchema = z.object({
@@ -26,10 +36,12 @@ function getUserAgent(header: string | string[] | undefined): string | null {
 
 export type HrRoutesOptions = {
   staffService: StaffService;
+  reauthWindowMs: number;
+  now?: () => Date;
 };
 
 export const hrRoutesPlugin: FastifyPluginAsync<HrRoutesOptions> = async (app, options) => {
-  const { staffService } = options;
+  const { staffService, reauthWindowMs, now } = options;
   const typedApp = app.withTypeProvider<ZodTypeProvider>();
 
   typedApp.get(
@@ -165,6 +177,87 @@ export const hrRoutesPlugin: FastifyPluginAsync<HrRoutesOptions> = async (app, o
       const result = await staffService.resendStaffInvite(
         request.principal!,
         request.params.staffId,
+        {
+          ipAddress: request.ip,
+          userAgent: getUserAgent(request.headers['user-agent']),
+          requestId: request.id,
+        },
+      );
+      return reply.status(200).send(result);
+    },
+  );
+
+  typedApp.post(
+    '/api/v1/staff/:staffId/deactivate',
+    {
+      preHandler: requirePermission(HR_PERMISSIONS.STAFF_DEACTIVATE, 'any'),
+      schema: {
+        params: staffIdParamsSchema,
+        body: deactivateStaffRequestSchema.optional(),
+        response: {
+          200: deactivateStaffResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const result = await staffService.deactivateStaff(
+        request.principal!,
+        request.params.staffId,
+        request.body ?? {},
+        {
+          ipAddress: request.ip,
+          userAgent: getUserAgent(request.headers['user-agent']),
+          requestId: request.id,
+        },
+      );
+      return reply.status(200).send(result);
+    },
+  );
+
+  typedApp.post(
+    '/api/v1/staff/:staffId/reactivate',
+    {
+      preHandler: requireGlobalAdmin,
+      schema: {
+        params: staffIdParamsSchema,
+        body: reactivateStaffRequestSchema.optional(),
+        response: {
+          200: reactivateStaffResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const result = await staffService.reactivateStaff(
+        request.principal!,
+        request.params.staffId,
+        request.body ?? {},
+        {
+          ipAddress: request.ip,
+          userAgent: getUserAgent(request.headers['user-agent']),
+          requestId: request.id,
+        },
+      );
+      return reply.status(200).send(result);
+    },
+  );
+
+  typedApp.post(
+    '/api/v1/staff/:staffId/login/reset',
+    {
+      preHandler: [requireGlobalAdmin, requireFreshReauthentication(reauthWindowMs, now)],
+      schema: {
+        params: staffIdParamsSchema,
+        body: resetStaffLoginRequestSchema,
+        response: {
+          200: resetStaffLoginResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const result = await staffService.resetStaffLogin(
+        request.principal!,
+        request.params.staffId,
+        request.body,
         {
           ipAddress: request.ip,
           userAgent: getUserAgent(request.headers['user-agent']),

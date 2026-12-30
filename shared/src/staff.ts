@@ -200,3 +200,58 @@ export const updateStaffRequestSchema = z
     { message: 'At least one field must be provided to update a staff record' },
   );
 export type UpdateStaffRequest = z.infer<typeof updateStaffRequestSchema>;
+
+export const deactivateStaffRequestSchema = z
+  .object({
+    reason: optionalTrimmedText(500),
+  })
+  .default({});
+export type DeactivateStaffRequest = z.output<typeof deactivateStaffRequestSchema>;
+
+export const deactivateStaffResponseSchema = z.object({
+  staff: staffSchema,
+  disabledLogin: z.boolean(),
+  deletedSessions: z.number().int().min(0),
+  voidedAuthLinks: z.number().int().min(0),
+  deletedChallenges: z.number().int().min(0),
+  message: z.string(),
+});
+export type DeactivateStaffResponse = z.infer<typeof deactivateStaffResponseSchema>;
+
+export const reactivateStaffRequestSchema = z
+  .object({
+    reason: optionalTrimmedText(500),
+  })
+  .default({});
+export type ReactivateStaffRequest = z.output<typeof reactivateStaffRequestSchema>;
+
+export const reactivateStaffResponseSchema = z.object({
+  staff: staffSchema,
+  reactivatedLogin: z.boolean(),
+  removedRoleCount: z.number().int().min(0),
+  message: z.string(),
+});
+export type ReactivateStaffResponse = z.infer<typeof reactivateStaffResponseSchema>;
+
+export const resetStaffLoginRequestSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid email address').max(254),
+  reason: optionalTrimmedText(500),
+});
+export type ResetStaffLoginRequest = z.output<typeof resetStaffLoginRequestSchema>;
+
+export const resetStaffLoginResponseSchema = z.object({
+  staff: staffSchema,
+  previousEmail: z.string().email(),
+  newEmail: z.string().email(),
+  removedTotp: z.boolean(),
+  removedPasskeyCount: z.number().int().min(0),
+  removedRecoveryCodeCount: z.number().int().min(0),
+  deletedSessions: z.number().int().min(0),
+  voidedAuthLinks: z.number().int().min(0),
+  deletedChallenges: z.number().int().min(0),
+  inviteExpiresAt: z.iso.datetime(),
+  inviteEmailSent: z.boolean(),
+  warning: z.string().nullable(),
+  message: z.string(),
+});
+export type ResetStaffLoginResponse = z.infer<typeof resetStaffLoginResponseSchema>;

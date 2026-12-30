@@ -23,9 +23,12 @@ import {
 import {
   createStaff,
   createStaffLogin,
+  deactivateStaff,
   fetchStaffById,
   fetchStaffList,
+  reactivateStaff,
   resendStaffInvite,
+  resetStaffLogin,
   updateStaff,
 } from './staff.js';
 import {
@@ -490,6 +493,68 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
     expect(resent.warning).toContain('Resend');
     expect(calls.at(-1)?.method).toBe('POST');
     expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/login/resend-invite`);
+    expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
+
+    const deactRes = await deactivateStaff(
+      staffId,
+      { reason: 'Offboarding' },
+      {
+        fetchImpl: makeFetch({
+          staff: { ...invitedStaff, isActive: false, deactivatedAt: '2026-12-30T10:00:00.000Z' },
+          disabledLogin: true,
+          deletedSessions: 2,
+          voidedAuthLinks: 1,
+          deletedChallenges: 0,
+          message: 'Deactivated.',
+        }),
+      },
+    );
+    expect(deactRes.disabledLogin).toBe(true);
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/deactivate`);
+    expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
+
+    const reactRes = await reactivateStaff(
+      staffId,
+      { reason: 'Returned' },
+      {
+        fetchImpl: makeFetch({
+          staff: invitedStaff,
+          reactivatedLogin: true,
+          removedRoleCount: 2,
+          message: 'Reactivated.',
+        }),
+      },
+    );
+    expect(reactRes.removedRoleCount).toBe(2);
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/reactivate`);
+    expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
+
+    const resetRes = await resetStaffLogin(
+      staffId,
+      { email: 'right@clinic.example', reason: 'Wrong recipient' },
+      {
+        fetchImpl: makeFetch({
+          staff: { ...invitedStaff, email: 'right@clinic.example' },
+          previousEmail: 'ada@clinic.example',
+          newEmail: 'right@clinic.example',
+          removedTotp: true,
+          removedPasskeyCount: 1,
+          removedRecoveryCodeCount: 10,
+          deletedSessions: 1,
+          voidedAuthLinks: 2,
+          deletedChallenges: 1,
+          inviteExpiresAt: '2027-01-02T10:00:00.000Z',
+          inviteEmailSent: true,
+          warning: null,
+          message: 'Login reset.',
+        }),
+      },
+    );
+    expect(resetRes.newEmail).toBe('right@clinic.example');
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/login/reset`);
     expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
   });
 

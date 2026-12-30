@@ -207,13 +207,17 @@ export function StaffPage({
   }
 
   async function handleSaved(saved: CreateStaffResponse) {
+    const previousBranchId = editingStaff?.branchId ?? null;
     const wasEdit = editingStaff !== null;
     setDialogOpen(false);
     setEditingStaff(null);
     if (wasEdit) {
+      const transferred = previousBranchId !== null && saved.branchId !== previousBranchId;
       setBanner({
         kind: 'success',
-        text: `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
+        text: transferred
+          ? `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and moved home branch to ${saved.branchName}. Role assignments do not move automatically — review their branch roles if needed.`
+          : `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
       });
     } else if (saved.inviteEmailSent === false) {
       setBanner({
