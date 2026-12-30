@@ -1,0 +1,2 @@
+CREATE INDEX "audit_logs_from_branch_idx" ON "audit_logs" USING btree (("metadata" ->> 'fromBranchId')) WHERE ("audit_logs"."metadata" ->> 'fromBranchId') IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "audit_logs_to_branch_idx" ON "audit_logs" USING btree (("metadata" ->> 'toBranchId')) WHERE ("audit_logs"."metadata" ->> 'toBranchId') IS NOT NULL;

@@ -64,6 +64,13 @@
       "when": 1798620446052,
       "tag": "0008_sessions_mfa_verified_at",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798634144101,
+      "tag": "0009_audit_logs_transfer_branch_idx",
+      "breakpoints": true
     }
   ]
 }

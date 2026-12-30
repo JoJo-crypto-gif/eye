@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   ALL_PERMISSIONS,
   apiErrorEnvelopeSchema,
+  auditLogQuerySchema,
   buildPaginationMeta,
   getPaginationOffset,
   healthResponseSchema,
@@ -10,6 +11,7 @@ import {
   knownPermissionSchema,
   paginatedResponseSchema,
   paginationQuerySchema,
+  parseAuditDateBound,
   PERMISSION_CATALOG,
   permissionSchema,
   PLATFORM_PERMISSIONS,
@@ -105,5 +107,37 @@ describe('@eye-clinic/shared', () => {
     for (const perm of [...branchManager.permissions, ...staff.permissions]) {
       expect(hr.permissions).toContain(perm);
     }
+  });
+
+  it('parses auditLogQuerySchema strictly for globalOnly and whole-day to dates', () => {
+    expect(auditLogQuerySchema.parse({ globalOnly: 'true' }).globalOnly).toBe(true);
+    expect(auditLogQuerySchema.parse({ globalOnly: 'false' }).globalOnly).toBe(false);
+    expect(auditLogQuerySchema.parse({ globalOnly: ' FALSE ' }).globalOnly).toBe(false);
+    expect(auditLogQuerySchema.parse({ globalOnly: '' }).globalOnly).toBeUndefined();
+    expect(auditLogQuerySchema.safeParse({ globalOnly: 'yes' }).success).toBe(false);
+    expect(auditLogQuerySchema.safeParse({ globalOnly: '1' }).success).toBe(false);
+    expect(auditLogQuerySchema.safeParse({ globalOnly: '0' }).success).toBe(false);
+
+    // Whole-day `to` date converts to `< nextDay 00:00:00.000Z` (including month/year rollover)
+    const toEndOfYear = parseAuditDateBound('2026-12-31', 'to');
+    expect(toEndOfYear.mode).toBe('lt');
+    expect(toEndOfYear.date.toISOString()).toBe('2027-01-01T00:00:00.000Z');
+
+    // Same-day range is valid; inverted range is rejected
+    expect(
+      auditLogQuerySchema.safeParse({ from: '2026-06-15', to: '2026-06-15' }).success,
+    ).toBe(true);
+    expect(
+      auditLogQuerySchema.safeParse({ from: '2026-06-16', to: '2026-06-15' }).success,
+    ).toBe(false);
+
+    // Combining globalOnly=true with branchId is rejected, while globalOnly=false + branchId is allowed
+    const branchId = '01950000-0000-7000-8000-000000000101';
+    expect(
+      auditLogQuerySchema.safeParse({ globalOnly: 'true', branchId }).success,
+    ).toBe(false);
+    expect(
+      auditLogQuerySchema.safeParse({ globalOnly: 'false', branchId }).success,
+    ).toBe(true);
   });
 });

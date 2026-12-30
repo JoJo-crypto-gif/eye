@@ -72,6 +72,8 @@
 ### Audit & Privileges
 - Every change is audited. Role changes record permissions before and after.
 - Reading the audit log requires `audit.logs.read` and is filtered by branch; entries with `branch_id IS NULL` are strictly global Admin only.
+- `ipAddress` and `userAgent` are returned to global Admins only (`null` for all non-Admins).
+- If a non-Admin sees a staff branch transfer only because they hold `audit.logs.read` on the source branch (and not the destination branch), return only `staffName`, `fromBranchId`, and `toBranchId` in `metadata` with no `before`/`after` snapshot.
 - Any new tables receive explicit `eye_clinic_app` grants in their migration.
 
 ---
@@ -103,11 +105,12 @@
 
 ## 3. Migrations Across Phase 3
 
-All core tables already exist with UUIDv7 keys, indexes, and `eye_clinic_app` grants. Three reviewed migrations are added (never editing `0000`–`0005`):
+All core tables already exist with UUIDv7 keys, indexes, and `eye_clinic_app` grants. Four reviewed migrations are added (never editing `0000`–`0005`):
 
 1. **`0006_seed_starting_roles.sql`** *(Step 1 — custom Drizzle migration)*: Idempotently seeds `admin`, `hr`, `branch_manager`, `staff` and their `role_permissions` with `ON CONFLICT DO NOTHING` (safe on both fresh and pre-bootstrapped databases).
 2. **`0007`** *(Step 2 — `drizzle-kit generate`)*: Adds nullable `address text` and `phone text` columns to `branches`.
 3. **`0008`** *(Step 5 — `drizzle-kit generate`)*: Adds nullable `mfa_verified_at timestamptz` column and `(user_id, mfa_verified_at)` index to `sessions`.
+4. **`0009_audit_logs_transfer_branch_idx.sql`** *(Step 7 — `drizzle-kit generate`)*: Adds partial btree expression indexes `audit_logs_from_branch_idx` on `((metadata ->> 'fromBranchId')) WHERE ((metadata ->> 'fromBranchId') IS NOT NULL)` and `audit_logs_to_branch_idx` on `((metadata ->> 'toBranchId')) WHERE ((metadata ->> 'toBranchId') IS NOT NULL)`.
 
 ---
 
@@ -156,7 +159,7 @@ All core tables already exist with UUIDv7 keys, indexes, and `eye_clinic_app` gr
   - `PATCH /api/v1/roles/:roleId` (global Admin only; on `admin` role allows changing `requireMfa` **only** and refuses other edits `403`; switching `require_mfa` `false → true` deletes affected `mfa_verified_at IS NULL` sessions; audited with before/after permissions & `terminatedSessions`)
   - `DELETE /api/v1/roles/:roleId` (global Admin only; refuses `admin` `403` and assigned roles `409`; audited)
   - `GET /api/v1/users/:userId/roles` (Admin sees all; non-Admin sees **only** assignments for branches where caller holds `auth.users.read`)
-  - `POST /api/v1/users/:userId/roles` (`RoleAssignmentService` using `assertCanAssignRole`; refuses inactive branch `409`; non-Admin may assign only to active staff whose home branch is one where caller holds `auth.roles.manage`; assigning a `require_mfa = true` role deletes target user's `mfa_verified_at IS NULL` sessions; audited with before/after permissions)
+  - `POST /api/v1/users/:userId/roles` (`RoleAssignmentService` using `assertCanAssignRole`; refuses inactive branch `409`; non-Admin may assign only to active staff whose home branch is one where caller holds `auth.roles.manage`; locks target `users` row `FOR UPDATE`; fail-closed `expectedLoginEmail` check when target user has `password_hash IS NULL` — refuses `409` if missing or no longer matching `users.email`; assigning a `require_mfa = true` role deletes target user's `mfa_verified_at IS NULL` sessions; audited with before/after permissions)
   - `DELETE /api/v1/users/:userId/roles/:assignmentId` (`RoleAssignmentService` using `assertCanRevokeRole`; locks `admin` role row `FOR UPDATE` so last active global Admin cannot be revoked `409`; audited with before/after permissions)
 - **Frontend:** `web/src/features/roles/` Roles screen (checkbox permission picker, Transitions.dev `require_mfa` toggle, `admin` locked except `require_mfa`) + Role Assignment panel on Staff detail.
 - **Tests:** Every session-creation path's `mfa_verified_at` (including `password/change` copying verbatim and never fabricating a timestamp); session resolver rejecting `'verified'` + `mfa_verified_at IS NULL` when user holds a `require_mfa` role; both `require_mfa` triggers (assigning role + toggling switch); Admin role `require_mfa`-only edit vs locked fields/delete; HR cannot CRUD roles (`403`), cannot assign/revoke `hr` (`auth.roles.manage`), cannot assign to staff whose home branch is outside caller's `auth.roles.manage` scope, cannot assign at inactive branch (`409`); non-Admin role list filters to caller's branches only; concurrent revoke + disable last-Admin lock test; before/after audit metadata.
@@ -169,11 +172,16 @@ All core tables already exist with UUIDv7 keys, indexes, and `eye_clinic_app` gr
 - **Tests:** Deactivation without/with login (atomic disable + sessions + tokens voided); self-deactivation `403`; HR refused (`403`) deactivating another HR Manager, cross-branch role holder, all-branches role holder, or Admin; last active Admin `409`; Admin-only reactivation clears all old `user_roles`, refuses non-Admin (`403`) and inactive branch (`409`), and writes audit entry.
 
 ### Step 7: Read-Only, Paginated Audit Log
-- **API (`server/src/platform/audit/routes.ts`):**
-  - `GET /api/v1/audit-logs` (`audit.logs.read`, paginated max 100, filters: `branchId`, `globalOnly`, `action`, `outcome`, `targetType`, `actorUserId`, `from`, `to`). Non-Admin gets `403` for unauthorized `branchId` or `globalOnly=true`, and default results strictly exclude `branch_id IS NULL` (even for non-Admin with all-branches `audit.logs.read`). Single joined query (no N+1).
-  - **Branch transfer visibility:** A staff branch transfer must appear in **both** the source branch's and the destination branch's audit logs (matching `audit_logs.branch_id` as well as transfer source/destination branch references in `metadata` — `fromBranchId` / `toBranchId` — while staying hidden from unrelated third branches).
-- **Frontend:** `web/src/features/audit/` read-only table, filters, metadata viewer, pagination.
-- **Tests:** Wrong role (`branch_manager`, `staff`) refused `403`; branch isolation; branch transfers visible in both source and destination branch audit logs (and not in an unrelated third branch); global entries strictly Admin-only; pagination & filter tests.
+- **Migration:** `0009_audit_logs_transfer_branch_idx.sql` — partial btree expression indexes using `(metadata ->> 'fromBranchId') IS NOT NULL` and `(metadata ->> 'toBranchId') IS NOT NULL` (never `metadata ? 'key'`).
+- **API (`server/src/platform/audit/query-service.ts` & `routes.ts`):**
+  - `GET /api/v1/audit-logs` (`audit.logs.read`, paginated max 100, `Cache-Control: no-store`, filters: `branchId`, `globalOnly`, `action`, `outcome`, `targetType`, `actorUserId`, `from`, `to`).
+  - `globalOnly` is parsed strictly as `"true"` / `"false"` (invalid strings return `400`; `"false"` never coerces to `true`; `globalOnly=true` cannot combine with `branchId`).
+  - A `to` calendar date (`YYYY-MM-DD`) includes that entire day (`created_at < nextDay 00:00:00.000Z`).
+  - Non-Admin gets `403` for unauthorized `branchId` or `globalOnly=true`, and default results strictly exclude `branch_id IS NULL` (even for non-Admin with all-branches `audit.logs.read`). Single joined query plus at most one batched branch lookup for transfer references (no N+1).
+  - **Branch transfer visibility & source-branch redaction:** A staff branch transfer appears in **both** the source branch's and the destination branch's audit logs (matching `audit_logs.branch_id` as well as `(metadata ->> 'fromBranchId')` and `(metadata ->> 'toBranchId')`, while staying hidden from unrelated third branches). If a non-Admin sees a transfer **only** because they hold `audit.logs.read` on the source branch (and not the destination branch), `metadata` is redacted to `{ staffName, fromBranchId, toBranchId }` with no `before`/`after` snapshot (no `phone`, `email`, or destination edits).
+  - **Admin-only client metadata:** `ipAddress` and `userAgent` are returned to global Admins only (`null` for all non-Admins).
+- **Frontend:** `web/src/features/audit/` read-only table, filters, native `<dialog>` metadata viewer (showing IP/User-Agent only when present), pagination, and sidebar/dashboard navigation gated by `audit.logs.read`.
+- **Tests:** Wrong roles (`branch_manager`, `staff`, custom role without `audit.logs.read`) refused `403`; anonymous `401`; branch isolation; branch transfers visible in both source and destination branch audit logs (hidden from third branch) with source-branch-only snapshot redaction proving `phone` and `email` are absent; `ipAddress`/`userAgent` Admin-only; strict `globalOnly` parsing (`"false"` stays `false`, invalid values `400`); whole-day `to` date inclusive check; PostgreSQL `EXPLAIN` check with `enable_seqscan = off` proving the transfer query uses `audit_logs_from_branch_idx` and `audit_logs_to_branch_idx`; pagination, filter, and read-only tests.
 
 ### Step 8: Phase 3 Verification Pass
 - Security & architecture review across every Phase 3 endpoint (deny-by-default, DB-derived branch checks, CSRF, Zod schemas, pagination, no N+1, append-only audits, module boundaries).

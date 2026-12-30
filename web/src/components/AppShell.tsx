@@ -21,7 +21,7 @@ export type ShellHealthState =
 export type AppNavItem = {
   path: string;
   label: string;
-  icon: 'dashboard' | 'branches' | 'staff' | 'roles' | 'account' | 'settings';
+  icon: 'dashboard' | 'branches' | 'staff' | 'roles' | 'audit' | 'account' | 'settings';
   group: 'top' | 'hr' | 'footer';
 };
 
@@ -30,6 +30,7 @@ export const APP_NAV_ITEMS: readonly AppNavItem[] = [
   { path: '/branches', label: 'Branches', icon: 'branches', group: 'hr' },
   { path: '/staff', label: 'Staff', icon: 'staff', group: 'hr' },
   { path: '/roles', label: 'Roles', icon: 'roles', group: 'hr' },
+  { path: '/audit-logs', label: 'Audit Log', icon: 'audit', group: 'hr' },
   { path: '/account', label: 'Account', icon: 'account', group: 'footer' },
   { path: '/settings', label: 'Settings', icon: 'settings', group: 'footer' },
 ];
@@ -38,10 +39,12 @@ export function getVisibleNavItems(me: AuthMeResponse): AppNavItem[] {
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
   const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
   const canReadRoles = hasAnyPermission(me, PLATFORM_PERMISSIONS.AUTH_ROLES_READ);
+  const canReadAudit = hasAnyPermission(me, PLATFORM_PERMISSIONS.AUDIT_LOGS_READ);
   return APP_NAV_ITEMS.filter((item) => {
     if (item.path === '/branches') return canReadBranches;
     if (item.path === '/staff') return canReadStaff;
     if (item.path === '/roles') return canReadRoles;
+    if (item.path === '/audit-logs') return canReadAudit;
     return true;
   });
 }
@@ -158,6 +161,24 @@ function NavIcon({ kind }: { kind: AppNavItem['icon'] }) {
       </svg>
     );
   }
+  if (kind === 'audit') {
+    return (
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M5 3.5h10a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1Z" />
+        <path d="M7 7.5h6M7 10.5h6M7 13.5h4" />
+      </svg>
+    );
+  }
   if (kind === 'settings') {
     return (
       <svg
@@ -249,9 +270,11 @@ export function AppShell({
           ? '/staff'
           : currentPath === '/roles'
             ? '/roles'
-            : currentPath === '/settings'
-              ? '/settings'
-              : '/';
+            : currentPath === '/audit-logs'
+              ? '/audit-logs'
+              : currentPath === '/settings'
+                ? '/settings'
+                : '/';
 
   const closeDrawer = useCallback(() => {
     const scroller = scrollerRef.current;
