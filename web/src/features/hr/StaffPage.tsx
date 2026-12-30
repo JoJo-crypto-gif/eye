@@ -12,6 +12,8 @@ import { fetchBranches } from '../../api/branches.js';
 import { fetchStaffList } from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
+import { SelectDropdown } from '../../components/SelectDropdown.js';
+import { useToast } from '../../components/ToastProvider.js';
 import {
   formatAssignmentBranch,
   hasAnyPermission,
@@ -31,7 +33,43 @@ export type StaffPageProps = {
   initialBranches?: readonly StaffBranchOption[];
   /** Optional initial load error (used by render tests). */
   initialError?: string | null;
+  /** Optional initial warning banner text (used by render tests). */
+  initialWarnBanner?: string | null;
 };
+
+export function resolveStaffEditFeedback(
+  previousStaff: Pick<StaffSummary, 'branchId' | 'email' | 'loginStatus'>,
+  saved: Pick<
+    StaffSummary,
+    'branchId' | 'branchName' | 'employeeCode' | 'firstName' | 'lastName' | 'email' | 'loginStatus'
+  >,
+): { kind: 'warn' | 'toast'; text: string } {
+  const invitedEmailChanged =
+    previousStaff.loginStatus.state === 'invited' && saved.email !== previousStaff.email;
+  const transferred = saved.branchId !== previousStaff.branchId;
+  const transferNote = transferred
+    ? ` Moved home branch to ${saved.branchName} — role assignments do not move automatically, so review their branch roles if needed.`
+    : '';
+
+  if (invitedEmailChanged) {
+    return {
+      kind: 'warn',
+      text: `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — open their profile and click Resend invite to email a fresh link.${transferNote}`,
+    };
+  }
+
+  if (transferred) {
+    return {
+      kind: 'warn',
+      text: `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and moved home branch to ${saved.branchName}. Role assignments do not move automatically — review their branch roles if needed.`,
+    };
+  }
+
+  return {
+    kind: 'toast',
+    text: `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
+  };
+}
 
 const PAGE_SIZE = 20;
 
@@ -76,11 +114,13 @@ export function StaffPage({
   initialData,
   initialBranches,
   initialError = null,
+  initialWarnBanner = null,
 }: StaffPageProps) {
   const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
   const canWriteAnyStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_WRITE);
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
 
+  const toast = useToast();
   const [data, setData] = useState<StaffListResponse | null>(initialData ?? null);
   const [branches, setBranches] = useState<StaffBranchOption[]>(() =>
     initialBranches ? [...initialBranches] : buildFallbackBranchesFromMe(me),
@@ -89,7 +129,7 @@ export function StaffPage({
     initialData === undefined && initialError === null && canReadStaff,
   );
   const [error, setError] = useState<string | null>(initialError);
-  const [banner, setBanner] = useState<{ kind: 'success' | 'warn'; text: string } | null>(null);
+  const [warnBanner, setWarnBanner] = useState<string | null>(initialWarnBanner);
 
   const [page, setPage] = useState(initialData?.pagination.page ?? 1);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -195,45 +235,42 @@ export function StaffPage({
   }
 
   function openCreateDialog() {
-    setBanner(null);
+    setWarnBanner(null);
     setEditingStaff(null);
     setDialogOpen(true);
   }
 
   function openEditDialog(record: StaffSummary) {
-    setBanner(null);
+    setWarnBanner(null);
     setEditingStaff(record);
     setDialogOpen(true);
   }
 
   async function handleSaved(saved: CreateStaffResponse) {
-    const previousBranchId = editingStaff?.branchId ?? null;
-    const wasEdit = editingStaff !== null;
+    const previousStaff = editingStaff;
     setDialogOpen(false);
     setEditingStaff(null);
-    if (wasEdit) {
-      const transferred = previousBranchId !== null && saved.branchId !== previousBranchId;
-      setBanner({
-        kind: 'success',
-        text: transferred
-          ? `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and moved home branch to ${saved.branchName}. Role assignments do not move automatically — review their branch roles if needed.`
-          : `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
-      });
+    if (previousStaff !== null) {
+      const feedback = resolveStaffEditFeedback(previousStaff, saved);
+      if (feedback.kind === 'warn') {
+        setWarnBanner(feedback.text);
+      } else {
+        setWarnBanner(null);
+        toast.success(feedback.text);
+      }
     } else if (saved.inviteEmailSent === false) {
-      setBanner({
-        kind: 'warn',
-        text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}), but ${saved.warning ?? 'the invite email was not sent — open their profile and use Resend invite.'}`,
-      });
+      setWarnBanner(
+        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}), but ${saved.warning ?? 'the invite email was not sent — open their profile and use Resend invite.'}`,
+      );
     } else if (saved.loginStatus.state === 'invited' && saved.loginStatus.loginEmail) {
-      setBanner({
-        kind: 'success',
-        text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`,
-      });
+      toast.success(
+        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`,
+        6500,
+      );
     } else {
-      setBanner({
-        kind: 'success',
-        text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
-      });
+      toast.success(
+        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
+      );
     }
     await loadStaff();
   }
@@ -298,9 +335,9 @@ export function StaffPage({
         }
       />
 
-      {banner ? (
-        <AlertBanner kind={banner.kind} onDismiss={() => setBanner(null)}>
-          {banner.text}
+      {warnBanner ? (
+        <AlertBanner kind="warn" onDismiss={() => setWarnBanner(null)}>
+          {warnBanner}
         </AlertBanner>
       ) : null}
 
@@ -378,27 +415,27 @@ export function StaffPage({
 
           {readableBranches.length > 0 ? (
             <div className="directory-search-select">
-              <label htmlFor="staff-branch-filter" className="visually-hidden">
+              <label id="staff-branch-filter-label" htmlFor="staff-branch-filter" className="visually-hidden">
                 Home branch
               </label>
-              <select
+              <SelectDropdown
                 id="staff-branch-filter"
                 name="branchId"
-                className="input-control input-control--sm t-focus-ring"
+                size="sm"
+                ariaLabelledBy="staff-branch-filter-label"
                 value={branchFilter}
-                onChange={(event) => {
-                  setBranchFilter(event.target.value);
+                onChange={(next) => {
+                  setBranchFilter(next);
                   setPage(1);
                 }}
-              >
-                <option value="">All accessible branches</option>
-                {readableBranches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.name}
-                    {branch.isActive ? '' : ' (Inactive)'}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: '', label: 'All accessible branches' },
+                  ...readableBranches.map((branch) => ({
+                    value: branch.id,
+                    label: `${branch.name}${branch.isActive ? '' : ' (Inactive)'}`,
+                  })),
+                ]}
+              />
             </div>
           ) : null}
 

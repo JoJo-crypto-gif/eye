@@ -19,7 +19,11 @@ import {
 import { RolesPage } from './RolesPage.js';
 import {
   buildInvitedRoleConfirmation,
+  buildRoleAssignConfirmation,
+  needsAdminRoleConfirmation,
+  needsElevatedRoleConfirmation,
   needsInvitedRoleConfirmation,
+  needsRoleAssignConfirmation,
   StaffRolesCard,
 } from './StaffRolesCard.js';
 
@@ -435,5 +439,161 @@ describe('Roles management and Staff role assignment UI', () => {
     expect(invitedCardHtml).toContain('Password not set yet');
     expect(invitedCardHtml).toContain('Assign &quot;Branch Manager&quot; before password setup?');
     expect(invitedCardHtml).toContain('Confirm &amp; assign role');
+  });
+
+  it('starts the role dropdown empty ("Choose a role") with Assign disabled and confirms Admin, all-branches, and auth.roles.manage grants', () => {
+    const adminCardHtml = renderToStaticMarkup(
+      createElement(StaffRolesCard, {
+        me: adminMe,
+        staff: staffWithLogin,
+        branches: sampleBranches,
+        initialAssignments: sampleAssignments,
+        initialRoles: sampleRoleList.items,
+      }),
+    );
+
+    // Role dropdown starts empty with "Choose a role" placeholder and Assign role disabled
+    expect(adminCardHtml).toContain('Choose a role');
+    expect(adminCardHtml).toMatch(/<button type="submit"[^>]*disabled=""[^>]*>Assign role<\/button>/);
+
+    // Elevated confirmation triggers for Administrator, any all-branches grant, and any role with auth.roles.manage
+    expect(needsAdminRoleConfirmation(adminRole)).toBe(true);
+    expect(needsAdminRoleConfirmation(branchManagerRole)).toBe(false);
+
+    expect(needsElevatedRoleConfirmation(adminRole, BRANCH_A)).toBe(true);
+    expect(needsElevatedRoleConfirmation(adminRole, null)).toBe(true);
+    expect(needsElevatedRoleConfirmation(branchManagerRole, null)).toBe(true);
+    expect(needsElevatedRoleConfirmation(hrRole, BRANCH_A)).toBe(true);
+    expect(needsElevatedRoleConfirmation(branchManagerRole, BRANCH_A)).toBe(false);
+    expect(needsElevatedRoleConfirmation(null, null)).toBe(false);
+
+    expect(needsRoleAssignConfirmation(staffWithLogin, adminRole, null)).toBe(true);
+    expect(needsRoleAssignConfirmation(staffWithLogin, branchManagerRole, null)).toBe(true);
+    expect(needsRoleAssignConfirmation(staffWithLogin, hrRole, BRANCH_A)).toBe(true);
+    expect(needsRoleAssignConfirmation(staffWithLogin, branchManagerRole, BRANCH_A)).toBe(false);
+
+    const activeAdminConfirm = buildRoleAssignConfirmation(staffWithLogin, {
+      roleName: adminRole.name,
+      roleSlug: adminRole.slug,
+      hasRolesManage: true,
+      branchId: null,
+      scopeLabel: 'All branches',
+    });
+    expect(activeAdminConfirm.danger).toBe(true);
+    expect(activeAdminConfirm.title).toContain('Grant Administrator to Ada Lovelace?');
+    expect(activeAdminConfirm.confirmLabel).toBe('Grant Administrator');
+
+    const allBranchesConfirm = buildRoleAssignConfirmation(staffWithLogin, {
+      roleName: branchManagerRole.name,
+      roleSlug: branchManagerRole.slug,
+      hasRolesManage: false,
+      branchId: null,
+      scopeLabel: 'All branches',
+    });
+    expect(allBranchesConfirm.danger).toBe(true);
+    expect(allBranchesConfirm.title).toContain('across all branches');
+    expect(allBranchesConfirm.description).toContain('all clinic branches');
+
+    const rolesManageConfirm = buildRoleAssignConfirmation(staffWithLogin, {
+      roleName: hrRole.name,
+      roleSlug: hrRole.slug,
+      hasRolesManage: true,
+      branchId: BRANCH_A,
+      scopeLabel: 'Main Eye Clinic (MAIN)',
+    });
+    expect(rolesManageConfirm.danger).toBe(true);
+    expect(rolesManageConfirm.title).toContain('role-management access');
+    expect(rolesManageConfirm.description).toContain('auth.roles.manage');
+
+    const invitedStaff: StaffSummary = {
+      ...staffWithLogin,
+      loginStatus: {
+        state: 'invited',
+        userId: staffWithLogin.userId,
+        loginEmail: 'new.admin@clinic.example',
+      },
+    };
+    const invitedAdminConfirm = buildRoleAssignConfirmation(invitedStaff, {
+      roleName: adminRole.name,
+      roleSlug: adminRole.slug,
+      hasRolesManage: true,
+      branchId: null,
+      scopeLabel: 'All branches',
+    });
+    expect(invitedAdminConfirm.danger).toBe(true);
+    expect(invitedAdminConfirm.description).toContain('new.admin@clinic.example');
+    expect(invitedAdminConfirm.confirmLabel).toBe('Confirm & grant Administrator');
+
+    const invitedRolesManageGlobalConfirm = buildRoleAssignConfirmation(invitedStaff, {
+      roleName: hrRole.name,
+      roleSlug: hrRole.slug,
+      hasRolesManage: true,
+      branchId: null,
+      scopeLabel: 'All branches',
+    });
+    expect(invitedRolesManageGlobalConfirm.danger).toBe(true);
+    expect(invitedRolesManageGlobalConfirm.description).toContain('new.admin@clinic.example');
+    expect(invitedRolesManageGlobalConfirm.description).toContain('auth.roles.manage');
+    expect(invitedRolesManageGlobalConfirm.description).toContain('all clinic branches');
+
+    const pendingAdminHtml = renderToStaticMarkup(
+      createElement(StaffRolesCard, {
+        me: adminMe,
+        staff: staffWithLogin,
+        branches: sampleBranches,
+        initialAssignments: [],
+        initialRoles: sampleRoleList.items,
+        initialPendingAssign: {
+          roleId: adminRole.id,
+          roleName: adminRole.name,
+          roleSlug: adminRole.slug,
+          hasRolesManage: true,
+          branchId: null,
+          scopeLabel: 'All branches',
+        },
+      }),
+    );
+    expect(pendingAdminHtml).toContain('Grant Administrator to Ada Lovelace?');
+    expect(pendingAdminHtml).toContain('full administrative access');
+    expect(pendingAdminHtml).toContain('Grant Administrator');
+
+    const pendingAllBranchesHtml = renderToStaticMarkup(
+      createElement(StaffRolesCard, {
+        me: adminMe,
+        staff: staffWithLogin,
+        branches: sampleBranches,
+        initialAssignments: [],
+        initialRoles: sampleRoleList.items,
+        initialPendingAssign: {
+          roleId: branchManagerRole.id,
+          roleName: branchManagerRole.name,
+          roleSlug: branchManagerRole.slug,
+          hasRolesManage: false,
+          branchId: null,
+          scopeLabel: 'All branches',
+        },
+      }),
+    );
+    expect(pendingAllBranchesHtml).toContain('Grant &quot;Branch Manager&quot; across all branches?');
+
+    const pendingRolesManageHtml = renderToStaticMarkup(
+      createElement(StaffRolesCard, {
+        me: adminMe,
+        staff: staffWithLogin,
+        branches: sampleBranches,
+        initialAssignments: [],
+        initialRoles: sampleRoleList.items,
+        initialPendingAssign: {
+          roleId: hrRole.id,
+          roleName: hrRole.name,
+          roleSlug: hrRole.slug,
+          hasRolesManage: true,
+          branchId: BRANCH_A,
+          scopeLabel: 'Main Eye Clinic (MAIN)',
+        },
+      }),
+    );
+    expect(pendingRolesManageHtml).toContain('Grant &quot;HR Manager&quot; with role-management access?');
+    expect(pendingRolesManageHtml).toContain('auth.roles.manage');
   });
 });

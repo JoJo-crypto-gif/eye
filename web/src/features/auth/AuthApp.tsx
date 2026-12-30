@@ -12,6 +12,7 @@ import {
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { AppShell } from '../../components/AppShell.js';
 import { Spinner } from '../../components/Spinner.js';
+import { useToast } from '../../components/ToastProvider.js';
 import { BranchesPage } from '../branches/BranchesPage.js';
 import { DashboardPage } from '../dashboard/DashboardPage.js';
 import { StaffDetailPage } from '../hr/StaffDetailPage.js';
@@ -73,13 +74,32 @@ const PUBLIC_LINK_ROUTES = new Set([
 ]);
 
 /**
+ * Handles explicit sign-out cleanup: clears in-memory CSRF token, active toasts,
+ * session state, and navigates to the sign-in screen.
+ */
+export function handleSignOutCleanup(params: {
+  clearSession: () => void;
+  clearToasts: () => void;
+  setSessionNotice: (message: string | null) => void;
+  navigate: (path: string) => void;
+}): void {
+  clearCsrfToken();
+  params.clearToasts();
+  params.setSessionNotice(null);
+  params.clearSession();
+  params.navigate('/login');
+}
+
+/**
  * Handles a 401 session-expired response while the app believes the user is signed in:
- * clears the in-memory session/CSRF state and shows the sign-in screen with a short notice.
+ * clears the in-memory session/CSRF state and active toasts, and shows the sign-in screen
+ * with a short notice.
  */
 export function handleSessionUnauthorized(params: {
   isSignedIn: boolean;
   currentPathname: string;
   clearSession: () => void;
+  clearToasts?: () => void;
   setSessionNotice: (message: string | null) => void;
   navigate: (path: string) => void;
 }): boolean {
@@ -87,6 +107,7 @@ export function handleSessionUnauthorized(params: {
     return false;
   }
   clearCsrfToken();
+  params.clearToasts?.();
   params.clearSession();
   params.setSessionNotice(SESSION_EXPIRED_MESSAGE);
   if (!PUBLIC_LINK_ROUTES.has(params.currentPathname)) {
@@ -234,16 +255,23 @@ export function renderAuthenticatedSession(params: {
 }
 
 export function AuthApp() {
+  const toast = useToast();
   const [route, setRoute] = useState<RouteLocation>(() => readLocation());
   const [session, setSession] = useState<SessionState>({ kind: 'loading' });
   const [health, setHealth] = useState<HealthState>({ kind: 'loading' });
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const isSignedInRef = useRef(false);
+  const lastUserIdRef = useRef<string | null>(null);
   const pathnameRef = useRef(route.pathname);
 
   useEffect(() => {
+    const nextUserId = session.kind === 'authenticated' ? session.me.user.id : null;
+    if (lastUserIdRef.current !== null && lastUserIdRef.current !== nextUserId) {
+      toast.clearAll();
+    }
+    lastUserIdRef.current = nextUserId;
     isSignedInRef.current = session.kind === 'authenticated';
-  }, [session.kind]);
+  }, [session, toast]);
 
   useEffect(() => {
     pathnameRef.current = route.pathname;
@@ -286,11 +314,12 @@ export function AuthApp() {
         isSignedIn: isSignedInRef.current,
         currentPathname: pathnameRef.current,
         clearSession: () => setSession({ kind: 'anonymous' }),
+        clearToasts: toast.clearAll,
         setSessionNotice,
         navigate,
       });
     });
-  }, [navigate]);
+  }, [navigate, toast]);
 
   useEffect(() => {
     const onPopState = () => setRoute(readLocation());
@@ -324,6 +353,7 @@ export function AuthApp() {
         onNavigate={navigate}
         onSessionCleared={() => {
           clearCsrfToken();
+          toast.clearAll();
           setSessionNotice(null);
           setSession({ kind: 'anonymous' });
         }}
@@ -380,10 +410,12 @@ export function AuthApp() {
 
   if (session.kind === 'authenticated') {
     const handleSignedOut = () => {
-      clearCsrfToken();
-      setSessionNotice(null);
-      setSession({ kind: 'anonymous' });
-      navigate('/login');
+      handleSignOutCleanup({
+        clearSession: () => setSession({ kind: 'anonymous' }),
+        clearToasts: toast.clearAll,
+        setSessionNotice,
+        navigate,
+      });
     };
 
     return renderAuthenticatedSession({

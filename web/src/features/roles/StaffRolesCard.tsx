@@ -16,6 +16,7 @@ import {
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { FloatingSelectField } from '../../components/FloatingField.js';
 import { Spinner } from '../../components/Spinner.js';
+import { useToast } from '../../components/ToastProvider.js';
 import { hasAnyPermission, hasPermissionForBranch, isGlobalAdminUser } from '../auth/access.js';
 import { ConfirmDialog } from '../auth/components/ConfirmDialog.js';
 import { formatAuthError } from '../auth/errors.js';
@@ -37,13 +38,52 @@ export type StaffRolesCardProps = {
   initialPendingInvitedAssign?: {
     roleId: string;
     roleName: string;
+    roleSlug?: string;
+    hasRolesManage?: boolean;
     branchId: string | null;
     scopeLabel: string;
   } | null;
+  /** Optional initial pending role assignment confirmation (used by render tests). */
+  initialPendingAssign?: PendingRoleAssign | null;
+};
+
+export type PendingRoleAssign = {
+  roleId: string;
+  roleName: string;
+  roleSlug: string;
+  hasRolesManage?: boolean;
+  branchId: string | null;
+  scopeLabel: string;
 };
 
 export function needsInvitedRoleConfirmation(staff: Pick<StaffSummary, 'loginStatus'>): boolean {
   return staff.loginStatus.state === 'invited';
+}
+
+export function needsAdminRoleConfirmation(
+  role: Pick<RoleSummary, 'slug'> | null | undefined,
+): boolean {
+  return role?.slug === ADMIN_ROLE_SLUG;
+}
+
+export function needsElevatedRoleConfirmation(
+  role: Pick<RoleSummary, 'slug' | 'permissions'> | null | undefined,
+  branchId: string | null,
+): boolean {
+  if (!role) return false;
+  return (
+    role.slug === ADMIN_ROLE_SLUG ||
+    branchId === null ||
+    role.permissions.includes(PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE)
+  );
+}
+
+export function needsRoleAssignConfirmation(
+  staff: Pick<StaffSummary, 'loginStatus'>,
+  role: Pick<RoleSummary, 'slug' | 'permissions'> | null | undefined,
+  branchId: string | null = null,
+): boolean {
+  return needsInvitedRoleConfirmation(staff) || needsElevatedRoleConfirmation(role, branchId);
 }
 
 export function buildInvitedRoleConfirmation(
@@ -56,6 +96,71 @@ export function buildInvitedRoleConfirmation(
     title: `Assign "${roleName}" before password setup?`,
     description: `${staff.firstName} ${staff.lastName} has not set a password yet. Confirm that the login email ${loginEmail} belongs to the right person before assigning "${roleName}" (${scopeLabel}).`,
     loginEmail,
+  };
+}
+
+export function buildRoleAssignConfirmation(
+  staff: Pick<StaffSummary, 'firstName' | 'lastName' | 'email' | 'loginStatus'>,
+  pending: Pick<PendingRoleAssign, 'roleName' | 'roleSlug' | 'hasRolesManage' | 'branchId' | 'scopeLabel'>,
+): { title: string; description: string; confirmLabel: string; danger: boolean } {
+  const isInvited = needsInvitedRoleConfirmation(staff);
+  const isAdmin = pending.roleSlug === ADMIN_ROLE_SLUG;
+  const hasRolesManage = Boolean(pending.hasRolesManage);
+  const isAllBranches = pending.branchId === null;
+  const loginEmail = staff.loginStatus.loginEmail ?? staff.email ?? 'the invited email address';
+
+  if (isAdmin && isInvited) {
+    return {
+      title: `Grant Administrator to ${staff.firstName} ${staff.lastName} before password setup?`,
+      description: `${staff.firstName} ${staff.lastName} has not set a password yet (login email: ${loginEmail}). Granting "${pending.roleName}" (${pending.scopeLabel}) gives full administrative access across branches, roles, and staff logins. Confirm that ${loginEmail} belongs to the right person before granting Administrator.`,
+      confirmLabel: 'Confirm & grant Administrator',
+      danger: true,
+    };
+  }
+
+  if (isAdmin) {
+    return {
+      title: `Grant Administrator to ${staff.firstName} ${staff.lastName}?`,
+      description: `Assigning "${pending.roleName}" (${pending.scopeLabel}) gives ${staff.firstName} ${staff.lastName} full administrative access, including managing branches, roles, staff accounts, and security settings. This change takes effect immediately and is audited.`,
+      confirmLabel: 'Grant Administrator',
+      danger: true,
+    };
+  }
+
+  if (hasRolesManage || isAllBranches) {
+    const titleSuffix = isInvited ? ' before password setup' : '';
+    const title =
+      hasRolesManage && isAllBranches
+        ? `Grant "${pending.roleName}" across all branches with role-management access${titleSuffix}?`
+        : hasRolesManage
+          ? `Grant "${pending.roleName}" with role-management access${titleSuffix}?`
+          : `Grant "${pending.roleName}" across all branches${titleSuffix}?`;
+
+    const reason =
+      hasRolesManage && isAllBranches
+        ? `Assigning "${pending.roleName}" (${pending.scopeLabel}) grants role-management access (auth.roles.manage) across all clinic branches.`
+        : hasRolesManage
+          ? `Assigning "${pending.roleName}" (${pending.scopeLabel}) includes role-management access (auth.roles.manage), allowing ${staff.firstName} ${staff.lastName} to assign and revoke roles in this scope.`
+          : `Assigning "${pending.roleName}" (${pending.scopeLabel}) grants access across all clinic branches rather than a single branch.`;
+
+    const description = isInvited
+      ? `${staff.firstName} ${staff.lastName} has not set a password yet (login email: ${loginEmail}). ${reason} Confirm that ${loginEmail} belongs to the right person before assigning this role.`
+      : `${reason} This change takes effect immediately and is audited.`;
+
+    return {
+      title,
+      description,
+      confirmLabel: 'Confirm & assign role',
+      danger: true,
+    };
+  }
+
+  const invitedCopy = buildInvitedRoleConfirmation(staff, pending.roleName, pending.scopeLabel);
+  return {
+    title: invitedCopy.title,
+    description: invitedCopy.description,
+    confirmLabel: 'Confirm & assign role',
+    danger: false,
   };
 }
 
@@ -103,6 +208,7 @@ export function StaffRolesCard({
   initialRoles,
   initialError = null,
   initialPendingInvitedAssign = null,
+  initialPendingAssign = null,
 }: StaffRolesCardProps) {
   const userId = staff.userId;
   const callerIsAdmin = isGlobalAdminUser(me);
@@ -116,6 +222,7 @@ export function StaffRolesCard({
     (callerIsAdmin ||
       hasPermissionForBranch(me, PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE, staff.branchId));
 
+  const toast = useToast();
   const roleSelectId = useId();
   const branchSelectId = useId();
 
@@ -135,7 +242,6 @@ export function StaffRolesCard({
       initialError === null,
   );
   const [error, setError] = useState<string | null>(initialError);
-  const [banner, setBanner] = useState<string | null>(null);
 
   const manageableBranches = useMemo(() => {
     const activeBranches = branches.filter((branch) => branch.isActive);
@@ -179,24 +285,34 @@ export function StaffRolesCard({
 
   const [selectedRoleId, setSelectedRoleId] = useState<string>('');
   const [assignBusy, setAssignBusy] = useState(false);
-  const [pendingInvitedAssign, setPendingInvitedAssign] = useState<{
-    roleId: string;
-    roleName: string;
-    branchId: string | null;
-    scopeLabel: string;
-  } | null>(initialPendingInvitedAssign);
+  const [pendingAssign, setPendingAssign] = useState<PendingRoleAssign | null>(() => {
+    if (initialPendingAssign) return initialPendingAssign;
+    if (initialPendingInvitedAssign) {
+      return {
+        roleId: initialPendingInvitedAssign.roleId,
+        roleName: initialPendingInvitedAssign.roleName,
+        roleSlug: initialPendingInvitedAssign.roleSlug ?? '',
+        hasRolesManage: initialPendingInvitedAssign.hasRolesManage ?? false,
+        branchId: initialPendingInvitedAssign.branchId,
+        scopeLabel: initialPendingInvitedAssign.scopeLabel,
+      };
+    }
+    return null;
+  });
 
   const [revokingAssignment, setRevokingAssignment] =
     useState<UserRoleAssignmentSummary | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
 
+  const selectedRole = useMemo(
+    () => eligibleRoles.find((role) => role.id === selectedRoleId) ?? null,
+    [eligibleRoles, selectedRoleId],
+  );
+
+  // Never auto-select a role on load or scope change; only clear an invalid selection.
   useEffect(() => {
-    if (eligibleRoles.length === 0) {
+    if (selectedRoleId && !eligibleRoles.some((role) => role.id === selectedRoleId)) {
       setSelectedRoleId('');
-      return;
-    }
-    if (!eligibleRoles.some((role) => role.id === selectedRoleId)) {
-      setSelectedRoleId(eligibleRoles[0]!.id);
     }
   }, [eligibleRoles, selectedRoleId]);
 
@@ -258,7 +374,6 @@ export function StaffRolesCard({
   async function executeAssign(roleId: string, branchId: string | null) {
     if (!userId) return;
     setError(null);
-    setBanner(null);
     setAssignBusy(true);
     try {
       const result = await assignUserRole(userId, {
@@ -270,11 +385,15 @@ export function StaffRolesCard({
         result.terminatedSessions > 0
           ? ` Ended ${result.terminatedSessions} active session${result.terminatedSessions === 1 ? '' : 's'} that had not verified MFA.`
           : '';
-      setPendingInvitedAssign(null);
-      setBanner(`Assigned "${result.assignment.roleName}" (${scopeLabel}).${sessionNote}`);
+      setPendingAssign(null);
+      setSelectedRoleId('');
+      toast.success(
+        `Assigned "${result.assignment.roleName}" (${scopeLabel}).${sessionNote}`,
+        result.terminatedSessions > 0 ? 6500 : undefined,
+      );
       await loadAssignments();
     } catch (err: unknown) {
-      setPendingInvitedAssign(null);
+      setPendingAssign(null);
       setError(formatAuthError(err, 'Could not assign role.'));
     } finally {
       setAssignBusy(false);
@@ -289,8 +408,8 @@ export function StaffRolesCard({
       return;
     }
 
-    if (needsInvitedRoleConfirmation(staff)) {
-      const role = eligibleRoles.find((item) => item.id === selectedRoleId);
+    const role = eligibleRoles.find((item) => item.id === selectedRoleId);
+    if (needsRoleAssignConfirmation(staff, role, targetBranchId)) {
       const matchedBranch = targetBranchId
         ? manageableBranches.find((b) => b.id === targetBranchId)
         : null;
@@ -300,9 +419,13 @@ export function StaffRolesCard({
           : matchedBranch
             ? `${matchedBranch.name} (${matchedBranch.code})`
             : 'Selected branch';
-      setPendingInvitedAssign({
+      setPendingAssign({
         roleId: selectedRoleId,
         roleName: role?.name ?? 'selected role',
+        roleSlug: role?.slug ?? '',
+        hasRolesManage: Boolean(
+          role?.permissions.includes(PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE),
+        ),
         branchId: targetBranchId,
         scopeLabel,
       });
@@ -316,12 +439,11 @@ export function StaffRolesCard({
     if (!userId || !revokingAssignment) return;
     setRevokeBusy(true);
     setError(null);
-    setBanner(null);
     try {
       await revokeUserRole(userId, revokingAssignment.id);
       const label = `${revokingAssignment.roleName} (${formatAssignmentScope(revokingAssignment)})`;
       setRevokingAssignment(null);
-      setBanner(`Revoked "${label}".`);
+      toast.success(`Revoked "${label}".`);
       await loadAssignments();
     } catch (err: unknown) {
       setRevokingAssignment(null);
@@ -346,12 +468,6 @@ export function StaffRolesCard({
           {assignments.length} assigned
         </span>
       </div>
-
-      {banner ? (
-        <AlertBanner kind="success" onDismiss={() => setBanner(null)}>
-          {banner}
-        </AlertBanner>
-      ) : null}
 
       {error ? (
         <AlertBanner kind="error" onDismiss={() => setError(null)}>
@@ -450,16 +566,16 @@ export function StaffRolesCard({
               value={selectedBranchValue}
               onChange={setSelectedBranchValue}
               required
-            >
-              {callerIsAdmin ? (
-                <option value={ALL_BRANCHES_OPTION}>All branches (global)</option>
-              ) : null}
-              {manageableBranches.map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {branch.name} ({branch.code})
-                </option>
-              ))}
-            </FloatingSelectField>
+              options={[
+                ...(callerIsAdmin
+                  ? [{ value: ALL_BRANCHES_OPTION, label: 'All branches (global)' }]
+                  : []),
+                ...manageableBranches.map((branch) => ({
+                  value: branch.id,
+                  label: `${branch.name} (${branch.code})`,
+                })),
+              ]}
+            />
 
             <FloatingSelectField
               id={roleSelectId}
@@ -467,21 +583,32 @@ export function StaffRolesCard({
               label="Role to assign"
               value={selectedRoleId}
               onChange={setSelectedRoleId}
+              placeholder={
+                eligibleRoles.length === 0
+                  ? 'No assignable roles for this scope'
+                  : 'Choose a role'
+              }
               required
               disabled={eligibleRoles.length === 0}
-            >
-              {eligibleRoles.length === 0 ? (
-                <option value="">No assignable roles for this scope</option>
-              ) : (
-                eligibleRoles.map((role) => (
-                  <option key={role.id} value={role.id}>
-                    {role.name} ({role.slug})
-                    {role.requireMfa ? ' · MFA required' : ''}
-                  </option>
-                ))
-              )}
-            </FloatingSelectField>
+              options={eligibleRoles.map((role) => ({
+                value: role.id,
+                label: `${role.name} (${role.slug})${role.requireMfa ? ' · MFA required' : ''}`,
+              }))}
+            />
           </div>
+
+          {needsElevatedRoleConfirmation(selectedRole, targetBranchId) ? (
+            <p className="field-hint">
+              {selectedRole?.slug === ADMIN_ROLE_SLUG
+                ? 'Administrator grants full clinic-wide administrative access. You will be asked to confirm before assigning it.'
+                : targetBranchId === null &&
+                    selectedRole?.permissions.includes(PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE)
+                  ? 'This grants role-management access (auth.roles.manage) across all branches. You will be asked to confirm before assigning it.'
+                  : selectedRole?.permissions.includes(PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE)
+                    ? 'This role includes auth.roles.manage (assigning and revoking roles). You will be asked to confirm before assigning it.'
+                    : 'This grants access across all clinic branches. You will be asked to confirm before assigning it.'}
+            </p>
+          ) : null}
 
           {needsInvitedRoleConfirmation(staff) ? (
             <p className="field-hint">
@@ -511,38 +638,27 @@ export function StaffRolesCard({
         </form>
       ) : null}
 
-      {!isSelf && canManageForHomeBranch && needsInvitedRoleConfirmation(staff) ? (
-        <ConfirmDialog
-          open={pendingInvitedAssign !== null}
-          title={
-            pendingInvitedAssign
-              ? buildInvitedRoleConfirmation(
-                  staff,
-                  pendingInvitedAssign.roleName,
-                  pendingInvitedAssign.scopeLabel,
-                ).title
-              : 'Assign role before password setup?'
-          }
-          description={
-            pendingInvitedAssign
-              ? buildInvitedRoleConfirmation(
-                  staff,
-                  pendingInvitedAssign.roleName,
-                  pendingInvitedAssign.scopeLabel,
-                ).description
-              : ''
-          }
-          confirmLabel="Confirm & assign role"
-          danger={false}
-          busy={assignBusy}
-          onConfirm={() => {
-            if (pendingInvitedAssign) {
-              void executeAssign(pendingInvitedAssign.roleId, pendingInvitedAssign.branchId);
-            }
-          }}
-          onCancel={() => setPendingInvitedAssign(null)}
-        />
-      ) : null}
+      {!isSelf && canManageForHomeBranch ? (() => {
+        const confirmCopy = pendingAssign
+          ? buildRoleAssignConfirmation(staff, pendingAssign)
+          : null;
+        return (
+          <ConfirmDialog
+            open={pendingAssign !== null}
+            title={confirmCopy?.title ?? 'Confirm role assignment?'}
+            description={confirmCopy?.description ?? ''}
+            confirmLabel={confirmCopy?.confirmLabel ?? 'Confirm & assign role'}
+            danger={confirmCopy?.danger ?? false}
+            busy={assignBusy}
+            onConfirm={() => {
+              if (pendingAssign) {
+                void executeAssign(pendingAssign.roleId, pendingAssign.branchId);
+              }
+            }}
+            onCancel={() => setPendingAssign(null)}
+          />
+        );
+      })() : null}
 
       {!isSelf && (canManageForHomeBranch || assignments.length > 0) ? (
         <ConfirmDialog

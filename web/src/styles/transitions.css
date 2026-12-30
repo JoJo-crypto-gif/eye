@@ -137,17 +137,17 @@
   --modal-scale-close: var(--scale-large);
   --modal-ease: var(--motion-ease);
 
-  /* Toast open / close */
+  /* Toast open / close (22-toast) */
   --toast-open: var(--motion-toast-enter);
   --toast-close: var(--motion-toast-exit);
-  --toast-distance: 12px;
+  --toast-distance: 16px;
   --toast-blur: var(--motion-blur-swap);
   --toast-scale: var(--scale-medium);
   --toast-ease: var(--motion-ease);
 
   /* Menu dropdown (05-menu-dropdown) */
-  --dropdown-open-dur: 180ms;
-  --dropdown-close-dur: 120ms;
+  --dropdown-open-dur: var(--motion-overlay-enter);
+  --dropdown-close-dur: var(--motion-overlay-exit);
   --dropdown-pre-scale: var(--scale-medium);
   --dropdown-closing-scale: var(--scale-tiny);
   --dropdown-ease: var(--motion-ease);

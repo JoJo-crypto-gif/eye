@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { deleteRole, fetchPermissionCatalog, fetchRoles } from '../../api/roles.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
+import { useToast } from '../../components/ToastProvider.js';
 import { hasAnyPermission, isGlobalAdminUser } from '../auth/access.js';
 import { ConfirmDialog } from '../auth/components/ConfirmDialog.js';
 import { formatAuthError } from '../auth/errors.js';
@@ -39,6 +40,7 @@ export function RolesPage({
   const canReadRoles = hasAnyPermission(me, PLATFORM_PERMISSIONS.AUTH_ROLES_READ);
   const canManageRoles = isGlobalAdminUser(me);
 
+  const toast = useToast();
   const [data, setData] = useState<RoleListResponse | null>(initialData ?? null);
   const [catalog, setCatalog] = useState<readonly PermissionCatalogItem[]>(
     () => initialCatalog ?? PERMISSION_CATALOG,
@@ -47,7 +49,6 @@ export function RolesPage({
     initialData === undefined && initialError === null && canReadRoles,
   );
   const [error, setError] = useState<string | null>(initialError);
-  const [banner, setBanner] = useState<string | null>(null);
 
   const [page, setPage] = useState(initialData?.pagination.page ?? 1);
   const [searchInput, setSearchInput] = useState('');
@@ -122,13 +123,11 @@ export function RolesPage({
   }
 
   function openCreateDialog() {
-    setBanner(null);
     setEditingRole(null);
     setDialogOpen(true);
   }
 
   function openEditDialog(role: RoleSummary) {
-    setBanner(null);
     setEditingRole(role);
     setDialogOpen(true);
   }
@@ -141,10 +140,11 @@ export function RolesPage({
       terminatedSessions > 0
         ? ` Ended ${terminatedSessions} active session${terminatedSessions === 1 ? '' : 's'} that had not verified MFA.`
         : '';
-    setBanner(
+    toast.success(
       wasEdit
         ? `Updated role "${saved.name}".${sessionNotice}`
         : `Created role "${saved.name}" (${saved.slug}).`,
+      terminatedSessions > 0 ? 6500 : undefined,
     );
     await loadRoles();
   }
@@ -157,7 +157,7 @@ export function RolesPage({
       await deleteRole(deletingRole.id);
       const removedName = deletingRole.name;
       setDeletingRole(null);
-      setBanner(`Deleted role "${removedName}".`);
+      toast.success(`Deleted role "${removedName}".`);
       await loadRoles();
     } catch (err: unknown) {
       setDeletingRole(null);
@@ -228,12 +228,6 @@ export function RolesPage({
           ) : null
         }
       />
-
-      {banner ? (
-        <AlertBanner kind="success" onDismiss={() => setBanner(null)}>
-          {banner}
-        </AlertBanner>
-      ) : null}
 
       {error ? (
         <AlertBanner kind="error" onDismiss={() => setError(null)}>

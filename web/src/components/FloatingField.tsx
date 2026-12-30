@@ -1,4 +1,9 @@
-import { useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { useId, type InputHTMLAttributes, type ReactNode } from 'react';
+import {
+  SelectDropdown,
+  type DropdownOrigin,
+  type SelectOption,
+} from './SelectDropdown.js';
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
 
@@ -187,36 +192,41 @@ export type FloatingSelectFieldProps = {
   name: string;
   label: string;
   value: string;
+  options: readonly SelectOption[];
   onChange: (value: string) => void;
+  placeholder?: string;
   required?: boolean;
   hint?: string;
   error?: string | null;
   autoFocus?: boolean;
   disabled?: boolean;
+  origin?: DropdownOrigin;
   className?: string;
-  children: ReactNode;
-} & Pick<SelectHTMLAttributes<HTMLSelectElement>, 'aria-describedby'>;
+};
 
 /**
- * Transitions.dev `.t-float-field` wrapper for native `<select>` controls so they share
- * identical geometry and lifted label styling with floating text inputs.
+ * Transitions.dev `.t-float-field` + `05-menu-dropdown` select control so form dropdowns
+ * share floating-label geometry and smooth origin-aware menus without native OS popups.
  */
 export function FloatingSelectField({
   id: providedId,
   name,
   label,
   value,
+  options,
   onChange,
+  placeholder,
   required = false,
   hint,
   error,
   autoFocus,
   disabled,
+  origin,
   className,
-  children,
 }: FloatingSelectFieldProps) {
   const generatedId = useId();
   const id = providedId ?? generatedId;
+  const labelId = useId();
   const hintId = useId();
   const errorId = useId();
 
@@ -228,21 +238,23 @@ export function FloatingSelectField({
       className={`field t-float-field t-float-field--always-lifted${error ? ' is-error' : ''}${className ? ` ${className}` : ''}`}
     >
       <div className="t-float-control">
-        <select
+        <SelectDropdown
           id={id}
           name={name}
-          className={`input-control t-float-input t-focus-ring${error ? ' is-error' : ''}`}
           value={value}
-          onChange={(event) => onChange(event.target.value)}
+          options={options}
+          onChange={onChange}
+          placeholder={placeholder}
+          ariaLabelledBy={labelId}
+          ariaDescribedBy={describedBy}
           required={required}
           autoFocus={autoFocus}
           disabled={disabled}
-          aria-invalid={error ? 'true' : undefined}
-          aria-describedby={describedBy}
-        >
-          {children}
-        </select>
-        <label htmlFor={id} className="t-float-label">
+          floating
+          error={Boolean(error)}
+          origin={origin}
+        />
+        <label id={labelId} htmlFor={id} className="t-float-label">
           {label}
           {required ? <span aria-hidden="true"> *</span> : null}
         </label>
