@@ -398,11 +398,11 @@ describe('database schema, non-owner role privileges, and admin protections (Pos
       .returning();
     const [admin1] = await appDb.db
       .insert(users)
-      .values({ email: 'admin1@clinic.example' })
+      .values({ email: 'admin1@clinic.example', passwordHash: 'test-hash-admin1' })
       .returning();
     const [admin2] = await appDb.db
       .insert(users)
-      .values({ email: 'admin2@clinic.example' })
+      .values({ email: 'admin2@clinic.example', passwordHash: 'test-hash-admin2' })
       .returning();
 
     await appDb.db.insert(userRoles).values([

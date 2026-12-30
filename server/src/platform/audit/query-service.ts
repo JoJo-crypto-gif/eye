@@ -79,6 +79,33 @@ function extractStaffNameFromTransferMetadata(metadata: Record<string, unknown>)
   );
 }
 
+function redactReactivatedMetadataForNonAdmin(
+  principal: AuthenticatedPrincipal,
+  metadata: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!Array.isArray(metadata.removedRoles)) {
+    return metadata;
+  }
+
+  // Only reveal removed role assignments with a concrete non-null branchId where
+  // the caller holds audit.logs.read (never leak global/admin or other-branch roles).
+  const visibleRemovedRoles = metadata.removedRoles.filter((entry) => {
+    if (!isPlainRecord(entry)) return false;
+    if (typeof entry.branchId !== 'string' || !UUID_REGEX.test(entry.branchId)) {
+      return false;
+    }
+    return hasPermission(principal, PLATFORM_PERMISSIONS.AUDIT_LOGS_READ, entry.branchId);
+  });
+
+  return {
+    ...metadata,
+    removedRoles: visibleRemovedRoles,
+    ...(typeof metadata.removedRoleCount === 'number'
+      ? { removedRoleCount: visibleRemovedRoles.length }
+      : {}),
+  };
+}
+
 function toAuditOutcome(value: string): AuditOutcome {
   if (value === 'failure' || value === 'denied') {
     return value;
@@ -281,6 +308,8 @@ export function createAuditLogQueryService(
             fromBranchId,
             toBranchId,
           };
+        } else if (!callerIsAdmin && row.action === 'auth.user.reactivated') {
+          metadata = redactReactivatedMetadataForNonAdmin(principal, rawMetadata);
         } else {
           metadata = rawMetadata;
         }

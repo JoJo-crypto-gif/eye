@@ -48,6 +48,9 @@ export type AuditLogPageProps = {
   initialError?: string | null;
   /** Optional initially selected detail entry (used by render tests). */
   initialSelectedEntry?: AuditLogEntry | null;
+  /** Optional initial date inputs (used by render tests). */
+  initialFromInput?: string;
+  initialToInput?: string;
 };
 
 function buildFallbackBranchesFromMe(me: AuthMeResponse): AuditBranchOption[] {
@@ -85,15 +88,12 @@ function getTransferSummaryLine(entry: AuditLogEntry): string | null {
   return null;
 }
 
-const TARGET_TYPE_OPTIONS = [
+export const TARGET_TYPE_OPTIONS = [
   { value: '', label: 'All targets' },
   { value: 'staff', label: 'Staff' },
   { value: 'user', label: 'User' },
   { value: 'role', label: 'Role' },
   { value: 'branch', label: 'Branch' },
-  { value: 'session', label: 'Session' },
-  { value: 'passkey', label: 'Passkey' },
-  { value: 'totp', label: 'TOTP' },
 ] as const;
 
 export function AuditLogPage({
@@ -103,6 +103,8 @@ export function AuditLogPage({
   initialBranches,
   initialError = null,
   initialSelectedEntry = null,
+  initialFromInput = '',
+  initialToInput = '',
 }: AuditLogPageProps) {
   const callerIsAdmin = isGlobalAdminUser(me);
   const canReadAuditLogs =
@@ -125,8 +127,8 @@ export function AuditLogPage({
   const [targetTypeFilter, setTargetTypeFilter] = useState('');
   const [actionInput, setActionInput] = useState('');
   const [appliedAction, setAppliedAction] = useState('');
-  const [fromInput, setFromInput] = useState('');
-  const [toInput, setToInput] = useState('');
+  const [fromInput, setFromInput] = useState(initialFromInput);
+  const [toInput, setToInput] = useState(initialToInput);
   const [appliedFrom, setAppliedFrom] = useState('');
   const [appliedTo, setAppliedTo] = useState('');
 
@@ -279,11 +281,14 @@ export function AuditLogPage({
     targetTypeFilter.length > 0 ||
     appliedFrom.length > 0 ||
     appliedTo.length > 0;
+  const hasPendingInput =
+    actionInput.trim().length > 0 || fromInput.length > 0 || toInput.length > 0;
+  const showReset = hasFilters || hasPendingInput || validationError !== null;
 
   const scopeOptions = [
     {
       value: '',
-      label: callerIsAdmin ? 'All events (global & branches)' : 'All authorized branches',
+      label: callerIsAdmin ? 'All branches & global' : 'All authorized branches',
     },
     ...(callerIsAdmin ? [{ value: GLOBAL_ONLY_OPTION, label: 'Global events only' }] : []),
     ...readableBranches.map((branch) => ({
@@ -383,7 +388,7 @@ export function AuditLogPage({
           </div>
 
           {scopeOptions.length > 1 ? (
-            <div className="directory-search-select">
+            <div className="directory-search-select audit-scope-select">
               <label
                 id="audit-scope-filter-label"
                 htmlFor="audit-scope-filter"
@@ -457,7 +462,7 @@ export function AuditLogPage({
             <button type="submit" className="btn btn--secondary btn--sm t-press t-focus-ring">
               Apply
             </button>
-            {hasFilters ? (
+            {showReset ? (
               <button
                 type="button"
                 className="btn btn--link btn--sm t-focus-ring"
@@ -615,8 +620,7 @@ export function AuditLogPage({
             {pagination ? (
               <div className="directory-footer" aria-label="Audit log pagination">
                 <span className="field-hint tabular-nums">
-                  Page {pagination.page} of {Math.max(pagination.totalPages, 1)} ·{' '}
-                  {pagination.total} entr{pagination.total === 1 ? 'y' : 'ies'}
+                  {`Page ${pagination.page} of ${Math.max(pagination.totalPages, 1)} · ${pagination.total} ${pagination.total === 1 ? 'entry' : 'entries'}`}
                 </span>
                 <div className="btn-row">
                   <button

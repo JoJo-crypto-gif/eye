@@ -2403,6 +2403,11 @@ code {
   flex-wrap: wrap;
 }
 
+.audit-scope-select {
+  flex: 0 1 15.5rem;
+  min-width: 13.5rem;
+}
+
 .audit-filter-dates {
   display: flex;
   flex-wrap: wrap;
@@ -2434,6 +2439,27 @@ code {
 
 dialog.audit-detail-dialog {
   width: min(42rem, calc(100vw - 2rem));
+}
+
+.audit-dialog-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.audit-dialog-header,
+.audit-dialog-actions {
+  flex: none;
+}
+
+.audit-dialog-scroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 0.25rem;
 }
 
 .audit-metadata-section {
@@ -3022,12 +3048,14 @@ dialog.audit-detail-dialog {
 /* ── Native Modal <dialog> & Command Palette ──────────────────────────────── */
 dialog.app-dialog {
   width: min(29rem, calc(100vw - 2rem));
+  max-block-size: calc(100dvh - 2rem);
   padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-dialog);
+  overflow: hidden;
 }
 
 dialog.app-dialog--wide {
@@ -3035,7 +3063,8 @@ dialog.app-dialog--wide {
 }
 
 dialog.app-dialog[open] {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
 dialog.app-dialog:modal {
@@ -3050,6 +3079,8 @@ dialog.app-dialog::backdrop {
 
 .app-dialog-body {
   padding: 1.375rem 1.5rem;
+  overflow-y: auto;
+  min-block-size: 0;
 }
 
 .app-dialog-header {
@@ -3077,7 +3108,8 @@ dialog.app-dialog::backdrop {
   border-color: var(--danger-border);
 }
 
-.app-dialog-body h1 {
+.app-dialog-body h1,
+.app-dialog-body h2 {
   margin: 0 0 0.1875rem;
   font-size: var(--text-lg);
   font-weight: 600;

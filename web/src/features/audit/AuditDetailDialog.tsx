@@ -137,85 +137,87 @@ export function AuditDetailDialog({ entry, onClose }: AuditDetailDialogProps) {
       aria-labelledby={titleId}
     >
       {entry ? (
-        <div className="app-dialog-body">
-          <div className="app-dialog-header">
+        <div className="app-dialog-body audit-dialog-body">
+          <div className="app-dialog-header audit-dialog-header">
             <div>
-              <h1 id={titleId}>Audit entry details</h1>
+              <h2 id={titleId}>Audit entry details</h2>
               <p className="app-dialog-desc">
                 Read-only record captured when this action was processed by the server.
               </p>
             </div>
           </div>
 
-          <dl className="detail-dl">
-            <div className="detail-dl-row">
-              <dt>Timestamp</dt>
-              <dd className="tabular-nums">{formatAuditTimestamp(entry.createdAt)}</dd>
-            </div>
-            <div className="detail-dl-row">
-              <dt>Action</dt>
-              <dd>
-                <span className="code-pill">{entry.action}</span>
-              </dd>
-            </div>
-            <div className="detail-dl-row">
-              <dt>Outcome</dt>
-              <dd>
-                {outcomeBadge ? (
-                  <span className="status-badge" data-state={outcomeBadge.badgeState}>
-                    {outcomeBadge.label}
-                  </span>
-                ) : null}
-              </dd>
-            </div>
-            <div className="detail-dl-row">
-              <dt>Actor</dt>
-              <dd>{entry.actorEmail ?? 'System / unauthenticated'}</dd>
-            </div>
-            <div className="detail-dl-row">
-              <dt>Branch scope</dt>
-              <dd>{formatAuditBranchScope(entry)}</dd>
-            </div>
-            {entry.targetType ? (
+          <div className="audit-dialog-scroll">
+            <dl className="detail-dl">
               <div className="detail-dl-row">
-                <dt>Target</dt>
+                <dt>Timestamp</dt>
+                <dd className="tabular-nums">{formatAuditTimestamp(entry.createdAt)}</dd>
+              </div>
+              <div className="detail-dl-row">
+                <dt>Action</dt>
                 <dd>
-                  <span>{entry.targetType}</span>
-                  {entry.targetId ? (
-                    <>
-                      {' '}
-                      <span className="code-pill tabular-nums">{entry.targetId}</span>
-                    </>
+                  <span className="code-pill">{entry.action}</span>
+                </dd>
+              </div>
+              <div className="detail-dl-row">
+                <dt>Outcome</dt>
+                <dd>
+                  {outcomeBadge ? (
+                    <span className="status-badge" data-state={outcomeBadge.badgeState}>
+                      {outcomeBadge.label}
+                    </span>
                   ) : null}
                 </dd>
               </div>
-            ) : null}
-            {entry.requestId ? (
               <div className="detail-dl-row">
-                <dt>Request ID</dt>
-                <dd className="tabular-nums">{entry.requestId}</dd>
+                <dt>Actor</dt>
+                <dd>{entry.actorEmail ?? 'System / unauthenticated'}</dd>
               </div>
-            ) : null}
-            {entry.ipAddress !== null ? (
               <div className="detail-dl-row">
-                <dt>IP address</dt>
-                <dd className="tabular-nums">{entry.ipAddress}</dd>
+                <dt>Branch scope</dt>
+                <dd>{formatAuditBranchScope(entry)}</dd>
               </div>
-            ) : null}
-            {entry.userAgent !== null ? (
-              <div className="detail-dl-row">
-                <dt>User-Agent</dt>
-                <dd>{entry.userAgent}</dd>
-              </div>
-            ) : null}
-          </dl>
+              {entry.targetType ? (
+                <div className="detail-dl-row">
+                  <dt>Target</dt>
+                  <dd>
+                    <span>{entry.targetType}</span>
+                    {entry.targetId ? (
+                      <>
+                        {' '}
+                        <span className="code-pill tabular-nums">{entry.targetId}</span>
+                      </>
+                    ) : null}
+                  </dd>
+                </div>
+              ) : null}
+              {entry.requestId ? (
+                <div className="detail-dl-row">
+                  <dt>Request ID</dt>
+                  <dd className="tabular-nums">{entry.requestId}</dd>
+                </div>
+              ) : null}
+              {entry.ipAddress !== null ? (
+                <div className="detail-dl-row">
+                  <dt>IP address</dt>
+                  <dd className="tabular-nums">{entry.ipAddress}</dd>
+                </div>
+              ) : null}
+              {entry.userAgent !== null ? (
+                <div className="detail-dl-row">
+                  <dt>User-Agent</dt>
+                  <dd>{entry.userAgent}</dd>
+                </div>
+              ) : null}
+            </dl>
 
-          <div className="audit-metadata-section">
-            <h2 className="audit-metadata-heading">Recorded metadata</h2>
-            <pre className="audit-metadata-pre">{JSON.stringify(entry.metadata, null, 2)}</pre>
+            <div className="audit-metadata-section">
+              <h3 className="audit-metadata-heading">Recorded metadata</h3>
+              <pre className="audit-metadata-pre">{JSON.stringify(entry.metadata, null, 2)}</pre>
+            </div>
           </div>
 
-          <div className="app-dialog-actions">
+          <div className="app-dialog-actions audit-dialog-actions">
             <button
               type="button"
               className="btn btn--secondary btn--sm t-press t-focus-ring"

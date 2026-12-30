@@ -29,7 +29,7 @@ import { AccountSecurityPage } from '../features/auth/pages/AccountSecurityPage.
 import { LoginPage } from '../features/auth/pages/LoginPage.js';
 import { performSignOut } from '../features/auth/sign-out.js';
 import { DashboardPage } from '../features/dashboard/DashboardPage.js';
-import { APP_NAV_ITEMS, AppShell } from './AppShell.js';
+import { APP_NAV_ITEMS, AppShell, getPrimaryRoleLabel } from './AppShell.js';
 
 const sampleAdminMe: AuthMeResponse = {
   authenticated: true,
@@ -210,6 +210,9 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(hrDashboardHtml).toContain('href="/branches"');
     expect(hrDashboardHtml).toContain('hr · Downtown Eye Clinic');
     expect(hrDashboardHtml).not.toContain('01950000');
+    expect(getPrimaryRoleLabel(sampleBranchHrMe)).toBe('HR');
+    expect(hrDashboardHtml).toContain('>HR<');
+    expect(hrDashboardHtml).not.toContain('>Hr<');
 
     const hrAccountEmbeddedHtml = renderToStaticMarkup(
       createElement(AccountSecurityPage, {

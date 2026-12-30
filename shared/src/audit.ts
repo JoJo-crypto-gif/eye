@@ -4,12 +4,16 @@ import { paginatedResponseSchema, paginationQuerySchema } from './pagination.js'
 export const auditOutcomeSchema = z.enum(['success', 'failure', 'denied']);
 export type AuditOutcome = z.infer<typeof auditOutcomeSchema>;
 
+export const MIN_AUDIT_DATE_YEAR = 1970;
+export const MAX_AUDIT_DATE_YEAR = 9998;
+
 export function isValidCalendarDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return false;
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
+  if (year < MIN_AUDIT_DATE_YEAR || year > MAX_AUDIT_DATE_YEAR) return false;
   if (month < 1 || month > 12 || day < 1 || day > 31) return false;
   const date = new Date(Date.UTC(year, month - 1, day));
   return (
@@ -20,6 +24,18 @@ export function isValidCalendarDate(value: string): boolean {
 }
 
 const isoDateTimeWithOffsetSchema = z.iso.datetime({ offset: true });
+
+function isSafeAuditDateTime(value: string): boolean {
+  if (!isoDateTimeWithOffsetSchema.safeParse(value).success) {
+    return false;
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return false;
+  }
+  const utcYear = parsed.getUTCFullYear();
+  return utcYear >= MIN_AUDIT_DATE_YEAR && utcYear <= MAX_AUDIT_DATE_YEAR;
+}
 
 export type ParsedAuditDateBound = {
   mode: 'gte' | 'lte' | 'lt';
@@ -88,8 +104,8 @@ const optionalAuditDateOrDateTimeSchema = z.preprocess(
   z
     .string()
     .refine(
-      (value) => isValidCalendarDate(value) || isoDateTimeWithOffsetSchema.safeParse(value).success,
-      'Must be a valid YYYY-MM-DD date or ISO-8601 timestamp with timezone offset',
+      (value) => isValidCalendarDate(value) || isSafeAuditDateTime(value),
+      `Must be a valid YYYY-MM-DD date or ISO-8601 timestamp between ${MIN_AUDIT_DATE_YEAR} and ${MAX_AUDIT_DATE_YEAR}`,
     )
     .optional(),
 );

@@ -1069,6 +1069,11 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
 
       try {
         const { updated, reset } = await db.transaction(async (tx) => {
+          // Global lock order: roles -> staff -> branches -> users -> auth_tokens.
+          // Lock the shared admin role row first so last-Admin protection and live actor
+          // re-checks serialize cleanly with role revocation and deactivation.
+          await platformUserService.lockAdminRoleForUpdate(tx);
+
           const [existing] = await tx
             .select()
             .from(staff)

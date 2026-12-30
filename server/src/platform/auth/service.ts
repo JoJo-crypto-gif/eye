@@ -1,5 +1,5 @@
 import { ADMIN_ROLE_SLUG } from '@eye-clinic/shared';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { AuditService } from '../audit/index.js';
 import {
   roles,
@@ -69,6 +69,8 @@ export type ReactivateLinkedUserResult = {
   reactivatedLogin: boolean;
   removedRoleCount: number;
   deletedSessions: number;
+  voidedAuthLinks: number;
+  deletedChallenges: number;
 };
 
 export type ResetUserLoginForRecoveryResult = {
@@ -84,6 +86,59 @@ export type ResetUserLoginForRecoveryResult = {
   rawInviteToken: string;
   inviteExpiresAt: Date;
 };
+
+/**
+ * Returns IDs of active global Admins who are actually capable of signing in
+ * (`is_active = true` AND (`password_hash IS NOT NULL` OR at least one enrolled passkey)).
+ * Invited/unactivated Admins with no password and no passkeys are excluded so they can
+ * never cause the last sign-in-capable Admin to be revoked, disabled, or login-reset.
+ */
+export async function listSignInCapableActiveGlobalAdminIds(
+  adminRoleId: string,
+  executor: DbExecutor,
+): Promise<string[]> {
+  const rows = await executor
+    .selectDistinct({ userId: users.id })
+    .from(users)
+    .innerJoin(userRoles, eq(userRoles.userId, users.id))
+    .where(
+      and(
+        eq(users.isActive, true),
+        eq(userRoles.roleId, adminRoleId),
+        isNull(userRoles.branchId),
+        or(
+          isNotNull(users.passwordHash),
+          sql`EXISTS (SELECT 1 FROM ${userPasskeys} WHERE ${userPasskeys.userId} = ${users.id})`,
+        ),
+      ),
+    );
+  return rows.map((row) => row.userId);
+}
+
+/**
+ * Re-verifies inside an active transaction that `userId` is still `is_active = true`
+ * and still holds a global (`branch_id IS NULL`) Admin assignment.
+ */
+export async function isActiveGlobalAdminInDb(
+  userId: string,
+  adminRoleId: string,
+  executor: DbExecutor,
+): Promise<boolean> {
+  const rows = await executor
+    .select({ id: users.id })
+    .from(users)
+    .innerJoin(userRoles, eq(userRoles.userId, users.id))
+    .where(
+      and(
+        eq(users.id, userId),
+        eq(users.isActive, true),
+        eq(userRoles.roleId, adminRoleId),
+        isNull(userRoles.branchId),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
 
 function isPgUniqueViolation(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
@@ -206,6 +261,7 @@ export interface PlatformUserService {
       reason?: string;
       now?: Date;
       executor?: DbExecutor;
+      meta?: PlatformUserAuditMeta;
     },
   ): Promise<DisableUserResult>;
 }
@@ -637,6 +693,7 @@ export function createPlatformUserService(
             reason: input.reason ?? undefined,
             now: input.now,
             executor: tx,
+            meta: input.meta,
           },
         );
 
@@ -676,7 +733,13 @@ export function createPlatformUserService(
           .for('update');
 
         if (!targetUser) {
-          return { reactivatedLogin: false, removedRoleCount: 0, deletedSessions: 0 };
+          return {
+            reactivatedLogin: false,
+            removedRoleCount: 0,
+            deletedSessions: 0,
+            voidedAuthLinks: 0,
+            deletedChallenges: 0,
+          };
         }
 
         const existingAssignments = await loadUserAssignments(db, targetUser.id, tx);
@@ -687,7 +750,8 @@ export function createPlatformUserService(
         }));
 
         // Security rule: Reactivation removes ALL old role assignments so roles must
-        // be intentionally granted again, and deletes any leftover sessions.
+        // be intentionally granted again, deletes any leftover sessions, voids any
+        // pending auth tokens, and clears WebAuthn challenges.
         const deletedRoles = await tx
           .delete(userRoles)
           .where(eq(userRoles.userId, targetUser.id))
@@ -698,6 +762,19 @@ export function createPlatformUserService(
           .where(eq(sessions.userId, targetUser.id))
           .returning({ id: sessions.id });
 
+        const voidedAuthLinks = await voidPendingAuthTokens(
+          db,
+          targetUser.id,
+          ['set_password', 'password_reset', 'email_change'],
+          input.now,
+          tx,
+        );
+
+        const deletedChallenges = await tx
+          .delete(webauthnChallenges)
+          .where(eq(webauthnChallenges.userId, targetUser.id))
+          .returning({ id: webauthnChallenges.id });
+
         await tx
           .update(users)
           .set({
@@ -707,20 +784,25 @@ export function createPlatformUserService(
           })
           .where(eq(users.id, targetUser.id));
 
+        // Recorded at branchId: null (Admin-only) because removedRoles may span global
+        // and other-branch assignments; hr.staff.reactivated already logs the branch event.
         await auditService.record(
           {
             actorUserId: input.actorUserId,
-            branchId: input.branchId,
+            branchId: null,
             action: 'auth.user.reactivated',
             targetType: 'user',
             targetId: targetUser.id,
             outcome: 'success',
             metadata: {
               staffId: input.staffId,
+              homeBranchId: input.branchId,
               email: targetUser.email,
               removedRoleCount: deletedRoles.length,
               removedRoles: removedRolesSummary,
               deletedSessions: deletedSessions.length,
+              voidedAuthLinks,
+              deletedChallenges: deletedChallenges.length,
               ...(input.reason ? { reason: input.reason } : {}),
             },
             ipAddress: input.meta?.ipAddress ?? null,
@@ -734,6 +816,8 @@ export function createPlatformUserService(
           reactivatedLogin: true,
           removedRoleCount: deletedRoles.length,
           deletedSessions: deletedSessions.length,
+          voidedAuthLinks,
+          deletedChallenges: deletedChallenges.length,
         };
       };
 
@@ -747,6 +831,25 @@ export function createPlatformUserService(
       const normalizedEmail = input.newEmail.trim().toLowerCase();
 
       const execute = async (tx: DbExecutor): Promise<ResetUserLoginForRecoveryResult> => {
+        // Lock the shared admin role row FOR UPDATE (already acquired first by resetStaffLogin)
+        // so last-Admin protection and live actor re-verification serialize with revoke/disable.
+        const [adminRole] = await tx
+          .select({ id: roles.id })
+          .from(roles)
+          .where(eq(roles.slug, ADMIN_ROLE_SLUG))
+          .for('update');
+
+        if (adminRole) {
+          const actorStillGlobalAdmin = await isActiveGlobalAdminInDb(
+            input.actorUserId,
+            adminRole.id,
+            tx,
+          );
+          if (!actorStillGlobalAdmin) {
+            throw AppError.forbidden('Only an active global Admin can reset a staff login');
+          }
+        }
+
         const [targetUser] = await tx
           .select({
             id: users.id,
@@ -766,6 +869,17 @@ export function createPlatformUserService(
           throw AppError.conflict(
             'Cannot reset login for a disabled user account. Reactivate the staff member first.',
           );
+        }
+
+        // Prevent resetting the last sign-in-capable active global Admin (wiping password
+        // and passkeys would leave zero Admins able to sign in).
+        if (adminRole) {
+          const capableAdmins = await listSignInCapableActiveGlobalAdminIds(adminRole.id, tx);
+          const targetIsCapableAdmin = capableAdmins.includes(targetUser.id);
+          const remainingCapableAdmins = capableAdmins.filter((id) => id !== targetUser.id);
+          if (targetIsCapableAdmin && remainingCapableAdmins.length === 0) {
+            throw AppError.conflict('Cannot reset login for the last active Admin');
+          }
         }
 
         const previousEmail = targetUser.email;
@@ -910,40 +1024,21 @@ export function createPlatformUserService(
               throw AppError.forbidden('Only an Admin can disable an Admin');
             }
 
-            const actorGlobalAdmin = await tx
-              .select({ id: users.id })
-              .from(users)
-              .innerJoin(userRoles, eq(userRoles.userId, users.id))
-              .where(
-                and(
-                  eq(users.id, actorUserId),
-                  eq(users.isActive, true),
-                  eq(userRoles.roleId, adminRole.id),
-                  isNull(userRoles.branchId),
-                ),
-              )
-              .limit(1);
+            const actorStillGlobalAdmin = await isActiveGlobalAdminInDb(
+              actorUserId,
+              adminRole.id,
+              tx,
+            );
 
-            if (actorGlobalAdmin.length === 0) {
+            if (!actorStillGlobalAdmin) {
               throw AppError.forbidden('Only an Admin can disable an Admin');
             }
 
-            const activeAdmins = await tx
-              .selectDistinct({ userId: users.id })
-              .from(users)
-              .innerJoin(userRoles, eq(userRoles.userId, users.id))
-              .where(
-                and(
-                  eq(users.isActive, true),
-                  eq(userRoles.roleId, adminRole.id),
-                  isNull(userRoles.branchId),
-                ),
-              );
+            const capableAdmins = await listSignInCapableActiveGlobalAdminIds(adminRole.id, tx);
+            const targetIsCapableAdmin = capableAdmins.includes(userId);
+            const remainingCapableAdmins = capableAdmins.filter((id) => id !== userId);
 
-            const targetIsActiveAdmin = activeAdmins.some((row) => row.userId === userId);
-            const remainingActiveAdmins = activeAdmins.filter((row) => row.userId !== userId);
-
-            if (targetIsActiveAdmin && remainingActiveAdmins.length === 0) {
+            if (targetIsCapableAdmin && remainingCapableAdmins.length === 0) {
               throw AppError.conflict('Cannot disable the last active Admin');
             }
           }
@@ -987,6 +1082,9 @@ export function createPlatformUserService(
                 deletedSessions: deletedSessions.length,
                 ...(options.reason ? { reason: options.reason } : {}),
               },
+              ipAddress: options.meta?.ipAddress ?? null,
+              userAgent: options.meta?.userAgent ?? null,
+              requestId: options.meta?.requestId ?? null,
             },
             tx,
           );

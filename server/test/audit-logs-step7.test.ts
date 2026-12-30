@@ -683,6 +683,33 @@ describe('Phase 3 Step 7: read-only, paginated, branch-scoped audit log', () => 
       ).statusCode,
     ).toBe(400);
 
+    // Extreme out-of-range dates/datetimes must return 400 VALIDATION_ERROR (never 500)
+    for (const badQuery of [
+      'to=9999-12-31',
+      'from=0000-01-01T00:00:00Z',
+      'from=1969-12-31',
+      'to=9999-01-01T00:00:00Z',
+    ]) {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/audit-logs?${badQuery}`,
+        headers: { cookie: admin.cookie },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.code).toBe('VALIDATION_ERROR');
+    }
+
+    // Valid PostgreSQL-safe boundary (1970-01-01..9998-12-31) succeeds cleanly
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/v1/audit-logs?from=1970-01-01&to=9998-12-31',
+          headers: { cookie: admin.cookie },
+        })
+      ).statusCode,
+    ).toBe(200);
+
     // Outcome + action + actorUserId filters + pagination
     const deniedRes = await app.inject({
       method: 'GET',
@@ -811,5 +838,198 @@ describe('Phase 3 Step 7: read-only, paginated, branch-scoped audit log', () => 
     } finally {
       client.release();
     }
+  });
+
+  it('prevents cross-branch and global role leakage in auth.user.reactivated and branch-scoped auth.user_role audit logs', async () => {
+    const app = await setupApp();
+    const [branchA, branchB] = await appDb.db
+      .insert(branches)
+      .values([
+        { code: 'MAIN', name: 'Main Clinic', isActive: true },
+        { code: 'NORTH', name: 'North Clinic', isActive: true },
+      ])
+      .returning();
+
+    const admin = await createAndSignIn(app, 'admin@clinic.example', [
+      { roleSlug: ADMIN_ROLE_SLUG, branchId: null },
+    ]);
+    const hrA = await createAndSignIn(app, 'hr-a@clinic.example', [
+      { roleSlug: 'hr', branchId: branchA!.id },
+    ]);
+
+    const adminRole = await getRoleBySlug(ADMIN_ROLE_SLUG);
+    const hrRole = await getRoleBySlug('hr');
+    const bmRole = await getRoleBySlug('branch_manager');
+    const staffRole = await getRoleBySlug('staff');
+
+    // Create a user with a hidden global Admin role + a staff record at Branch A
+    const targetUser = await createAndSignIn(app, 'dual.person@clinic.example', [
+      { roleSlug: ADMIN_ROLE_SLUG, branchId: null },
+      { roleSlug: 'hr', branchId: branchB!.id },
+    ]);
+
+    const createStaffRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/staff',
+      headers: admin.writeHeaders,
+      payload: {
+        branchId: branchA!.id,
+        employeeCode: 'EMP-LEAK-1',
+        firstName: 'Hidden',
+        lastName: 'Director',
+        email: 'dual.person@clinic.example',
+        jobTitle: 'Clinical Director',
+      },
+    });
+    expect(createStaffRes.statusCode).toBe(201);
+    const staffId = createStaffRes.json().id as string;
+    await ownerDb.pool.query('UPDATE staff SET user_id = $1 WHERE id = $2', [
+      targetUser.userId,
+      staffId,
+    ]);
+
+    // 1. Branch-scoped role assign & revoke MUST NOT leak hidden global Admin permissions into
+    //    beforePermissions / afterPermissions on Branch A audit logs.
+    const assignBm = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${targetUser.userId}/roles`,
+      headers: admin.writeHeaders,
+      payload: { roleId: bmRole.id, branchId: branchA!.id },
+    });
+    expect(assignBm.statusCode).toBe(201);
+    const bmAssignmentId = assignBm.json().assignment.id as string;
+
+    const revokeBm = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/users/${targetUser.userId}/roles/${bmAssignmentId}`,
+      headers: admin.writeHeaders,
+    });
+    expect(revokeBm.statusCode).toBe(200);
+
+    const hrRoleAuditRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/audit-logs?action=auth.user_role',
+      headers: { cookie: hrA.cookie },
+    });
+    expect(hrRoleAuditRes.statusCode).toBe(200);
+    const roleEntries = hrRoleAuditRes.json().items as AuditLogEntry[];
+    const assignedEntry = roleEntries.find((e) => e.action === 'auth.user_role.assigned');
+    const revokedEntry = roleEntries.find((e) => e.action === 'auth.user_role.revoked');
+    expect(assignedEntry).toBeDefined();
+    expect(revokedEntry).toBeDefined();
+
+    // Branch A beforePermissions before assigning branch_manager MUST be [] (NOT Admin's 10 perms!)
+    expect(assignedEntry!.metadata.beforePermissions).toEqual([]);
+    expect(assignedEntry!.metadata.afterPermissions).toEqual([
+      PLATFORM_PERMISSIONS.AUTH_ROLES_READ,
+      PLATFORM_PERMISSIONS.AUTH_USERS_READ,
+      HR_PERMISSIONS.STAFF_READ,
+      PLATFORM_PERMISSIONS.BRANCHES_READ,
+    ]);
+    expect(revokedEntry!.metadata.beforePermissions).toEqual([
+      PLATFORM_PERMISSIONS.AUTH_ROLES_READ,
+      PLATFORM_PERMISSIONS.AUTH_USERS_READ,
+      HR_PERMISSIONS.STAFF_READ,
+      PLATFORM_PERMISSIONS.BRANCHES_READ,
+    ]);
+    expect(revokedEntry!.metadata.afterPermissions).toEqual([]);
+    expect(JSON.stringify(roleEntries)).not.toContain(PLATFORM_PERMISSIONS.BRANCHES_MANAGE);
+    expect(JSON.stringify(roleEntries)).not.toContain(PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE);
+
+    // 2. Reactivation writes auth.user.reactivated at branchId: null (Admin-only) while
+    //    hr.staff.reactivated stays branch-scoped with no cross-branch role list.
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: `/api/v1/staff/${staffId}/deactivate`,
+          headers: admin.writeHeaders,
+          payload: { reason: 'Temporary leave' },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: `/api/v1/staff/${staffId}/reactivate`,
+          headers: admin.writeHeaders,
+          payload: { reason: 'Returned' },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    const hrAfterReact = await app.inject({
+      method: 'GET',
+      url: '/api/v1/audit-logs?action=reactivated',
+      headers: { cookie: hrA.cookie },
+    });
+    expect(hrAfterReact.statusCode).toBe(200);
+    const hrReactItems = hrAfterReact.json().items as AuditLogEntry[];
+    expect(hrReactItems.some((e) => e.action === 'hr.staff.reactivated')).toBe(true);
+    expect(hrReactItems.some((e) => e.action === 'auth.user.reactivated')).toBe(false);
+    expect(JSON.stringify(hrReactItems)).not.toContain(branchB!.id);
+
+    const adminUserReact = await app.inject({
+      method: 'GET',
+      url: '/api/v1/audit-logs?action=auth.user.reactivated&globalOnly=true',
+      headers: { cookie: admin.cookie },
+    });
+    expect(adminUserReact.statusCode).toBe(200);
+    const adminReactItems = adminUserReact.json().items as AuditLogEntry[];
+    expect(adminReactItems).toHaveLength(1);
+    expect(adminReactItems[0]!.branchId).toBeNull();
+    expect(adminReactItems[0]!.metadata.removedRoleCount).toBe(2);
+
+    // 3. Read-time defense in depth: even for a legacy auth.user.reactivated row stored with
+    //    branchId = branchA, a non-Admin at Branch A sees ONLY Branch A entries in removedRoles
+    //    and never sees global (branchId: null) Admin or Branch B roles.
+    await appDb.db.insert(auditLogs).values({
+      actorUserId: admin.userId,
+      branchId: branchA!.id,
+      action: 'auth.user.reactivated',
+      targetType: 'user',
+      targetId: targetUser.userId,
+      outcome: 'success',
+      metadata: {
+        staffId,
+        email: 'dual.person@clinic.example',
+        removedRoleCount: 3,
+        removedRoles: [
+          { roleId: adminRole.id, roleSlug: ADMIN_ROLE_SLUG, branchId: null },
+          { roleId: hrRole.id, roleSlug: 'hr', branchId: branchB!.id },
+          { roleId: staffRole.id, roleSlug: 'staff', branchId: branchA!.id },
+        ],
+      },
+    });
+
+    const hrLegacyReactRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/audit-logs?action=auth.user.reactivated',
+      headers: { cookie: hrA.cookie },
+    });
+    expect(hrLegacyReactRes.statusCode).toBe(200);
+    const hrLegacyItems = hrLegacyReactRes.json().items as AuditLogEntry[];
+    expect(hrLegacyItems).toHaveLength(1);
+    expect(hrLegacyItems[0]!.metadata.removedRoles).toEqual([
+      { roleId: staffRole.id, roleSlug: 'staff', branchId: branchA!.id },
+    ]);
+    expect(hrLegacyItems[0]!.metadata.removedRoleCount).toBe(1);
+    const serializedHrLegacy = JSON.stringify(hrLegacyItems[0]!.metadata);
+    expect(serializedHrLegacy).not.toContain(ADMIN_ROLE_SLUG);
+    expect(serializedHrLegacy).not.toContain(adminRole.id);
+    expect(serializedHrLegacy).not.toContain(branchB!.id);
+
+    // Global Admin still sees all 3 removedRoles on that same legacy row
+    const adminLegacyReactRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/audit-logs?action=auth.user.reactivated&branchId=${branchA!.id}`,
+      headers: { cookie: admin.cookie },
+    });
+    expect(adminLegacyReactRes.statusCode).toBe(200);
+    const adminLegacyItems = adminLegacyReactRes.json().items as AuditLogEntry[];
+    expect(adminLegacyItems).toHaveLength(1);
+    expect(adminLegacyItems[0]!.metadata.removedRoleCount).toBe(3);
+    expect(adminLegacyItems[0]!.metadata.removedRoles).toHaveLength(3);
   });
 });

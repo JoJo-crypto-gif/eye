@@ -9,7 +9,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { AuditDetailDialog, formatAuditBranchScope } from './AuditDetailDialog.js';
-import { AuditLogPage } from './AuditLogPage.js';
+import { AuditLogPage, TARGET_TYPE_OPTIONS } from './AuditLogPage.js';
 
 const BRANCH_A = '01950000-0000-7000-8000-000000000101';
 const BRANCH_B = '01950000-0000-7000-8000-000000000102';
@@ -142,16 +142,55 @@ describe('AuditLogPage and AuditDetailDialog', () => {
     expect(html).toContain('tabindex="0"');
     expect(html).toContain('role="region"');
     expect(html).toContain('aria-labelledby="audit-table-caption"');
+    expect(html).toContain('All branches &amp; global');
+    expect(html).not.toContain('All events (global &amp; branches)');
+    expect(html).toContain('audit-scope-select');
     expect(html).toContain('Global events only');
     expect(html).toContain('hr.staff.updated');
     expect(html).toContain('Ada Lovelace');
     expect(html).toContain('Main Clinic → North Clinic');
     expect(html).toContain('Transfer');
     expect(html).toContain('Page 1 of 1 · 1 entry');
+    expect(html).not.toContain('entr<!--');
     expect(html).toContain('IP address');
     expect(html).toContain('203.0.113.42');
     expect(html).toContain('User-Agent');
     expect(html).toContain('ClinicBrowser/2.0');
+
+    // AuditDetailDialog uses <h2> (not <h1>) and scrollable flex layout with pinned footer
+    expect(html).toContain('<h2 id=');
+    expect(html).not.toContain('<h1 id=');
+    expect(html).toContain('audit-dialog-scroll');
+    expect(html).toContain('audit-dialog-actions');
+
+    // TARGET_TYPE_OPTIONS only includes real audit target types (no session/passkey/totp)
+    expect(TARGET_TYPE_OPTIONS.map((opt) => opt.value)).toEqual([
+      '',
+      'staff',
+      'user',
+      'role',
+      'branch',
+    ]);
+    expect(html).not.toContain('>Session<');
+    expect(html).not.toContain('>Passkey<');
+    expect(html).not.toContain('>TOTP<');
+
+    // Reset button is visible whenever From/To date inputs have pending values (e.g. invalid From > To)
+    const pendingDatesHtml = renderToStaticMarkup(
+      createElement(AuditLogPage, {
+        me: adminMe,
+        onNavigate: () => {},
+        initialData: {
+          ...sampleListAdmin,
+          pagination: { page: 1, pageSize: 25, total: 2, totalPages: 1 },
+        },
+        initialBranches: sampleBranches,
+        initialFromInput: '2026-12-30',
+        initialToInput: '2026-12-01',
+      }),
+    );
+    expect(pendingDatesHtml).toContain('>Reset<');
+    expect(pendingDatesHtml).toContain('Page 1 of 1 · 2 entries');
   });
 
   it('hides Global events option and omits IP/User-Agent for non-Admin HR Manager, and denies roles without audit.logs.read', () => {

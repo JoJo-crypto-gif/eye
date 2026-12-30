@@ -76,11 +76,16 @@ function getInitials(email: string): string {
   return local.slice(0, 2).toUpperCase() || 'EC';
 }
 
-function getPrimaryRoleLabel(me: AuthMeResponse): string {
+export function getPrimaryRoleLabel(me: AuthMeResponse): string {
   const first = me.assignments[0];
   if (!first) return 'Staff user';
   if (first.roleSlug === 'admin' && first.branchId === null) return 'Global Admin';
-  return first.roleSlug.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+  return first.roleSlug
+    .split('_')
+    .map((part) =>
+      part.toLowerCase() === 'hr' ? 'HR' : part.replace(/^\w/, (ch) => ch.toUpperCase()),
+    )
+    .join(' ');
 }
 
 function NavIcon({ kind }: { kind: AppNavItem['icon'] }) {

@@ -139,5 +139,14 @@ describe('@eye-clinic/shared', () => {
     expect(
       auditLogQuerySchema.safeParse({ globalOnly: 'false', branchId }).success,
     ).toBe(true);
+
+    // Extreme date bounds outside PostgreSQL-safe year range (1970..9998) are rejected
+    expect(auditLogQuerySchema.safeParse({ to: '9999-12-31' }).success).toBe(false);
+    expect(auditLogQuerySchema.safeParse({ from: '0000-01-01T00:00:00Z' }).success).toBe(false);
+    expect(auditLogQuerySchema.safeParse({ from: '1969-12-31' }).success).toBe(false);
+    expect(auditLogQuerySchema.safeParse({ to: '9999-01-01T00:00:00Z' }).success).toBe(false);
+    expect(
+      auditLogQuerySchema.safeParse({ from: '1970-01-01', to: '9998-12-31' }).success,
+    ).toBe(true);
   });
 });

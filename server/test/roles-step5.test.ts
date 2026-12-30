@@ -1718,21 +1718,22 @@ describe('Phase 3 Step 5: mfa_verified_at, require_mfa enforcement, roles CRUD, 
 
     const revokeSucceeded =
       revokeOutcome.status === 'fulfilled' && revokeOutcome.value.statusCode === 200;
-    const revokeConflict =
-      revokeOutcome.status === 'fulfilled' && revokeOutcome.value.statusCode === 409;
+    const revokeRefused =
+      revokeOutcome.status === 'fulfilled' &&
+      [401, 403, 409].includes(revokeOutcome.value.statusCode);
 
     const disableSucceeded =
       disableOutcome.status === 'fulfilled' && disableOutcome.value.disabled === true;
-    const disableConflict =
+    const disableRefused =
       disableOutcome.status === 'rejected' &&
       typeof disableOutcome.reason === 'object' &&
       disableOutcome.reason !== null &&
       'statusCode' in disableOutcome.reason &&
-      (disableOutcome.reason as { statusCode?: number }).statusCode === 409;
+      [403, 409].includes((disableOutcome.reason as { statusCode?: number }).statusCode ?? 0);
 
-    // Strictly one succeeded and the other returned 409 Conflict!
+    // Strictly one succeeded and the other was refused (401/403 from live caller re-check or 409 last-Admin)!
     expect(revokeSucceeded !== disableSucceeded).toBe(true);
-    expect(revokeSucceeded ? disableConflict : revokeConflict).toBe(true);
+    expect(revokeSucceeded ? disableRefused : revokeRefused).toBe(true);
 
     // Database MUST still have at least 1 active global Admin!
     const remainingActiveAdmins = await appDb.db
