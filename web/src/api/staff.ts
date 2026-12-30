@@ -1,11 +1,20 @@
 import {
   createStaffResponseSchema,
+  deactivateStaffResponseSchema,
+  reactivateStaffResponseSchema,
+  resetStaffLoginResponseSchema,
   staffListResponseSchema,
   staffLoginInviteResponseSchema,
   staffSchema,
   type CreateStaffLoginRequest,
   type CreateStaffRequest,
   type CreateStaffResponse,
+  type DeactivateStaffRequest,
+  type DeactivateStaffResponse,
+  type ReactivateStaffRequest,
+  type ReactivateStaffResponse,
+  type ResetStaffLoginRequest,
+  type ResetStaffLoginResponse,
   type StaffListQuery,
   type StaffListResponse,
   type StaffLoginInviteResponse,
@@ -109,6 +118,48 @@ export function resendStaffInvite(
   return apiRequest(`/staff/${encodeURIComponent(staffId)}/login/resend-invite`, {
     method: 'POST',
     schema: staffLoginInviteResponseSchema,
+    signal: options?.signal,
+    fetchImpl: options?.fetchImpl,
+  });
+}
+
+export function deactivateStaff(
+  staffId: string,
+  input: DeactivateStaffRequest = {},
+  options?: RequestOpts,
+): Promise<DeactivateStaffResponse> {
+  return apiRequest(`/staff/${encodeURIComponent(staffId)}/deactivate`, {
+    method: 'POST',
+    body: input,
+    schema: deactivateStaffResponseSchema,
+    signal: options?.signal,
+    fetchImpl: options?.fetchImpl,
+  });
+}
+
+export function reactivateStaff(
+  staffId: string,
+  input: ReactivateStaffRequest = {},
+  options?: RequestOpts,
+): Promise<ReactivateStaffResponse> {
+  return apiRequest(`/staff/${encodeURIComponent(staffId)}/reactivate`, {
+    method: 'POST',
+    body: input,
+    schema: reactivateStaffResponseSchema,
+    signal: options?.signal,
+    fetchImpl: options?.fetchImpl,
+  });
+}
+
+export function resetStaffLogin(
+  staffId: string,
+  input: ResetStaffLoginRequest,
+  options?: RequestOpts,
+): Promise<ResetStaffLoginResponse> {
+  return apiRequest(`/staff/${encodeURIComponent(staffId)}/login/reset`, {
+    method: 'POST',
+    body: input,
+    schema: resetStaffLoginResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
   });

@@ -6,6 +6,12 @@ import {
   type CreateStaffLoginRequest,
   type CreateStaffRequest,
   type CreateStaffResponse,
+  type DeactivateStaffRequest,
+  type DeactivateStaffResponse,
+  type ReactivateStaffRequest,
+  type ReactivateStaffResponse,
+  type ResetStaffLoginRequest,
+  type ResetStaffLoginResponse,
   type StaffListQuery,
   type StaffListResponse,
   type StaffLoginInviteResponse,
@@ -18,6 +24,7 @@ import type { AuditService } from '../../platform/audit/index.js';
 import {
   getAuthorizedBranchScope,
   hasPermission,
+  isGlobalAdmin,
   RATE_LIMIT_POLICIES,
   type AuthenticatedPrincipal,
   type CreateInvitedUserResult,
@@ -61,6 +68,24 @@ export interface StaffService {
     staffId: string,
     meta?: StaffRequestMeta,
   ): Promise<StaffLoginInviteResponse>;
+  deactivateStaff(
+    principal: AuthenticatedPrincipal,
+    staffId: string,
+    input?: DeactivateStaffRequest,
+    meta?: StaffRequestMeta,
+  ): Promise<DeactivateStaffResponse>;
+  reactivateStaff(
+    principal: AuthenticatedPrincipal,
+    staffId: string,
+    input?: ReactivateStaffRequest,
+    meta?: StaffRequestMeta,
+  ): Promise<ReactivateStaffResponse>;
+  resetStaffLogin(
+    principal: AuthenticatedPrincipal,
+    staffId: string,
+    input: ResetStaffLoginRequest,
+    meta?: StaffRequestMeta,
+  ): Promise<ResetStaffLoginResponse>;
 }
 
 function escapeLikePattern(value: string): string {
@@ -812,6 +837,364 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
           ? 'A fresh 72-hour invite email was sent and any previous link was voided.'
           : delivery.warning,
       };
+    },
+
+    async deactivateStaff(principal, staffId, input = {}, meta) {
+      if (!hasPermission(principal, HR_PERMISSIONS.STAFF_DEACTIVATE, 'any')) {
+        throw AppError.forbidden();
+      }
+
+      const reason = input.reason ?? null;
+      const currentTime = now();
+
+      const result = await db.transaction(async (tx) => {
+        // Global lock order across all transactions: roles -> staff -> branches -> users.
+        // Acquiring the shared admin role lock first prevents deadlocks with role
+        // assignment/revocation and serializes last-Admin protection safely.
+        await platformUserService.lockAdminRoleForUpdate(tx);
+
+        const [existing] = await tx
+          .select()
+          .from(staff)
+          .where(eq(staff.id, staffId))
+          .for('update');
+
+        if (!existing) {
+          throw AppError.notFound('Staff member not found');
+        }
+
+        // Always enforce hr.staff.deactivate against the DB record's home branch.
+        if (!hasPermission(principal, HR_PERMISSIONS.STAFF_DEACTIVATE, existing.branchId)) {
+          throw AppError.forbidden();
+        }
+
+        if (existing.userId !== null && existing.userId === principal.userId) {
+          throw AppError.forbidden('You cannot deactivate your own staff record');
+        }
+
+        if (!existing.isActive) {
+          throw AppError.conflict('Staff member is already deactivated');
+        }
+
+        let userResult = {
+          disabledLogin: false,
+          deletedSessions: 0,
+          voidedAuthLinks: 0,
+          deletedChallenges: 0,
+        };
+
+        if (existing.userId !== null) {
+          userResult = await platformUserService.deactivateLinkedUser(
+            {
+              userId: existing.userId,
+              actor: principal,
+              branchId: existing.branchId,
+              staffId: existing.id,
+              reason,
+              now: currentTime,
+              meta,
+            },
+            tx,
+          );
+        }
+
+        const [saved] = await tx
+          .update(staff)
+          .set({
+            isActive: false,
+            deactivatedAt: currentTime,
+            updatedAt: currentTime,
+          })
+          .where(eq(staff.id, existing.id))
+          .returning();
+
+        if (!saved) {
+          throw new Error('Failed to deactivate staff record');
+        }
+
+        await auditService.record(
+          {
+            actorUserId: principal.userId,
+            branchId: saved.branchId,
+            action: 'hr.staff.deactivated',
+            targetType: 'staff',
+            targetId: saved.id,
+            outcome: 'success',
+            metadata: {
+              userId: saved.userId,
+              disabledLogin: userResult.disabledLogin,
+              deletedSessions: userResult.deletedSessions,
+              voidedAuthLinks: userResult.voidedAuthLinks,
+              deletedChallenges: userResult.deletedChallenges,
+              ...(reason ? { reason } : {}),
+            },
+            ipAddress: meta?.ipAddress ?? null,
+            userAgent: meta?.userAgent ?? null,
+            requestId: meta?.requestId ?? null,
+          },
+          tx,
+        );
+
+        return { saved, ...userResult };
+      });
+
+      const [summary] = await hydrateStaffRows([result.saved]);
+      if (!summary) {
+        throw new Error('Failed to hydrate deactivated staff summary');
+      }
+
+      return {
+        staff: summary,
+        disabledLogin: result.disabledLogin,
+        deletedSessions: result.deletedSessions,
+        voidedAuthLinks: result.voidedAuthLinks,
+        deletedChallenges: result.deletedChallenges,
+        message: result.disabledLogin
+          ? 'Staff member deactivated, login disabled, and active sessions and links revoked.'
+          : 'Staff member deactivated.',
+      };
+    },
+
+    async reactivateStaff(principal, staffId, input = {}, meta) {
+      if (!isGlobalAdmin(principal)) {
+        throw AppError.forbidden('Only a global Admin can reactivate a deactivated staff member');
+      }
+
+      const reason = input.reason ?? null;
+      const currentTime = now();
+
+      const result = await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(staff)
+          .where(eq(staff.id, staffId))
+          .for('update');
+
+        if (!existing) {
+          throw AppError.notFound('Staff member not found');
+        }
+
+        if (existing.isActive) {
+          throw AppError.conflict('Staff member is already active');
+        }
+
+        // Acquire FOR SHARE on the home branch inside the same transaction so reactivation
+        // cannot succeed on an inactive branch or race with branch deactivation.
+        await branchService.assertBranchActive(existing.branchId, tx, { forShare: true });
+
+        let reactivatedLogin = false;
+        let removedRoleCount = 0;
+        let deletedSessions = 0;
+
+        if (existing.userId !== null) {
+          const userRes = await platformUserService.reactivateLinkedUserClearingRoles(
+            {
+              userId: existing.userId,
+              actorUserId: principal.userId,
+              branchId: existing.branchId,
+              staffId: existing.id,
+              reason,
+              now: currentTime,
+              meta,
+            },
+            tx,
+          );
+          reactivatedLogin = userRes.reactivatedLogin;
+          removedRoleCount = userRes.removedRoleCount;
+          deletedSessions = userRes.deletedSessions;
+        }
+
+        const [saved] = await tx
+          .update(staff)
+          .set({
+            isActive: true,
+            deactivatedAt: null,
+            updatedAt: currentTime,
+          })
+          .where(eq(staff.id, existing.id))
+          .returning();
+
+        if (!saved) {
+          throw new Error('Failed to reactivate staff record');
+        }
+
+        await auditService.record(
+          {
+            actorUserId: principal.userId,
+            branchId: saved.branchId,
+            action: 'hr.staff.reactivated',
+            targetType: 'staff',
+            targetId: saved.id,
+            outcome: 'success',
+            metadata: {
+              userId: saved.userId,
+              reactivatedLogin,
+              removedRoleCount,
+              deletedSessions,
+              ...(reason ? { reason } : {}),
+            },
+            ipAddress: meta?.ipAddress ?? null,
+            userAgent: meta?.userAgent ?? null,
+            requestId: meta?.requestId ?? null,
+          },
+          tx,
+        );
+
+        return { saved, reactivatedLogin, removedRoleCount };
+      });
+
+      const [summary] = await hydrateStaffRows([result.saved]);
+      if (!summary) {
+        throw new Error('Failed to hydrate reactivated staff summary');
+      }
+
+      return {
+        staff: summary,
+        reactivatedLogin: result.reactivatedLogin,
+        removedRoleCount: result.removedRoleCount,
+        message: result.reactivatedLogin
+          ? `Staff member reactivated and login re-enabled. Removed ${result.removedRoleCount} previous role assignment${result.removedRoleCount === 1 ? '' : 's'} — grant roles again as needed.`
+          : 'Staff member reactivated.',
+      };
+    },
+
+    async resetStaffLogin(principal, staffId, input, meta) {
+      if (!isGlobalAdmin(principal)) {
+        throw AppError.forbidden('Only a global Admin can reset a staff login');
+      }
+
+      const normalizedEmail = input.email.trim().toLowerCase();
+      const reason = input.reason ?? null;
+      const currentTime = now();
+
+      try {
+        const { updated, reset } = await db.transaction(async (tx) => {
+          const [existing] = await tx
+            .select()
+            .from(staff)
+            .where(eq(staff.id, staffId))
+            .for('update');
+
+          if (!existing) {
+            throw AppError.notFound('Staff member not found');
+          }
+
+          if (!existing.isActive) {
+            throw AppError.conflict('Cannot reset login for a deactivated staff member');
+          }
+
+          if (existing.userId === null) {
+            throw AppError.conflict('This staff member does not have a login account');
+          }
+
+          if (existing.userId === principal.userId) {
+            throw AppError.forbidden(
+              'You cannot reset your own login through the admin recovery endpoint',
+            );
+          }
+
+          await branchService.assertBranchActive(existing.branchId, tx, { forShare: true });
+
+          const resetResult = await platformUserService.resetUserLoginForRecovery(
+            {
+              userId: existing.userId,
+              newEmail: normalizedEmail,
+              actorUserId: principal.userId,
+              branchId: existing.branchId,
+              staffId: existing.id,
+              reason,
+              now: currentTime,
+              meta,
+            },
+            tx,
+          );
+
+          const [saved] = await tx
+            .update(staff)
+            .set({
+              email: normalizedEmail,
+              updatedAt: currentTime,
+            })
+            .where(eq(staff.id, existing.id))
+            .returning();
+
+          if (!saved) {
+            throw new Error('Failed to update staff email during login reset');
+          }
+
+          await auditService.record(
+            {
+              actorUserId: principal.userId,
+              branchId: saved.branchId,
+              action: 'hr.staff.login_reset',
+              targetType: 'staff',
+              targetId: saved.id,
+              outcome: 'success',
+              metadata: {
+                userId: saved.userId,
+                previousEmail: resetResult.previousEmail,
+                newEmail: resetResult.newEmail,
+                removedTotp: resetResult.removedTotp,
+                removedPasskeyCount: resetResult.removedPasskeyCount,
+                removedBackupCodeCount: resetResult.removedRecoveryCodeCount,
+                deletedSessions: resetResult.deletedSessions,
+                voidedAuthLinks: resetResult.voidedAuthLinks,
+                deletedChallenges: resetResult.deletedChallenges,
+                inviteExpiresAt: resetResult.inviteExpiresAt.toISOString(),
+                ...(reason ? { reason } : {}),
+              },
+              ipAddress: meta?.ipAddress ?? null,
+              userAgent: meta?.userAgent ?? null,
+              requestId: meta?.requestId ?? null,
+            },
+            tx,
+          );
+
+          return { updated: saved, reset: resetResult };
+        });
+
+        const delivery = await platformUserService.deliverInviteEmail({
+          userId: reset.user.userId,
+          staffId: updated.id,
+          branchId: updated.branchId,
+          actorUserId: principal.userId,
+          to: reset.newEmail,
+          staffName: `${updated.firstName} ${updated.lastName}`,
+          rawToken: reset.rawInviteToken,
+          expiresAt: reset.inviteExpiresAt,
+          isResend: true,
+          meta,
+        });
+
+        const [summary] = await hydrateStaffRows([updated]);
+        if (!summary) {
+          throw new Error('Failed to hydrate staff summary after login reset');
+        }
+
+        return {
+          staff: summary,
+          previousEmail: reset.previousEmail,
+          newEmail: reset.newEmail,
+          removedTotp: reset.removedTotp,
+          removedPasskeyCount: reset.removedPasskeyCount,
+          removedRecoveryCodeCount: reset.removedRecoveryCodeCount,
+          deletedSessions: reset.deletedSessions,
+          voidedAuthLinks: reset.voidedAuthLinks,
+          deletedChallenges: reset.deletedChallenges,
+          inviteExpiresAt: reset.inviteExpiresAt.toISOString(),
+          inviteEmailSent: delivery.sent,
+          warning: delivery.warning,
+          message: delivery.sent
+            ? `Login reset for ${reset.newEmail}. Previous password, MFA factors, sessions, and links were cleared, and a fresh 72-hour invite was sent.`
+            : `Login reset for ${reset.newEmail} and previous credentials, MFA factors, sessions, and links were cleared, but ${delivery.warning}`,
+        };
+      } catch (error) {
+        const constraint = extractPgUniqueConstraint(error);
+        if (constraint !== null && constraint.includes('email')) {
+          throw AppError.conflict('A staff record with that email address already exists');
+        }
+        throw error;
+      }
     },
   };
 }

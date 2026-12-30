@@ -23,9 +23,12 @@ import {
 import {
   createStaff,
   createStaffLogin,
+  deactivateStaff,
   fetchStaffById,
   fetchStaffList,
+  reactivateStaff,
   resendStaffInvite,
+  resetStaffLogin,
   updateStaff,
 } from './staff.js';
 import {
@@ -39,6 +42,8 @@ import {
   isCsrfError,
   NETWORK_ERROR_MESSAGE,
   onCsrfFailure,
+  onUnauthorized,
+  SESSION_EXPIRED_MESSAGE,
   setCsrfToken,
 } from './client.js';
 
@@ -489,6 +494,68 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
     expect(calls.at(-1)?.method).toBe('POST');
     expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/login/resend-invite`);
     expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
+
+    const deactRes = await deactivateStaff(
+      staffId,
+      { reason: 'Offboarding' },
+      {
+        fetchImpl: makeFetch({
+          staff: { ...invitedStaff, isActive: false, deactivatedAt: '2026-12-30T10:00:00.000Z' },
+          disabledLogin: true,
+          deletedSessions: 2,
+          voidedAuthLinks: 1,
+          deletedChallenges: 0,
+          message: 'Deactivated.',
+        }),
+      },
+    );
+    expect(deactRes.disabledLogin).toBe(true);
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/deactivate`);
+    expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
+
+    const reactRes = await reactivateStaff(
+      staffId,
+      { reason: 'Returned' },
+      {
+        fetchImpl: makeFetch({
+          staff: invitedStaff,
+          reactivatedLogin: true,
+          removedRoleCount: 2,
+          message: 'Reactivated.',
+        }),
+      },
+    );
+    expect(reactRes.removedRoleCount).toBe(2);
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/reactivate`);
+    expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
+
+    const resetRes = await resetStaffLogin(
+      staffId,
+      { email: 'right@clinic.example', reason: 'Wrong recipient' },
+      {
+        fetchImpl: makeFetch({
+          staff: { ...invitedStaff, email: 'right@clinic.example' },
+          previousEmail: 'ada@clinic.example',
+          newEmail: 'right@clinic.example',
+          removedTotp: true,
+          removedPasskeyCount: 1,
+          removedRecoveryCodeCount: 10,
+          deletedSessions: 1,
+          voidedAuthLinks: 2,
+          deletedChallenges: 1,
+          inviteExpiresAt: '2027-01-02T10:00:00.000Z',
+          inviteEmailSent: true,
+          warning: null,
+          message: 'Login reset.',
+        }),
+      },
+    );
+    expect(resetRes.newEmail).toBe('right@clinic.example');
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/login/reset`);
+    expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
   });
 
   it('calls roles CRUD and user role assignment/revocation endpoints with CSRF headers on writes', async () => {
@@ -700,5 +767,96 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
         },
       }),
     ).rejects.toBe(abortErr);
+  });
+
+  it('notifies onUnauthorized and clears CSRF on session-expired 401 while ignoring wrong-credential 401s', async () => {
+    const events: ApiClientError[] = [];
+    const unsubscribe = onUnauthorized((err) => events.push(err));
+    try {
+      // 1. Protected API 401 clears CSRF token and fires onUnauthorized
+      setCsrfToken('active-csrf');
+      await expect(
+        fetchBranches(
+          {},
+          {
+            fetchImpl: async () =>
+              jsonResponse(
+                { error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+                401,
+              ),
+          },
+        ),
+      ).rejects.toMatchObject({ status: 401, code: 'UNAUTHORIZED' });
+      expect(getCsrfToken()).toBeNull();
+      expect(events).toHaveLength(1);
+      expect(SESSION_EXPIRED_MESSAGE).toContain('sign in again');
+
+      // 2. Wrong MFA code 401 MUST NOT fire onUnauthorized or clear pending CSRF
+      setCsrfToken('pending-csrf');
+      await expect(
+        verifyMfaChallenge(
+          { method: 'totp', code: '000000' },
+          {
+            fetchImpl: async () =>
+              jsonResponse(
+                { error: { code: 'UNAUTHORIZED', message: 'Invalid MFA code' } },
+                401,
+              ),
+          },
+        ),
+      ).rejects.toMatchObject({ status: 401 });
+      expect(getCsrfToken()).toBe('pending-csrf');
+      expect(events).toHaveLength(1);
+
+      // 3. Expired session during MFA verify ("Authentication required") DOES fire onUnauthorized
+      await expect(
+        verifyMfaChallenge(
+          { method: 'totp', code: '123456' },
+          {
+            fetchImpl: async () =>
+              jsonResponse(
+                { error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+                401,
+              ),
+          },
+        ),
+      ).rejects.toMatchObject({ status: 401 });
+      expect(getCsrfToken()).toBeNull();
+      expect(events).toHaveLength(2);
+
+      // 4. fetchAuthMe, loginWithPassword, and logout suppress onUnauthorized
+      await expect(
+        loginWithPassword(
+          { email: 'a@b.com', password: 'wrong' },
+          {
+            fetchImpl: async () =>
+              jsonResponse(
+                { error: { code: 'UNAUTHORIZED', message: 'Invalid email or password' } },
+                401,
+              ),
+          },
+        ),
+      ).rejects.toMatchObject({ status: 401 });
+      const me = await fetchAuthMe({
+        fetchImpl: async () =>
+          jsonResponse(
+            { error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+            401,
+          ),
+      });
+      expect(me).toBeNull();
+      await expect(
+        logout({
+          fetchImpl: async () =>
+            jsonResponse(
+              { error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+              401,
+            ),
+        }),
+      ).rejects.toMatchObject({ status: 401 });
+      expect(events).toHaveLength(2);
+    } finally {
+      unsubscribe();
+    }
   });
 });

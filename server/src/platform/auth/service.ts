@@ -1,7 +1,18 @@
 import { ADMIN_ROLE_SLUG } from '@eye-clinic/shared';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { AuditService } from '../audit/index.js';
-import { roles, sessions, userRoles, users, type DbExecutor, type PlatformDb } from '../db/index.js';
+import {
+  roles,
+  sessions,
+  userPasskeys,
+  userRecoveryCodes,
+  userRoles,
+  users,
+  userTotp,
+  webauthnChallenges,
+  type DbExecutor,
+  type PlatformDb,
+} from '../db/index.js';
 import type { EmailService } from '../email/index.js';
 import { AppError } from '../http/errors.js';
 import { assertCanRevokeRole, isGlobalAdmin } from './policy.js';
@@ -46,6 +57,33 @@ export type CreateInvitedUserResult = {
 export type SyncInvitedUserEmailResult =
   | { synced: false; reason: 'not_found' | 'password_already_set' | 'unchanged' }
   | { synced: true; previousEmail: string; newEmail: string; voidedTokens: number };
+
+export type DeactivateLinkedUserResult = {
+  disabledLogin: boolean;
+  deletedSessions: number;
+  voidedAuthLinks: number;
+  deletedChallenges: number;
+};
+
+export type ReactivateLinkedUserResult = {
+  reactivatedLogin: boolean;
+  removedRoleCount: number;
+  deletedSessions: number;
+};
+
+export type ResetUserLoginForRecoveryResult = {
+  user: PlatformUserLoginStatus;
+  previousEmail: string;
+  newEmail: string;
+  removedTotp: boolean;
+  removedPasskeyCount: number;
+  removedRecoveryCodeCount: number;
+  deletedSessions: number;
+  voidedAuthLinks: number;
+  deletedChallenges: number;
+  rawInviteToken: string;
+  inviteExpiresAt: Date;
+};
 
 function isPgUniqueViolation(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
@@ -122,12 +160,51 @@ export interface PlatformUserService {
     isResend?: boolean;
     meta?: PlatformUserAuditMeta;
   }): Promise<DeliverInviteEmailResult>;
+  lockAdminRoleForUpdate(executor: DbExecutor): Promise<void>;
+  deactivateLinkedUser(
+    input: {
+      userId: string;
+      actor: AuthenticatedPrincipal;
+      branchId: string;
+      staffId: string;
+      reason?: string | null;
+      now: Date;
+      meta?: PlatformUserAuditMeta;
+    },
+    executor?: DbExecutor,
+  ): Promise<DeactivateLinkedUserResult>;
+  reactivateLinkedUserClearingRoles(
+    input: {
+      userId: string;
+      actorUserId: string;
+      branchId: string;
+      staffId: string;
+      reason?: string | null;
+      now: Date;
+      meta?: PlatformUserAuditMeta;
+    },
+    executor?: DbExecutor,
+  ): Promise<ReactivateLinkedUserResult>;
+  resetUserLoginForRecovery(
+    input: {
+      userId: string;
+      newEmail: string;
+      actorUserId: string;
+      branchId: string;
+      staffId: string;
+      reason?: string | null;
+      now: Date;
+      meta?: PlatformUserAuditMeta;
+    },
+    executor?: DbExecutor,
+  ): Promise<ResetUserLoginForRecoveryResult>;
   disableUserAndDeleteSessions(
     userId: string,
     actorUserId: string | null,
     options?: {
       branchId?: string | null;
       reason?: string;
+      now?: Date;
       executor?: DbExecutor;
     },
   ): Promise<DisableUserResult>;
@@ -498,6 +575,319 @@ export function createPlatformUserService(
       }
     },
 
+    async lockAdminRoleForUpdate(executor) {
+      await executor
+        .select({ id: roles.id })
+        .from(roles)
+        .where(eq(roles.slug, ADMIN_ROLE_SLUG))
+        .for('update');
+    },
+
+    async deactivateLinkedUser(input, executor = db) {
+      const execute = async (tx: DbExecutor): Promise<DeactivateLinkedUserResult> => {
+        // Ensure admin role lock is held in case caller did not acquire it before staff lock.
+        await tx
+          .select({ id: roles.id })
+          .from(roles)
+          .where(eq(roles.slug, ADMIN_ROLE_SLUG))
+          .for('update');
+
+        const [targetUser] = await tx
+          .select({ id: users.id, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, input.userId))
+          .for('update');
+
+        if (!targetUser) {
+          return {
+            disabledLogin: false,
+            deletedSessions: 0,
+            voidedAuthLinks: 0,
+            deletedChallenges: 0,
+          };
+        }
+
+        // Security rule: If the target holds ANY role the caller could not revoke
+        // (including admin, any role containing auth.roles.manage, all-branches role,
+        // another branch's role, or higher permissions), only a global Admin may deactivate.
+        if (!isGlobalAdmin(input.actor)) {
+          const targetAssignments = await loadUserAssignments(db, targetUser.id, tx);
+          for (const assignment of targetAssignments) {
+            try {
+              assertCanRevokeRole({
+                actor: input.actor,
+                targetUserId: targetUser.id,
+                targetRoleSlug: assignment.roleSlug,
+                targetRolePermissions: assignment.permissions,
+                targetBranchId: assignment.branchId,
+              });
+            } catch {
+              throw AppError.forbidden(
+                'Only a global Admin can deactivate a staff member who holds roles you cannot revoke',
+              );
+            }
+          }
+        }
+
+        const disableResult = await this.disableUserAndDeleteSessions(
+          targetUser.id,
+          input.actor.userId,
+          {
+            branchId: input.branchId,
+            reason: input.reason ?? undefined,
+            now: input.now,
+            executor: tx,
+          },
+        );
+
+        const voidedAuthLinks = await voidPendingAuthTokens(
+          db,
+          targetUser.id,
+          ['set_password', 'password_reset', 'email_change'],
+          input.now,
+          tx,
+        );
+
+        const deletedChallenges = await tx
+          .delete(webauthnChallenges)
+          .where(eq(webauthnChallenges.userId, targetUser.id))
+          .returning({ id: webauthnChallenges.id });
+
+        return {
+          disabledLogin: disableResult.disabled,
+          deletedSessions: disableResult.deletedSessions,
+          voidedAuthLinks,
+          deletedChallenges: deletedChallenges.length,
+        };
+      };
+
+      if (executor !== db) {
+        return execute(executor);
+      }
+      return db.transaction(async (tx) => execute(tx));
+    },
+
+    async reactivateLinkedUserClearingRoles(input, executor = db) {
+      const execute = async (tx: DbExecutor): Promise<ReactivateLinkedUserResult> => {
+        const [targetUser] = await tx
+          .select({ id: users.id, email: users.email, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, input.userId))
+          .for('update');
+
+        if (!targetUser) {
+          return { reactivatedLogin: false, removedRoleCount: 0, deletedSessions: 0 };
+        }
+
+        const existingAssignments = await loadUserAssignments(db, targetUser.id, tx);
+        const removedRolesSummary = existingAssignments.map((assignment) => ({
+          roleId: assignment.roleId,
+          roleSlug: assignment.roleSlug,
+          branchId: assignment.branchId,
+        }));
+
+        // Security rule: Reactivation removes ALL old role assignments so roles must
+        // be intentionally granted again, and deletes any leftover sessions.
+        const deletedRoles = await tx
+          .delete(userRoles)
+          .where(eq(userRoles.userId, targetUser.id))
+          .returning({ id: userRoles.id });
+
+        const deletedSessions = await tx
+          .delete(sessions)
+          .where(eq(sessions.userId, targetUser.id))
+          .returning({ id: sessions.id });
+
+        await tx
+          .update(users)
+          .set({
+            isActive: true,
+            disabledAt: null,
+            updatedAt: input.now,
+          })
+          .where(eq(users.id, targetUser.id));
+
+        await auditService.record(
+          {
+            actorUserId: input.actorUserId,
+            branchId: input.branchId,
+            action: 'auth.user.reactivated',
+            targetType: 'user',
+            targetId: targetUser.id,
+            outcome: 'success',
+            metadata: {
+              staffId: input.staffId,
+              email: targetUser.email,
+              removedRoleCount: deletedRoles.length,
+              removedRoles: removedRolesSummary,
+              deletedSessions: deletedSessions.length,
+              ...(input.reason ? { reason: input.reason } : {}),
+            },
+            ipAddress: input.meta?.ipAddress ?? null,
+            userAgent: input.meta?.userAgent ?? null,
+            requestId: input.meta?.requestId ?? null,
+          },
+          tx,
+        );
+
+        return {
+          reactivatedLogin: true,
+          removedRoleCount: deletedRoles.length,
+          deletedSessions: deletedSessions.length,
+        };
+      };
+
+      if (executor !== db) {
+        return execute(executor);
+      }
+      return db.transaction(async (tx) => execute(tx));
+    },
+
+    async resetUserLoginForRecovery(input, executor = db) {
+      const normalizedEmail = input.newEmail.trim().toLowerCase();
+
+      const execute = async (tx: DbExecutor): Promise<ResetUserLoginForRecoveryResult> => {
+        const [targetUser] = await tx
+          .select({
+            id: users.id,
+            email: users.email,
+            passwordHash: users.passwordHash,
+            isActive: users.isActive,
+            disabledAt: users.disabledAt,
+          })
+          .from(users)
+          .where(eq(users.id, input.userId))
+          .for('update');
+
+        if (!targetUser) {
+          throw AppError.notFound('Linked login account not found');
+        }
+        if (!targetUser.isActive) {
+          throw AppError.conflict(
+            'Cannot reset login for a disabled user account. Reactivate the staff member first.',
+          );
+        }
+
+        const previousEmail = targetUser.email;
+        const hadExistingCredential = targetUser.passwordHash !== null;
+
+        try {
+          await tx
+            .update(users)
+            .set({
+              email: normalizedEmail,
+              passwordHash: null,
+              updatedAt: input.now,
+            })
+            .where(eq(users.id, targetUser.id));
+        } catch (error) {
+          if (isPgUniqueViolation(error)) {
+            throw AppError.conflict('A login account with that email address already exists');
+          }
+          throw error;
+        }
+
+        const deletedTotp = await tx
+          .delete(userTotp)
+          .where(eq(userTotp.userId, targetUser.id))
+          .returning({ userId: userTotp.userId });
+
+        const deletedPasskeys = await tx
+          .delete(userPasskeys)
+          .where(eq(userPasskeys.userId, targetUser.id))
+          .returning({ id: userPasskeys.id });
+
+        const deletedRecoveryCodes = await tx
+          .delete(userRecoveryCodes)
+          .where(eq(userRecoveryCodes.userId, targetUser.id))
+          .returning({ id: userRecoveryCodes.id });
+
+        const deletedChallenges = await tx
+          .delete(webauthnChallenges)
+          .where(eq(webauthnChallenges.userId, targetUser.id))
+          .returning({ id: webauthnChallenges.id });
+
+        const deletedSessions = await tx
+          .delete(sessions)
+          .where(eq(sessions.userId, targetUser.id))
+          .returning({ id: sessions.id });
+
+        // Void every previously issued auth link BEFORE issuing the fresh invite.
+        const voidedAuthLinks = await voidPendingAuthTokens(
+          db,
+          targetUser.id,
+          ['set_password', 'password_reset', 'email_change'],
+          input.now,
+          tx,
+        );
+
+        const issued = await issueAuthToken(
+          db,
+          {
+            userId: targetUser.id,
+            purpose: 'set_password',
+            ttlMs: INVITE_TOKEN_TTL_MS,
+            now: input.now,
+          },
+          tx,
+        );
+
+        await auditService.record(
+          {
+            actorUserId: input.actorUserId,
+            branchId: input.branchId,
+            action: 'auth.user.login_reset',
+            targetType: 'user',
+            targetId: targetUser.id,
+            outcome: 'success',
+            metadata: {
+              staffId: input.staffId,
+              previousEmail,
+              newEmail: normalizedEmail,
+              hadExistingCredential,
+              removedTotp: deletedTotp.length > 0,
+              removedPasskeyCount: deletedPasskeys.length,
+              removedBackupCodeCount: deletedRecoveryCodes.length,
+              deletedSessions: deletedSessions.length,
+              voidedAuthLinks,
+              deletedChallenges: deletedChallenges.length,
+              expiresAt: issued.expiresAt.toISOString(),
+              ...(input.reason ? { reason: input.reason } : {}),
+            },
+            ipAddress: input.meta?.ipAddress ?? null,
+            userAgent: input.meta?.userAgent ?? null,
+            requestId: input.meta?.requestId ?? null,
+          },
+          tx,
+        );
+
+        return {
+          user: {
+            userId: targetUser.id,
+            email: normalizedEmail,
+            isActive: true,
+            hasPassword: false,
+            disabledAt: null,
+          },
+          previousEmail,
+          newEmail: normalizedEmail,
+          removedTotp: deletedTotp.length > 0,
+          removedPasskeyCount: deletedPasskeys.length,
+          removedRecoveryCodeCount: deletedRecoveryCodes.length,
+          deletedSessions: deletedSessions.length,
+          voidedAuthLinks,
+          deletedChallenges: deletedChallenges.length,
+          rawInviteToken: issued.rawToken,
+          inviteExpiresAt: issued.expiresAt,
+        };
+      };
+
+      if (executor !== db) {
+        return execute(executor);
+      }
+      return db.transaction(async (tx) => execute(tx));
+    },
+
     async disableUserAndDeleteSessions(userId, actorUserId, options = {}) {
       const execute = async (tx: DbExecutor): Promise<DisableUserResult> => {
         // Lock the admin role row so concurrent disable-admin calls serialize safely
@@ -559,7 +949,15 @@ export function createPlatformUserService(
           }
         }
 
-        const now = new Date();
+        // Lock the target user row FOR UPDATE before disabling and deleting sessions so
+        // an in-flight login (holding users FOR SHARE) strictly serializes with disable.
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, userId))
+          .for('update');
+
+        const now = options.now ?? new Date();
         const updatedUsers = await tx
           .update(users)
           .set({

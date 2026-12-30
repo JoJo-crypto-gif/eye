@@ -103,12 +103,18 @@ describe('ToastProvider and Transitions.dev toast notifications', () => {
     expect(html).toContain('aria-label="Dismiss notification"');
   });
 
-  it('omits the toast viewport when no toasts are active', () => {
+  it('keeps the toast live regions mounted in the page even when no toasts are active', () => {
     const html = renderToStaticMarkup(
       createElement(ToastProvider, null, createElement('main', null, 'Empty')),
     );
     expect(html).toContain('Empty');
-    expect(html).not.toContain('toast-viewport');
+    expect(html).toContain('class="toast-viewport"');
+    expect(html).toContain('aria-label="Notifications"');
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('aria-live="assertive"');
+    expect(html).not.toContain('toast-card');
   });
 
   it('provides a safe no-op useToast fallback outside ToastProvider for isolated component renders', () => {

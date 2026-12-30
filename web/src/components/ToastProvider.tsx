@@ -248,7 +248,6 @@ function ToastItem({ toast, onEntered, onDismiss }: ToastItemProps) {
   }, [toast.id, toast.phase, toast.durationMs, paused, onDismiss]);
 
   const isOpen = toast.phase === 'open';
-  const isError = toast.kind === 'error';
 
   return (
     <div
@@ -256,8 +255,6 @@ function ToastItem({ toast, onEntered, onDismiss }: ToastItemProps) {
       className={`toast-card toast-card--${toast.kind} t-toast${isOpen ? ' is-open' : ''}`}
       data-open={isOpen ? 'true' : 'false'}
       data-toast-kind={toast.kind}
-      role={isError ? 'alert' : 'status'}
-      aria-live={isError ? 'assertive' : 'polite'}
       aria-atomic="true"
       onPointerEnter={() => setPaused(true)}
       onPointerLeave={() => setPaused(false)}
@@ -307,20 +304,31 @@ export type ToastViewportProps = {
 };
 
 export function ToastViewport({ toasts, onEntered, onDismiss }: ToastViewportProps) {
-  if (toasts.length === 0) {
-    return null;
-  }
+  const assertiveToasts = toasts.filter((item) => item.kind === 'error');
+  const politeToasts = toasts.filter((item) => item.kind !== 'error');
 
   return (
     <section className="toast-viewport" aria-label="Notifications">
-      {toasts.map((toast) => (
-        <ToastItem
-          key={toast.id}
-          toast={toast}
-          onEntered={onEntered}
-          onDismiss={onDismiss}
-        />
-      ))}
+      <div className="toast-region" role="alert" aria-live="assertive" aria-atomic="false">
+        {assertiveToasts.map((toast) => (
+          <ToastItem
+            key={toast.id}
+            toast={toast}
+            onEntered={onEntered}
+            onDismiss={onDismiss}
+          />
+        ))}
+      </div>
+      <div className="toast-region" role="status" aria-live="polite" aria-atomic="false">
+        {politeToasts.map((toast) => (
+          <ToastItem
+            key={toast.id}
+            toast={toast}
+            onEntered={onEntered}
+            onDismiss={onDismiss}
+          />
+        ))}
+      </div>
     </section>
   );
 }

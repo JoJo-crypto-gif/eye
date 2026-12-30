@@ -51,6 +51,7 @@ export async function fetchAuthMe(options?: CallOptions): Promise<AuthMeResponse
       schema: authMeResponseSchema,
       signal: options?.signal,
       fetchImpl: options?.fetchImpl,
+      suppressSessionExpired: true,
     });
     setCsrfToken(me.csrfToken);
     return me;
@@ -73,6 +74,7 @@ export async function loginWithPassword(
     schema: loginResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
+    suppressSessionExpired: true,
   });
   setCsrfToken(res.csrfToken);
   return res;
@@ -84,6 +86,7 @@ export async function logout(options?: CallOptions): Promise<OkMessageResponse> 
     schema: okMessageResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
+    suppressSessionExpired: true,
   });
   clearCsrfToken();
   return res;
@@ -95,6 +98,7 @@ export async function logoutAll(options?: CallOptions): Promise<OkMessageRespons
     schema: okMessageResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
+    suppressSessionExpired: true,
   });
   clearCsrfToken();
   return res;
@@ -138,6 +142,7 @@ export function reauthenticateWithPassword(
     schema: reauthenticateResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
+    credentialCheck401: true,
   });
 }
 
@@ -201,6 +206,7 @@ export async function confirmTotpSetup(
     schema: totpConfirmResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
+    credentialCheck401: true,
   });
   if (res.csrfToken) {
     setCsrfToken(res.csrfToken);
@@ -249,6 +255,7 @@ export async function verifyMfaChallenge(
     schema: loginResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
+    credentialCheck401: true,
   });
   setCsrfToken(res.csrfToken);
   return res;
@@ -284,6 +291,7 @@ export async function verifyPasskeyRegister(
     schema: passkeyRegisterVerifyResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
+    credentialCheck401: true,
   });
   if (res.csrfToken) {
     setCsrfToken(res.csrfToken);
@@ -324,6 +332,7 @@ export async function verifyPasskeyLogin(
     schema: loginResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
+    suppressSessionExpired: true,
   });
   setCsrfToken(res.csrfToken);
   return res;
@@ -350,6 +359,7 @@ export async function verifyPasskeyMfa(
     schema: loginResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
+    credentialCheck401: true,
   });
   setCsrfToken(res.csrfToken);
   return res;
@@ -376,6 +386,7 @@ export function verifyPasskeyReauth(
     schema: reauthenticateResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
+    credentialCheck401: true,
   });
 }
 

@@ -15,6 +15,7 @@ import {
   registerAuthContext,
   registerSessionResolver,
   roleRoutesPlugin,
+  type AuthTransactionTestHooks,
 } from './platform/auth/index.js';
 import { branchRoutesPlugin, createBranchService } from './platform/branches/index.js';
 import type { AppConfig, TrustProxyConfig } from './platform/config/index.js';
@@ -50,10 +51,11 @@ export type BuildAppOptions = {
   db?: PlatformDb;
   emailService?: EmailService;
   now?: () => Date;
+  authTestHooks?: AuthTransactionTestHooks;
 };
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
-  const { config, checkDatabaseHealth, db, emailService, now } = options;
+  const { config, checkDatabaseHealth, db, emailService, now, authTestHooks } = options;
 
   const app = Fastify({
     logger: buildLoggerOptions(config),
@@ -120,6 +122,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       rateLimiter,
       emailService: resolvedEmailService,
       now,
+      testHooks: authTestHooks,
     });
 
     await app.register(mfaRoutesPlugin, {
@@ -129,6 +132,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       rateLimiter,
       allowedOrigins,
       now,
+      testHooks: authTestHooks,
     });
 
     const hrBranchStaffService = createHrBranchStaffService(db);
@@ -154,6 +158,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       branchService,
       platformUserService,
       rateLimiter,
+      reauthWindowMs: config.REAUTH_WINDOW_MS,
       now,
     });
   }

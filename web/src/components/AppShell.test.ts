@@ -16,9 +16,14 @@ import {
   CSRF_SESSION_CHANGED_MESSAGE,
   getCsrfToken,
   NETWORK_ERROR_MESSAGE,
+  SESSION_EXPIRED_MESSAGE,
   setCsrfToken,
 } from '../api/client.js';
-import { handleCsrfSessionChange, renderAuthenticatedSession } from '../features/auth/AuthApp.js';
+import {
+  handleCsrfSessionChange,
+  handleSessionUnauthorized,
+  renderAuthenticatedSession,
+} from '../features/auth/AuthApp.js';
 import { AccountSecurityPage } from '../features/auth/pages/AccountSecurityPage.js';
 import { LoginPage } from '../features/auth/pages/LoginPage.js';
 import { performSignOut } from '../features/auth/sign-out.js';
@@ -384,6 +389,45 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(htmlWithError).toContain('role="alert"');
     expect(htmlWithError).toContain('Database temporarily unavailable');
     expect(htmlWithError).toContain('admin@clinic.example');
+
+    // 7. 401 while app thinks it is signed in -> clears session & CSRF, shows sign-in with short message
+    setCsrfToken('active-csrf-before-401');
+    const clearSession = vi.fn();
+    const setNotice = vi.fn();
+    const navigate = vi.fn();
+
+    const handled = handleSessionUnauthorized({
+      isSignedIn: true,
+      currentPathname: '/roles',
+      clearSession,
+      setSessionNotice: setNotice,
+      navigate,
+    });
+    expect(handled).toBe(true);
+    expect(getCsrfToken()).toBeNull();
+    expect(clearSession).toHaveBeenCalledTimes(1);
+    expect(setNotice).toHaveBeenCalledWith(SESSION_EXPIRED_MESSAGE);
+    expect(navigate).toHaveBeenCalledWith('/login');
+
+    const expiredLoginHtml = renderToStaticMarkup(
+      createElement(LoginPage, {
+        onAuthenticated: async () => {},
+        onNavigate: () => {},
+        sessionNotice: SESSION_EXPIRED_MESSAGE,
+      }),
+    );
+    expect(expiredLoginHtml).toContain(SESSION_EXPIRED_MESSAGE);
+
+    // When already anonymous, 401 handler is a no-op
+    const ignored = handleSessionUnauthorized({
+      isSignedIn: false,
+      currentPathname: '/login',
+      clearSession,
+      setSessionNotice: setNotice,
+      navigate,
+    });
+    expect(ignored).toBe(false);
+    expect(clearSession).toHaveBeenCalledTimes(1);
   });
 
   it('keys authenticated AppShell and MFA views by user.id so switching accounts in another tab clears stale page state', () => {

@@ -24,7 +24,19 @@ export type StaffFormDialogProps = {
   writableBranches: readonly StaffBranchOption[];
   onSaved: (staff: CreateStaffResponse) => void;
   onCancel: () => void;
+  /** Optional initial branch selection override (used by render tests). */
+  initialBranchId?: string;
 };
+
+export function isBranchTransferSelection(
+  staff: Pick<StaffSummary, 'branchId'> | null,
+  selectedBranchId: string,
+): boolean {
+  return staff !== null && selectedBranchId.length > 0 && selectedBranchId !== staff.branchId;
+}
+
+export const BRANCH_TRANSFER_ROLES_NOTICE =
+  'Changing a staff member’s home branch does not move their existing role assignments. Review and update branch roles separately after saving.';
 
 /**
  * Native modal `<dialog>` for creating or editing a clinic staff record.
@@ -37,6 +49,7 @@ export function StaffFormDialog({
   writableBranches,
   onSaved,
   onCancel,
+  initialBranchId,
 }: StaffFormDialogProps) {
   const isEdit = staff !== null;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -72,20 +85,23 @@ export function StaffFormDialog({
     ];
   }, [staff, writableBranches]);
 
-  const [branchId, setBranchId] = useState('');
-  const [employeeCode, setEmployeeCode] = useState('');
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [jobTitle, setJobTitle] = useState('');
-  const [department, setDepartment] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [hireDate, setHireDate] = useState('');
+  const [branchId, setBranchId] = useState(
+    () => initialBranchId ?? staff?.branchId ?? selectableBranches[0]?.id ?? '',
+  );
+  const [employeeCode, setEmployeeCode] = useState(staff?.employeeCode ?? '');
+  const [firstName, setFirstName] = useState(staff?.firstName ?? '');
+  const [lastName, setLastName] = useState(staff?.lastName ?? '');
+  const [jobTitle, setJobTitle] = useState(staff?.jobTitle ?? '');
+  const [department, setDepartment] = useState(staff?.department ?? '');
+  const [email, setEmail] = useState(staff?.email ?? '');
+  const [phone, setPhone] = useState(staff?.phone ?? '');
+  const [hireDate, setHireDate] = useState(staff?.hireDate ?? '');
   const [createLogin, setCreateLogin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const effectiveBranchId = branchId || staff?.branchId || selectableBranches[0]?.id || '';
+  const isTransferringBranch = isBranchTransferSelection(staff, branchId);
   const canCreateLoginForBranch = Boolean(
     !isEdit &&
       effectiveBranchId &&
@@ -99,7 +115,7 @@ export function StaffFormDialog({
 
   useEffect(() => {
     if (!open) return;
-    setBranchId(staff?.branchId ?? selectableBranches[0]?.id ?? '');
+    setBranchId(initialBranchId ?? staff?.branchId ?? selectableBranches[0]?.id ?? '');
     setEmployeeCode(staff?.employeeCode ?? '');
     setFirstName(staff?.firstName ?? '');
     setLastName(staff?.lastName ?? '');
@@ -111,7 +127,7 @@ export function StaffFormDialog({
     setCreateLogin(false);
     setError(null);
     setBusy(false);
-  }, [open, staff, selectableBranches]);
+  }, [open, staff, selectableBranches, initialBranchId]);
 
   useEffect(() => {
     if (!canCreateLoginForBranch && createLogin) {
@@ -268,7 +284,7 @@ export function StaffFormDialog({
               autoFocus
               hint={
                 isEdit
-                  ? 'Moving a staff member requires staff write access at both branches.'
+                  ? 'Moving a staff member requires staff write access at both branches. Role assignments do not move automatically.'
                   : undefined
               }
               options={
@@ -298,6 +314,10 @@ export function StaffFormDialog({
               required
             />
           </div>
+
+          {isTransferringBranch ? (
+            <AlertBanner kind="info">{BRANCH_TRANSFER_ROLES_NOTICE}</AlertBanner>
+          ) : null}
 
           <div className="form-row-2">
             <FloatingField

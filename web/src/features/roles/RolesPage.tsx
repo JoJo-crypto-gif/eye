@@ -24,11 +24,19 @@ export type RolesPageProps = {
   initialData?: RoleListResponse;
   /** Optional initial permission catalogue (used by render tests). */
   initialCatalog?: readonly PermissionCatalogItem[];
+  /** Optional initial load error (used by render tests). */
+  initialError?: string | null;
 };
 
 const PAGE_SIZE = 20;
 
-export function RolesPage({ me, onNavigate, initialData, initialCatalog }: RolesPageProps) {
+export function RolesPage({
+  me,
+  onNavigate,
+  initialData,
+  initialCatalog,
+  initialError = null,
+}: RolesPageProps) {
   const canReadRoles = hasAnyPermission(me, PLATFORM_PERMISSIONS.AUTH_ROLES_READ);
   const canManageRoles = isGlobalAdminUser(me);
 
@@ -37,8 +45,10 @@ export function RolesPage({ me, onNavigate, initialData, initialCatalog }: Roles
   const [catalog, setCatalog] = useState<readonly PermissionCatalogItem[]>(
     () => initialCatalog ?? PERMISSION_CATALOG,
   );
-  const [loading, setLoading] = useState(initialData === undefined && canReadRoles);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(
+    initialData === undefined && initialError === null && canReadRoles,
+  );
+  const [error, setError] = useState<string | null>(initialError);
 
   const [page, setPage] = useState(initialData?.pagination.page ?? 1);
   const [searchInput, setSearchInput] = useState('');
@@ -289,6 +299,21 @@ export function RolesPage({ me, onNavigate, initialData, initialCatalog }: Roles
               <span className="t-skel-bar" style={{ width: '50%', height: '0.75rem' }} />
             </div>
           </div>
+        ) : error && items.length === 0 ? (
+          <div className="empty-state">
+            <p className="empty-state-title">Could not load roles.</p>
+            <p className="empty-state-desc">
+              Review the error above and try loading the roles list again.
+            </p>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm t-press t-focus-ring"
+              onClick={() => void loadRoles()}
+              disabled={loading}
+            >
+              Retry
+            </button>
+          </div>
         ) : items.length === 0 ? (
           <div className="empty-state">
             <span className="empty-state-icon" aria-hidden="true">
@@ -455,6 +480,7 @@ export function RolesPage({ me, onNavigate, initialData, initialCatalog }: Roles
         <>
           <RoleFormDialog
             open={dialogOpen}
+            me={me}
             role={editingRole}
             permissionCatalog={catalog}
             onSaved={(saved, terminated) => void handleSaved(saved, terminated)}

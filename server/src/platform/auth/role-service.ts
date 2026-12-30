@@ -485,25 +485,30 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
           }
 
           // Dual-defense require_mfa enforcement (trigger 1): when require_mfa switches
-          // false -> true, terminate every session of affected users that has not passed MFA.
+          // false -> true, lock affected users rows FOR UPDATE (sorted by id ASC, obeying
+          // global lock order roles -> users) before terminating every unverified session
+          // so an in-flight login cannot commit a pre-MFA session after deletion.
           let terminatedSessions = 0;
           if (!existing.requireMfa && saved.requireMfa) {
             const affectedUsers = await tx
               .selectDistinct({ userId: userRoles.userId })
               .from(userRoles)
-              .where(eq(userRoles.roleId, saved.id));
+              .where(eq(userRoles.roleId, saved.id))
+              .orderBy(asc(userRoles.userId));
 
-            if (affectedUsers.length > 0) {
+            const affectedUserIds = affectedUsers.map((row) => row.userId);
+            if (affectedUserIds.length > 0) {
+              await tx
+                .select({ id: users.id })
+                .from(users)
+                .where(inArray(users.id, affectedUserIds))
+                .orderBy(asc(users.id))
+                .for('update');
+
               const deleted = await tx
                 .delete(sessions)
                 .where(
-                  and(
-                    inArray(
-                      sessions.userId,
-                      affectedUsers.map((row) => row.userId),
-                    ),
-                    isNull(sessions.mfaVerifiedAt),
-                  ),
+                  and(inArray(sessions.userId, affectedUserIds), isNull(sessions.mfaVerifiedAt)),
                 )
                 .returning({ id: sessions.id });
               terminatedSessions = deleted.length;

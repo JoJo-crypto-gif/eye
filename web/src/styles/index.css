@@ -1816,7 +1816,14 @@ code {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.5rem;
+  pointer-events: none;
+}
+
+.toast-region {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   pointer-events: none;
 }
 
@@ -1828,6 +1835,7 @@ code {
   width: fit-content;
   min-width: min(20rem, 100%);
   max-width: 100%;
+  margin-block-end: 0.5rem;
   padding: 0.75rem 0.875rem;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);

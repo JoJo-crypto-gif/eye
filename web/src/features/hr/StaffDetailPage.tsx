@@ -4,18 +4,29 @@ import {
   type AuthMeResponse,
   type StaffSummary,
 } from '@eye-clinic/shared';
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { fetchBranches } from '../../api/branches.js';
-import { createStaffLogin, fetchStaffById, resendStaffInvite } from '../../api/staff.js';
+import {
+  createStaffLogin,
+  fetchStaffById,
+  resendStaffInvite,
+  resetStaffLogin,
+} from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { FloatingField } from '../../components/FloatingField.js';
 import { PageHeader } from '../../components/PageHeader.js';
 import { Spinner } from '../../components/Spinner.js';
 import { useToast } from '../../components/ToastProvider.js';
-import { hasAnyPermission, hasPermissionForBranch } from '../auth/access.js';
-import { formatAuthError } from '../auth/errors.js';
+import { hasAnyPermission, hasPermissionForBranch, isGlobalAdminUser } from '../auth/access.js';
+import { ReauthDialog } from '../auth/components/ReauthDialog.js';
+import { formatAuthError, isReauthRequiredError } from '../auth/errors.js';
 import { StaffRolesCard } from '../roles/StaffRolesCard.js';
 import { StaffFormDialog, type StaffBranchOption } from './StaffFormDialog.js';
+import {
+  DeactivateStaffDialog,
+  ReactivateStaffDialog,
+  ResetStaffLoginDialog,
+} from './StaffLifecycleDialogs.js';
 import { formatLoginStatusBadge } from './StaffPage.js';
 
 export type StaffDetailPageProps = {
@@ -60,8 +71,23 @@ export function StaffDetailPage({
     initialBanner,
   );
   const [editOpen, setEditOpen] = useState(false);
+  const [deactivateOpen, setDeactivateOpen] = useState(false);
+  const [reactivateOpen, setReactivateOpen] = useState(false);
+  const [resetLoginOpen, setResetLoginOpen] = useState(false);
+  const [resetLoginBusy, setResetLoginBusy] = useState(false);
+  const [resetLoginError, setResetLoginError] = useState<string | null>(null);
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthenticatedUntil, setReauthenticatedUntil] = useState<string | null>(
+    me.reauthenticatedUntil,
+  );
+  const pendingResetPayloadRef = useRef<{ email: string; reason?: string } | null>(null);
+  const [rolesRefreshKey, setRolesRefreshKey] = useState(0);
   const [inviteEmailInput, setInviteEmailInput] = useState('');
   const [inviteBusy, setInviteBusy] = useState(false);
+
+  useEffect(() => {
+    setReauthenticatedUntil(me.reauthenticatedUntil);
+  }, [me.reauthenticatedUntil]);
 
   const loadRecord = useCallback(
     async (signal?: AbortSignal) => {
@@ -142,6 +168,9 @@ export function StaffDetailPage({
     );
   }
 
+  const isGlobalAdmin = isGlobalAdminUser(me);
+  const isSelfRecord = record !== null && record.userId !== null && record.userId === me.user.id;
+
   const canEditRecord =
     record !== null &&
     record.isActive &&
@@ -152,7 +181,84 @@ export function StaffDetailPage({
     record !== null &&
     hasPermissionForBranch(me, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, record.branchId);
 
+  const canDeactivateRecord =
+    record !== null &&
+    record.isActive &&
+    !isSelfRecord &&
+    hasPermissionForBranch(me, HR_PERMISSIONS.STAFF_DEACTIVATE, record.branchId);
+
+  const canReactivateRecord = record !== null && !record.isActive && isGlobalAdmin;
+
+  const canResetLogin =
+    record !== null &&
+    isGlobalAdmin &&
+    record.isActive &&
+    record.userId !== null &&
+    !isSelfRecord &&
+    record.loginStatus.state !== 'disabled';
+
   const loginBadge = record ? formatLoginStatusBadge(record.loginStatus.state) : null;
+
+  function hasFreshReauthWindow(): boolean {
+    if (!reauthenticatedUntil) return false;
+    const untilMs = Date.parse(reauthenticatedUntil);
+    return Number.isFinite(untilMs) && untilMs > Date.now() + 5_000;
+  }
+
+  async function executeResetStaffLogin(payload: { email: string; reason?: string }) {
+    if (!record) return;
+    setResetLoginBusy(true);
+    setResetLoginError(null);
+    setError(null);
+    try {
+      const res = await resetStaffLogin(record.id, payload);
+      setRecord(res.staff);
+      setResetLoginOpen(false);
+      pendingResetPayloadRef.current = null;
+      if (res.inviteEmailSent) {
+        toast.success(
+          `${res.message} Setup link valid until ${formatDateTime(res.inviteExpiresAt)}.`,
+          6500,
+        );
+      } else {
+        setBanner({
+          kind: 'warn',
+          text: res.warning ?? res.message,
+        });
+      }
+    } catch (err: unknown) {
+      if (isReauthRequiredError(err)) {
+        setReauthenticatedUntil(null);
+        pendingResetPayloadRef.current = payload;
+        setResetLoginOpen(false);
+        setReauthOpen(true);
+        return;
+      }
+      setResetLoginError(formatAuthError(err, 'Could not reset staff login.'));
+    } finally {
+      setResetLoginBusy(false);
+    }
+  }
+
+  function handleResetLoginSubmit(payload: { email: string; reason?: string }) {
+    if (hasFreshReauthWindow()) {
+      void executeResetStaffLogin(payload);
+    } else {
+      pendingResetPayloadRef.current = payload;
+      setResetLoginOpen(false);
+      setReauthOpen(true);
+    }
+  }
+
+  async function handleReauthSuccess(nextUntil: string) {
+    setReauthenticatedUntil(nextUntil);
+    setReauthOpen(false);
+    const pending = pendingResetPayloadRef.current;
+    if (pending) {
+      setResetLoginOpen(true);
+      await executeResetStaffLogin(pending);
+    }
+  }
 
   async function handleCreateLogin(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -255,18 +361,44 @@ export function StaffDetailPage({
             title={`${record.firstName} ${record.lastName}`}
             description={`${record.jobTitle} · ${record.branchName} (${record.employeeCode})`}
             actions={
-              canEditRecord ? (
-                <button
-                  type="button"
-                  className="btn btn--primary btn--sm t-press t-focus-ring"
-                  onClick={() => {
-                    setBanner(null);
-                    setEditOpen(true);
-                  }}
-                >
-                  Edit details
-                </button>
-              ) : null
+              <>
+                {canEditRecord ? (
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm t-press t-focus-ring"
+                    onClick={() => {
+                      setBanner(null);
+                      setEditOpen(true);
+                    }}
+                  >
+                    Edit details
+                  </button>
+                ) : null}
+                {canDeactivateRecord ? (
+                  <button
+                    type="button"
+                    className="btn btn--danger btn--sm t-press t-focus-ring"
+                    onClick={() => {
+                      setBanner(null);
+                      setDeactivateOpen(true);
+                    }}
+                  >
+                    Deactivate staff
+                  </button>
+                ) : null}
+                {canReactivateRecord ? (
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm t-press t-focus-ring"
+                    onClick={() => {
+                      setBanner(null);
+                      setReactivateOpen(true);
+                    }}
+                  >
+                    Reactivate staff
+                  </button>
+                ) : null}
+              </>
             }
           />
 
@@ -324,6 +456,12 @@ export function StaffDetailPage({
                   <dt>Last updated</dt>
                   <dd className="tabular-nums">{formatDateTime(record.updatedAt)}</dd>
                 </div>
+                {record.deactivatedAt ? (
+                  <div className="detail-dl-row">
+                    <dt>Deactivated</dt>
+                    <dd className="tabular-nums">{formatDateTime(record.deactivatedAt)}</dd>
+                  </div>
+                ) : null}
               </dl>
             </section>
 
@@ -418,16 +556,43 @@ export function StaffDetailPage({
                 <p className="field-hint" style={{ marginBlockStart: '1rem' }}>
                   {record.isActive
                     ? record.loginStatus.state === 'active'
-                      ? 'Password is set. Manage role assignments below; staff deactivation will be enabled in the next step.'
+                      ? 'Password is set. Manage role assignments below.'
                       : 'Staff records and logins are separate. Creating logins requires user-write permission at this branch.'
-                    : 'This staff record is inactive and cannot be edited or invited.'}
+                    : 'This staff record is inactive. Only a global Administrator can reactivate it.'}
                 </p>
               )}
+
+              {canResetLogin ? (
+                <div className="login-action-panel">
+                  <p className="field-hint">
+                    <strong>Wrong recipient recovery (Admin):</strong> If this invite or login
+                    reached the wrong person, replace the email, wipe password, MFA factors,
+                    sessions, and pending links, and issue a fresh 72-hour setup invite.
+                  </p>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn btn--danger btn--sm t-press t-focus-ring"
+                      onClick={() => {
+                        setResetLoginError(null);
+                        setResetLoginOpen(true);
+                      }}
+                    >
+                      Reset login &amp; change email
+                    </button>
+                  </div>
+                </div>
+              ) : null}
             </section>
           </div>
 
           {record.userId ? (
-            <StaffRolesCard me={me} staff={record} branches={branches} />
+            <StaffRolesCard
+              key={`${record.userId}-${rolesRefreshKey}`}
+              me={me}
+              staff={record}
+              branches={branches}
+            />
           ) : null}
 
           {canEditRecord ? (
@@ -439,19 +604,80 @@ export function StaffDetailPage({
               onSaved={(saved) => {
                 const invitedEmailChanged =
                   record.loginStatus.state === 'invited' && saved.email !== record.email;
+                const transferred = saved.branchId !== record.branchId;
                 setEditOpen(false);
                 setRecord(saved);
+                const transferNote = transferred
+                  ? ' Role assignments do not move automatically — review their branch roles below.'
+                  : '';
                 if (invitedEmailChanged) {
-                  toast.success(
-                    `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — click Resend invite to email a fresh link.`,
-                    7000,
-                  );
+                  setBanner({
+                    kind: 'warn',
+                    text: `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — click Resend invite to email a fresh link.${transferNote}`,
+                  });
                 } else {
-                  toast.success(`Updated staff record for ${saved.firstName} ${saved.lastName}.`);
+                  toast.success(
+                    `Updated staff record for ${saved.firstName} ${saved.lastName}.${transferNote}`,
+                    transferred ? 7000 : undefined,
+                  );
                 }
               }}
               onCancel={() => setEditOpen(false)}
             />
+          ) : null}
+
+          {canDeactivateRecord ? (
+            <DeactivateStaffDialog
+              open={deactivateOpen}
+              staff={record}
+              onDeactivated={(res) => {
+                setDeactivateOpen(false);
+                setRecord(res.staff);
+                toast.success(res.message, 6000);
+              }}
+              onCancel={() => setDeactivateOpen(false)}
+            />
+          ) : null}
+
+          {canReactivateRecord ? (
+            <ReactivateStaffDialog
+              open={reactivateOpen}
+              staff={record}
+              onReactivated={(res) => {
+                setReactivateOpen(false);
+                setRecord(res.staff);
+                setRolesRefreshKey((prev) => prev + 1);
+                setBanner({ kind: 'warn', text: res.message });
+              }}
+              onCancel={() => setReactivateOpen(false)}
+            />
+          ) : null}
+
+          {canResetLogin ? (
+            <>
+              <ResetStaffLoginDialog
+                open={resetLoginOpen}
+                staff={record}
+                busy={resetLoginBusy}
+                error={resetLoginError}
+                onSubmit={handleResetLoginSubmit}
+                onCancel={() => {
+                  pendingResetPayloadRef.current = null;
+                  setResetLoginError(null);
+                  setResetLoginOpen(false);
+                }}
+              />
+              <ReauthDialog
+                open={reauthOpen}
+                mfa={me.mfa}
+                reasonText="Confirm your identity before resetting another staff member’s login, password, and MFA."
+                onSuccess={(until) => void handleReauthSuccess(until)}
+                onCancel={() => {
+                  pendingResetPayloadRef.current = null;
+                  setReauthOpen(false);
+                }}
+              />
+            </>
           ) : null}
         </>
       ) : null}

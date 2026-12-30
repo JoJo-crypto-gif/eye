@@ -43,6 +43,7 @@ import {
   requireSession,
 } from './guards.js';
 import { getUserMfaSummary } from './mfa-helpers.js';
+import type { AuthTransactionTestHooks } from './types.js';
 import { RATE_LIMIT_POLICIES, type RateLimiter } from './rate-limit.js';
 import {
   clearSessionCookie,
@@ -92,10 +93,11 @@ export type AuthRoutesOptions = {
   rateLimiter: RateLimiter;
   emailService: EmailService;
   now?: () => Date;
+  testHooks?: AuthTransactionTestHooks;
 };
 
 export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (app, options) => {
-  const { db, config, auditService, rateLimiter, emailService } = options;
+  const { db, config, auditService, rateLimiter, emailService, testHooks } = options;
   const now = options.now ?? (() => new Date());
   const typedApp = app.withTypeProvider<ZodTypeProvider>();
 
@@ -164,58 +166,137 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
         throw AppError.unauthorized('Invalid email or password');
       }
 
-      const mfaSummary = await getUserMfaSummary(db, user.id);
-      const hasEnrolledMfa = mfaSummary.totpEnabled || mfaSummary.passkeyCount > 0;
+      if (testHooks?.onBeforeSessionTransaction) {
+        await testHooks.onBeforeSessionTransaction({
+          flow: 'password_login',
+          userId: user.id,
+        });
+      }
 
-      const mfaStatus: SessionMfaStatus = hasEnrolledMfa
-        ? 'pending_challenge'
-        : mfaSummary.mfaRequiredByRole
-          ? 'pending_setup'
-          : 'verified';
+      // Create the session inside a transaction that locks the user row FOR SHARE,
+      // re-verifies the user is still active and credentials are unchanged, and reads
+      // MFA status inside the same transaction so concurrent deactivation, password reset,
+      // login reset, or require_mfa changes serialize safely.
+      const loginTxResult = await db.transaction(async (tx) => {
+        const [currentUser] = await tx
+          .select({
+            id: users.id,
+            email: users.email,
+            passwordHash: users.passwordHash,
+            isActive: users.isActive,
+          })
+          .from(users)
+          .where(eq(users.id, user.id))
+          .for('share');
 
-      const { session, rawToken } = await createSession(db, {
-        userId: user.id,
-        mfaStatus,
-        mfaVerifiedAt: null,
-        ipAddress: request.ip,
-        userAgent,
-        maxAgeMs: config.SESSION_MAX_AGE_MS,
-        now: currentTime,
+        if (!currentUser || !currentUser.isActive) {
+          return { ok: false as const, reason: 'account_disabled' };
+        }
+
+        if (
+          currentUser.passwordHash === null ||
+          currentUser.passwordHash !== user.passwordHash ||
+          currentUser.email.toLowerCase() !== normalizedEmail
+        ) {
+          return { ok: false as const, reason: 'credentials_changed' };
+        }
+
+        const mfaSummary = await getUserMfaSummary(db, currentUser.id, tx);
+        const hasEnrolledMfa = mfaSummary.totpEnabled || mfaSummary.passkeyCount > 0;
+
+        const mfaStatus: SessionMfaStatus = hasEnrolledMfa
+          ? 'pending_challenge'
+          : mfaSummary.mfaRequiredByRole
+            ? 'pending_setup'
+            : 'verified';
+
+        const { session, rawToken } = await createSession(
+          db,
+          {
+            userId: currentUser.id,
+            mfaStatus,
+            mfaVerifiedAt: null,
+            ipAddress: request.ip,
+            userAgent,
+            maxAgeMs: config.SESSION_MAX_AGE_MS,
+            now: currentTime,
+          },
+          tx,
+        );
+
+        await auditService.record(
+          {
+            actorUserId: currentUser.id,
+            action: mfaStatus === 'verified' ? 'auth.login.succeeded' : 'auth.login.mfa_required',
+            targetType: 'user',
+            targetId: currentUser.id,
+            outcome: 'success',
+            metadata: { mfaStatus },
+            ipAddress: request.ip,
+            userAgent,
+            requestId: request.id,
+          },
+          tx,
+        );
+
+        if (testHooks?.onInsideSessionTransaction) {
+          await testHooks.onInsideSessionTransaction({
+            flow: 'password_login',
+            userId: currentUser.id,
+          });
+        }
+
+        return {
+          ok: true as const,
+          userId: currentUser.id,
+          email: currentUser.email,
+          mfaStatus,
+          session,
+          rawToken,
+        };
       });
 
-      if (mfaStatus === 'verified') {
+      if (!loginTxResult.ok) {
+        await auditService.record({
+          actorUserId: user.id,
+          action: 'auth.login.failed',
+          targetType: 'user',
+          targetId: user.id,
+          outcome: 'failure',
+          metadata: {
+            email: normalizedEmail,
+            reason: loginTxResult.reason,
+          },
+          ipAddress: request.ip,
+          userAgent,
+          requestId: request.id,
+        });
+        throw AppError.unauthorized('Invalid email or password');
+      }
+
+      // Update lastLoginAt outside the FOR SHARE transaction so concurrent logins for the
+      // same user never deadlock upgrading FOR SHARE -> UPDATE.
+      if (loginTxResult.mfaStatus === 'verified') {
         await db
           .update(users)
           .set({ lastLoginAt: currentTime, updatedAt: currentTime })
-          .where(eq(users.id, user.id));
+          .where(and(eq(users.id, loginTxResult.userId), eq(users.isActive, true)));
       }
 
-      await auditService.record({
-        actorUserId: user.id,
-        action: mfaStatus === 'verified' ? 'auth.login.succeeded' : 'auth.login.mfa_required',
-        targetType: 'user',
-        targetId: user.id,
-        outcome: 'success',
-        metadata: { mfaStatus },
-        ipAddress: request.ip,
-        userAgent,
-        requestId: request.id,
-      });
-
       await reservation.release();
-      setSessionCookie(reply, rawToken, config);
+      setSessionCookie(reply, loginTxResult.rawToken, config);
 
       const status =
-        mfaStatus === 'verified'
+        loginTxResult.mfaStatus === 'verified'
           ? ('authenticated' as const)
-          : mfaStatus === 'pending_challenge'
+          : loginTxResult.mfaStatus === 'pending_challenge'
             ? ('mfa_challenge_required' as const)
             : ('mfa_setup_required' as const);
 
       return reply.status(200).send({
         status,
-        user: { id: user.id, email: user.email },
-        csrfToken: generateCsrfToken(session.id, config.CSRF_SECRET),
+        user: { id: loginTxResult.userId, email: loginTxResult.email },
+        csrfToken: generateCsrfToken(loginTxResult.session.id, config.CSRF_SECRET),
       });
     },
   );
@@ -235,17 +316,30 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
       const authSession = request.authSession!;
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      await db.delete(sessions).where(eq(sessions.id, authSession.sessionId));
+      await db.transaction(async (tx) => {
+        // Lock the user row before deleting the session so logout serializes with any
+        // concurrent rotation (e.g. MFA verification or password change) on this session.
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, authSession.userId))
+          .for('update');
 
-      await auditService.record({
-        actorUserId: authSession.userId,
-        action: 'auth.logout',
-        targetType: 'user',
-        targetId: authSession.userId,
-        outcome: 'success',
-        ipAddress: request.ip,
-        userAgent,
-        requestId: request.id,
+        await tx.delete(sessions).where(eq(sessions.id, authSession.sessionId));
+
+        await auditService.record(
+          {
+            actorUserId: authSession.userId,
+            action: 'auth.logout',
+            targetType: 'user',
+            targetId: authSession.userId,
+            outcome: 'success',
+            ipAddress: request.ip,
+            userAgent,
+            requestId: request.id,
+          },
+          tx,
+        );
       });
 
       clearSessionCookie(reply, config);
@@ -268,21 +362,34 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
       const authSession = request.authSession!;
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      const deleted = await db
-        .delete(sessions)
-        .where(eq(sessions.userId, authSession.userId))
-        .returning({ id: sessions.id });
+      await db.transaction(async (tx) => {
+        // Lock the user row FOR UPDATE before deleting all sessions so an in-flight
+        // login (holding users FOR SHARE) cannot commit a session that survives logout-all.
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, authSession.userId))
+          .for('update');
 
-      await auditService.record({
-        actorUserId: authSession.userId,
-        action: 'auth.logout_all',
-        targetType: 'user',
-        targetId: authSession.userId,
-        outcome: 'success',
-        metadata: { deletedSessions: deleted.length },
-        ipAddress: request.ip,
-        userAgent,
-        requestId: request.id,
+        const deleted = await tx
+          .delete(sessions)
+          .where(eq(sessions.userId, authSession.userId))
+          .returning({ id: sessions.id });
+
+        await auditService.record(
+          {
+            actorUserId: authSession.userId,
+            action: 'auth.logout_all',
+            targetType: 'user',
+            targetId: authSession.userId,
+            outcome: 'success',
+            metadata: { deletedSessions: deleted.length },
+            ipAddress: request.ip,
+            userAgent,
+            requestId: request.id,
+          },
+          tx,
+        );
       });
 
       clearSessionCookie(reply, config);
@@ -347,6 +454,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           totpEnabled: mfaSummary.totpEnabled,
           passkeyCount: mfaSummary.passkeyCount,
           mfaRequiredByRole: mfaSummary.mfaRequiredByRole,
+          sessionMfaVerified: authSession.mfaVerifiedAt !== null,
         },
         reauthenticatedUntil,
         csrfToken: generateCsrfToken(authSession.sessionId, config.CSRF_SECRET),
@@ -470,11 +578,13 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           throw AppError.validation('Invalid or expired token');
         }
 
+        // Lock the target user row FOR UPDATE before checking status, updating the password,
+        // and deleting sessions so any in-flight login/MFA flow strictly serializes.
         const [targetUser] = await tx
           .select({ id: users.id, isActive: users.isActive })
           .from(users)
           .where(eq(users.id, claimed.userId))
-          .limit(1);
+          .for('update');
 
         if (!targetUser || !targetUser.isActive) {
           throw AppError.forbidden('Account is disabled');
@@ -589,151 +699,218 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
         throw AppError.unauthorized('Invalid credentials');
       }
 
-      const mfaSummary = await getUserMfaSummary(db, user.id);
-      const hasMfaEnabled = mfaSummary.totpEnabled || mfaSummary.passkeyCount > 0;
-      let secondFactorUsed: 'none' | 'totp' | 'recovery_code' = 'none';
+      type ReauthTxFailure = {
+        ok: false;
+        reason: string;
+        status: 'unauthorized_session' | 'unauthorized_credentials' | 'unauthorized_factor' | 'forbidden_mfa';
+      };
+      type ReauthTxOutcome =
+        | ReauthTxFailure
+        | { ok: true; secondFactorUsed: 'none' | 'totp' | 'recovery_code' };
 
-      if (hasMfaEnabled) {
-        if (request.body.totpCode && mfaSummary.totpRow && mfaSummary.totpRow.verifiedAt !== null) {
-          const decryptedSecret = decryptSecret(
-            mfaSummary.totpRow.secretEncrypted,
-            config.MFA_ENCRYPTION_KEY,
-          );
-          const verification = await verifyTotpCode({
-            token: request.body.totpCode,
-            secret: decryptedSecret,
-            afterTimeStep: mfaSummary.totpRow.lastUsedStep,
-            nowMs: currentTime.getTime(),
-          });
-
-          if (!verification.valid) {
-            await auditService.record({
-              actorUserId: principal.userId,
-              action: 'auth.reauth.failed',
-              targetType: 'user',
-              targetId: principal.userId,
-              outcome: 'failure',
-              metadata: { reason: 'invalid_totp' },
-              ipAddress: request.ip,
-              userAgent,
-              requestId: request.id,
-            });
-            throw AppError.unauthorized('Invalid second factor');
-          }
-
-          const updatedTotp = await db
-            .update(userTotp)
-            .set({ lastUsedStep: verification.timeStep, updatedAt: currentTime })
-            .where(
-              and(
-                eq(userTotp.userId, user.id),
-                or(
-                  isNull(userTotp.lastUsedStep),
-                  lt(userTotp.lastUsedStep, verification.timeStep),
-                ),
-              ),
-            )
-            .returning({ userId: userTotp.userId });
-
-          if (updatedTotp.length === 0) {
-            await auditService.record({
-              actorUserId: principal.userId,
-              action: 'auth.reauth.failed',
-              targetType: 'user',
-              targetId: principal.userId,
-              outcome: 'failure',
-              metadata: { reason: 'reused_totp' },
-              ipAddress: request.ip,
-              userAgent,
-              requestId: request.id,
-            });
-            throw AppError.unauthorized('Invalid second factor');
-          }
-
-          secondFactorUsed = 'totp';
-        } else if (request.body.recoveryCode) {
-          let codeHash: string;
-          try {
-            codeHash = hashRecoveryCode(request.body.recoveryCode);
-          } catch {
-            await auditService.record({
-              actorUserId: principal.userId,
-              action: 'auth.reauth.failed',
-              targetType: 'user',
-              targetId: principal.userId,
-              outcome: 'failure',
-              metadata: { reason: 'invalid_recovery_code_format' },
-              ipAddress: request.ip,
-              userAgent,
-              requestId: request.id,
-            });
-            throw AppError.unauthorized('Invalid second factor');
-          }
-
-          const claimedCode = await db
-            .update(userRecoveryCodes)
-            .set({ usedAt: currentTime })
-            .where(
-              and(
-                eq(userRecoveryCodes.userId, user.id),
-                eq(userRecoveryCodes.codeHash, codeHash),
-                isNull(userRecoveryCodes.usedAt),
-              ),
-            )
-            .returning({ id: userRecoveryCodes.id });
-
-          if (claimedCode.length === 0) {
-            await auditService.record({
-              actorUserId: principal.userId,
-              action: 'auth.reauth.failed',
-              targetType: 'user',
-              targetId: principal.userId,
-              outcome: 'failure',
-              metadata: { reason: 'invalid_recovery_code' },
-              ipAddress: request.ip,
-              userAgent,
-              requestId: request.id,
-            });
-            throw AppError.unauthorized('Invalid second factor');
-          }
-
-          secondFactorUsed = 'recovery_code';
-        } else {
-          await auditService.record({
-            actorUserId: principal.userId,
-            action: 'auth.reauth.failed',
-            targetType: 'user',
-            targetId: principal.userId,
-            outcome: 'failure',
-            metadata: { reason: 'mfa_required' },
-            ipAddress: request.ip,
-            userAgent,
-            requestId: request.id,
-          });
-          throw AppError.forbidden('Second factor required for re-authentication');
+      class ReauthRollback extends Error {
+        readonly outcome: ReauthTxFailure;
+        constructor(outcome: ReauthTxFailure) {
+          super(outcome.reason);
+          this.outcome = outcome;
         }
       }
 
-      await db
-        .update(sessions)
-        .set({
-          reauthenticatedAt: currentTime,
-          ...(secondFactorUsed !== 'none' ? { mfaVerifiedAt: currentTime } : {}),
-          updatedAt: currentTime,
-        })
-        .where(eq(sessions.id, principal.sessionId));
+      let txOutcome: ReauthTxOutcome;
+      try {
+        txOutcome = await db.transaction(async (tx): Promise<ReauthTxOutcome> => {
+          const [currentUser] = await tx
+            .select({
+              id: users.id,
+              passwordHash: users.passwordHash,
+              isActive: users.isActive,
+            })
+            .from(users)
+            .where(eq(users.id, principal.userId))
+            .for('share');
 
-      await auditService.record({
-        actorUserId: principal.userId,
-        action: 'auth.reauth.succeeded',
-        targetType: 'user',
-        targetId: principal.userId,
-        outcome: 'success',
-        metadata: { secondFactorUsed },
-        ipAddress: request.ip,
-        userAgent,
-        requestId: request.id,
-      });
+          if (
+            !currentUser ||
+            !currentUser.isActive ||
+            currentUser.passwordHash === null ||
+            currentUser.passwordHash !== user.passwordHash
+          ) {
+            throw new ReauthRollback({
+              ok: false,
+              reason: 'credentials_changed',
+              status: 'unauthorized_credentials',
+            });
+          }
+
+          const mfaSummary = await getUserMfaSummary(db, currentUser.id, tx);
+          const hasMfaEnabled = mfaSummary.totpEnabled || mfaSummary.passkeyCount > 0;
+          let secondFactorUsed: 'none' | 'totp' | 'recovery_code' = 'none';
+
+          if (hasMfaEnabled) {
+            if (
+              request.body.totpCode &&
+              mfaSummary.totpRow &&
+              mfaSummary.totpRow.verifiedAt !== null
+            ) {
+              const decryptedSecret = decryptSecret(
+                mfaSummary.totpRow.secretEncrypted,
+                config.MFA_ENCRYPTION_KEY,
+              );
+              const verification = await verifyTotpCode({
+                token: request.body.totpCode,
+                secret: decryptedSecret,
+                afterTimeStep: mfaSummary.totpRow.lastUsedStep,
+                nowMs: currentTime.getTime(),
+              });
+
+              if (!verification.valid) {
+                throw new ReauthRollback({
+                  ok: false,
+                  reason: 'invalid_totp',
+                  status: 'unauthorized_factor',
+                });
+              }
+
+              const updatedTotp = await tx
+                .update(userTotp)
+                .set({ lastUsedStep: verification.timeStep, updatedAt: currentTime })
+                .where(
+                  and(
+                    eq(userTotp.userId, currentUser.id),
+                    isNotNull(userTotp.verifiedAt),
+                    eq(userTotp.secretEncrypted, mfaSummary.totpRow.secretEncrypted),
+                    or(
+                      isNull(userTotp.lastUsedStep),
+                      lt(userTotp.lastUsedStep, verification.timeStep),
+                    ),
+                  ),
+                )
+                .returning({ userId: userTotp.userId });
+
+              if (updatedTotp.length === 0) {
+                throw new ReauthRollback({
+                  ok: false,
+                  reason: 'reused_totp',
+                  status: 'unauthorized_factor',
+                });
+              }
+
+              secondFactorUsed = 'totp';
+            } else if (request.body.recoveryCode) {
+              let codeHash: string;
+              try {
+                codeHash = hashRecoveryCode(request.body.recoveryCode);
+              } catch {
+                throw new ReauthRollback({
+                  ok: false,
+                  reason: 'invalid_recovery_code_format',
+                  status: 'unauthorized_factor',
+                });
+              }
+
+              const claimedCode = await tx
+                .update(userRecoveryCodes)
+                .set({ usedAt: currentTime })
+                .where(
+                  and(
+                    eq(userRecoveryCodes.userId, currentUser.id),
+                    eq(userRecoveryCodes.codeHash, codeHash),
+                    isNull(userRecoveryCodes.usedAt),
+                  ),
+                )
+                .returning({ id: userRecoveryCodes.id });
+
+              if (claimedCode.length === 0) {
+                throw new ReauthRollback({
+                  ok: false,
+                  reason: 'invalid_recovery_code',
+                  status: 'unauthorized_factor',
+                });
+              }
+
+              secondFactorUsed = 'recovery_code';
+            } else {
+              throw new ReauthRollback({
+                ok: false,
+                reason: 'mfa_required',
+                status: 'forbidden_mfa',
+              });
+            }
+          }
+
+          const updatedSession = await tx
+            .update(sessions)
+            .set({
+              reauthenticatedAt: currentTime,
+              ...(secondFactorUsed !== 'none' ? { mfaVerifiedAt: currentTime } : {}),
+              updatedAt: currentTime,
+            })
+            .where(
+              and(
+                eq(sessions.id, principal.sessionId),
+                eq(sessions.userId, currentUser.id),
+                eq(sessions.mfaStatus, 'verified'),
+                isNull(sessions.revokedAt),
+              ),
+            )
+            .returning({ id: sessions.id });
+
+          if (updatedSession.length === 0) {
+            throw new ReauthRollback({
+              ok: false,
+              reason: 'session_revoked',
+              status: 'unauthorized_session',
+            });
+          }
+
+          await auditService.record(
+            {
+              actorUserId: principal.userId,
+              action: 'auth.reauth.succeeded',
+              targetType: 'user',
+              targetId: principal.userId,
+              outcome: 'success',
+              metadata: { secondFactorUsed },
+              ipAddress: request.ip,
+              userAgent,
+              requestId: request.id,
+            },
+            tx,
+          );
+
+          return { ok: true, secondFactorUsed };
+        });
+      } catch (err) {
+        if (err instanceof ReauthRollback) {
+          txOutcome = err.outcome;
+        } else {
+          throw err;
+        }
+      }
+
+      if (!txOutcome.ok) {
+        await auditService.record({
+          actorUserId: principal.userId,
+          action: 'auth.reauth.failed',
+          targetType: 'user',
+          targetId: principal.userId,
+          outcome: 'failure',
+          metadata: { reason: txOutcome.reason },
+          ipAddress: request.ip,
+          userAgent,
+          requestId: request.id,
+        });
+        if (txOutcome.status === 'forbidden_mfa') {
+          throw AppError.forbidden('Second factor required for re-authentication');
+        }
+        if (txOutcome.status === 'unauthorized_session') {
+          throw AppError.unauthorized();
+        }
+        if (txOutcome.status === 'unauthorized_credentials') {
+          throw AppError.unauthorized('Invalid credentials');
+        }
+        throw AppError.unauthorized('Invalid second factor');
+      }
 
       await reservation.release();
 
@@ -765,7 +942,52 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
 
       const newPasswordHash = await hashPassword(request.body.newPassword);
 
+      if (testHooks?.onBeforeSessionTransaction) {
+        await testHooks.onBeforeSessionTransaction({
+          flow: 'password_change',
+          userId: principal.userId,
+        });
+      }
+
       const { session: newSession, rawToken } = await db.transaction(async (tx) => {
+        // Lock the user row FOR UPDATE and verify the user is still active AND the calling
+        // verified session still exists before overwriting the password or rotating sessions.
+        const [lockedUser] = await tx
+          .select({ id: users.id, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, principal.userId))
+          .for('update');
+
+        if (!lockedUser || !lockedUser.isActive) {
+          throw AppError.unauthorized();
+        }
+
+        const [currentSession] = await tx
+          .select({
+            id: sessions.id,
+            mfaVerifiedAt: sessions.mfaVerifiedAt,
+            expiresAt: sessions.expiresAt,
+          })
+          .from(sessions)
+          .where(
+            and(
+              eq(sessions.id, principal.sessionId),
+              eq(sessions.userId, principal.userId),
+              eq(sessions.mfaStatus, 'verified'),
+              isNull(sessions.revokedAt),
+            ),
+          )
+          .limit(1);
+
+        if (!currentSession || currentSession.expiresAt.getTime() <= currentTime.getTime()) {
+          throw AppError.unauthorized();
+        }
+
+        const mfaSummary = await getUserMfaSummary(db, principal.userId, tx);
+        if (mfaSummary.mfaRequiredByRole && currentSession.mfaVerifiedAt === null) {
+          throw AppError.unauthorized();
+        }
+
         await tx
           .update(users)
           .set({ passwordHash: newPasswordHash, updatedAt: currentTime })
@@ -780,12 +1002,6 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           tx,
         );
 
-        const [currentSession] = await tx
-          .select({ mfaVerifiedAt: sessions.mfaVerifiedAt })
-          .from(sessions)
-          .where(eq(sessions.id, principal.sessionId))
-          .limit(1);
-
         const deleted = await tx
           .delete(sessions)
           .where(eq(sessions.userId, principal.userId))
@@ -797,7 +1013,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           {
             userId: principal.userId,
             mfaStatus: 'verified',
-            mfaVerifiedAt: currentSession?.mfaVerifiedAt ?? null,
+            mfaVerifiedAt: currentSession.mfaVerifiedAt,
             ipAddress: request.ip,
             userAgent,
             maxAgeMs: config.SESSION_MAX_AGE_MS,
@@ -821,6 +1037,13 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           },
           tx,
         );
+
+        if (testHooks?.onInsideSessionTransaction) {
+          await testHooks.onInsideSessionTransaction({
+            flow: 'password_change',
+            userId: principal.userId,
+          });
+        }
 
         return rotated;
       });
