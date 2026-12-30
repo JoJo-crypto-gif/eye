@@ -44,3 +44,26 @@ export type AuthenticatedPrincipal = {
 export type BranchAccessScope =
   | { scope: 'all' }
   | { scope: 'branches'; branchIds: readonly string[] };
+
+export type AuthSessionLifecycleFlow =
+  | 'password_login'
+  | 'passkey_login'
+  | 'mfa_verify'
+  | 'mfa_passkey_verify'
+  | 'password_change';
+
+/**
+ * Optional deterministic synchronization hooks used solely by concurrency tests
+ * to force exact transaction interleavings without relying on wall-clock timing.
+ * Omitted in production (zero runtime overhead).
+ */
+export type AuthTransactionTestHooks = {
+  onBeforeSessionTransaction?: (event: {
+    flow: AuthSessionLifecycleFlow;
+    userId: string;
+  }) => Promise<void> | void;
+  onInsideSessionTransaction?: (event: {
+    flow: AuthSessionLifecycleFlow;
+    userId: string;
+  }) => Promise<void> | void;
+};

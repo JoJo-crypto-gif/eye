@@ -984,6 +984,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
 
         let reactivatedLogin = false;
         let removedRoleCount = 0;
+        let deletedSessions = 0;
 
         if (existing.userId !== null) {
           const userRes = await platformUserService.reactivateLinkedUserClearingRoles(
@@ -1000,6 +1001,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
           );
           reactivatedLogin = userRes.reactivatedLogin;
           removedRoleCount = userRes.removedRoleCount;
+          deletedSessions = userRes.deletedSessions;
         }
 
         const [saved] = await tx
@@ -1028,6 +1030,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
               userId: saved.userId,
               reactivatedLogin,
               removedRoleCount,
+              deletedSessions,
               ...(reason ? { reason } : {}),
             },
             ipAddress: meta?.ipAddress ?? null,

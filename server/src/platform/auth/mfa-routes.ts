@@ -20,7 +20,7 @@ import type {
   AuthenticationResponseJSON,
   RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { and, count, eq, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, count, eq, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -63,6 +63,7 @@ import {
 import { RATE_LIMIT_POLICIES, type RateLimiter } from './rate-limit.js';
 import { createSession, setSessionCookie } from './sessions.js';
 import { buildTotpUri, generateTotpSecret, verifyTotpCode } from './totp.js';
+import type { AuthTransactionTestHooks } from './types.js';
 
 function getUserAgent(header: string | string[] | undefined): string | null {
   return typeof header === 'string' && header.length > 0 ? header : null;
@@ -111,13 +112,14 @@ export type MfaRoutesOptions = {
   rateLimiter: RateLimiter;
   allowedOrigins: readonly string[];
   now?: () => Date;
+  testHooks?: AuthTransactionTestHooks;
 };
 
 const PENDING_SETUP_ALREADY_ENROLLED_MESSAGE =
   'MFA is already configured; sign in again to complete MFA verification';
 
 export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app, options) => {
-  const { db, config, auditService, rateLimiter, allowedOrigins } = options;
+  const { db, config, auditService, rateLimiter, allowedOrigins, testHooks } = options;
   const now = options.now ?? (() => new Date());
   const typedApp = app.withTypeProvider<ZodTypeProvider>();
 
@@ -306,7 +308,14 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         const [stillActiveSession] = await tx
           .select({ id: sessions.id })
           .from(sessions)
-          .where(eq(sessions.id, authSession.sessionId))
+          .where(
+            and(
+              eq(sessions.id, authSession.sessionId),
+              eq(sessions.userId, authSession.userId),
+              eq(sessions.mfaStatus, authSession.mfaStatus),
+              isNull(sessions.revokedAt),
+            ),
+          )
           .limit(1);
 
         if (!stillActiveSession) {
@@ -445,18 +454,24 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       const principal = request.principal!;
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      const mfaSummary = await getUserMfaSummary(db, principal.userId);
-      if (!mfaSummary.totpEnabled) {
-        throw AppError.notFound('TOTP is not enabled');
-      }
-
-      if (mfaSummary.mfaRequiredByRole && mfaSummary.passkeyCount === 0) {
-        throw AppError.conflict(
-          'Your role requires MFA. Register another factor before disabling TOTP.',
-        );
-      }
-
       await db.transaction(async (tx) => {
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, principal.userId))
+          .for('update');
+
+        const mfaSummary = await getUserMfaSummary(db, principal.userId, tx);
+        if (!mfaSummary.totpEnabled) {
+          throw AppError.notFound('TOTP is not enabled');
+        }
+
+        if (mfaSummary.mfaRequiredByRole && mfaSummary.passkeyCount === 0) {
+          throw AppError.conflict(
+            'Your role requires MFA. Register another factor before disabling TOTP.',
+          );
+        }
+
         await tx.delete(userTotp).where(eq(userTotp.userId, principal.userId));
         if (mfaSummary.passkeyCount === 0) {
           await tx.delete(userRecoveryCodes).where(eq(userRecoveryCodes.userId, principal.userId));
@@ -603,133 +618,212 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         throw AppError.unauthorized('Invalid MFA code');
       };
 
-      const [user] = await db
-        .select({ id: users.id, email: users.email, isActive: users.isActive })
-        .from(users)
-        .where(eq(users.id, authSession.userId))
-        .limit(1);
-
-      if (!user || !user.isActive) {
-        return failChallenge('account_unavailable');
-      }
-
-      if (request.body.method === 'totp') {
-        const [totpRow] = await db
-          .select({
-            secretEncrypted: userTotp.secretEncrypted,
-            verifiedAt: userTotp.verifiedAt,
-            lastUsedStep: userTotp.lastUsedStep,
-          })
-          .from(userTotp)
-          .where(eq(userTotp.userId, user.id))
-          .limit(1);
-
-        if (!totpRow || totpRow.verifiedAt === null) {
-          return failChallenge('totp_not_enabled');
-        }
-
-        const secret = decryptSecret(totpRow.secretEncrypted, config.MFA_ENCRYPTION_KEY);
-        const verification = await verifyTotpCode({
-          token: request.body.code,
-          secret,
-          afterTimeStep: totpRow.lastUsedStep,
-          nowMs: currentTime.getTime(),
-        });
-
-        if (!verification.valid) {
-          return failChallenge('invalid_totp');
-        }
-
-        const updatedTotp = await db
-          .update(userTotp)
-          .set({ lastUsedStep: verification.timeStep, updatedAt: currentTime })
-          .where(
-            and(
-              eq(userTotp.userId, user.id),
-              or(
-                isNull(userTotp.lastUsedStep),
-                lt(userTotp.lastUsedStep, verification.timeStep),
-              ),
-            ),
-          )
-          .returning({ userId: userTotp.userId });
-
-        if (updatedTotp.length === 0) {
-          return failChallenge('reused_totp');
-        }
-      } else {
-        let codeHash: string;
+      let recoveryCodeHash: string | null = null;
+      if (request.body.method === 'recovery_code') {
         try {
-          codeHash = hashRecoveryCode(request.body.code);
+          recoveryCodeHash = hashRecoveryCode(request.body.code);
         } catch {
           return failChallenge('invalid_recovery_code_format');
         }
+      }
 
-        const claimed = await db
-          .update(userRecoveryCodes)
-          .set({ usedAt: currentTime })
-          .where(
-            and(
-              eq(userRecoveryCodes.userId, user.id),
-              eq(userRecoveryCodes.codeHash, codeHash),
-              isNull(userRecoveryCodes.usedAt),
-            ),
-          )
-          .returning({ id: userRecoveryCodes.id });
+      if (testHooks?.onBeforeSessionTransaction) {
+        await testHooks.onBeforeSessionTransaction({
+          flow: 'mfa_verify',
+          userId: authSession.userId,
+        });
+      }
 
-        if (claimed.length === 0) {
-          return failChallenge('invalid_recovery_code');
+      class MfaVerifyRollback extends Error {
+        readonly reason: string;
+        readonly sessionRevoked: boolean;
+        constructor(reason: string, sessionRevoked = false) {
+          super(reason);
+          this.reason = reason;
+          this.sessionRevoked = sessionRevoked;
         }
       }
 
-      // Rotate session: delete old pending session and issue a brand-new verified session & cookie.
-      const { session: newSession, rawToken } = await db.transaction(async (tx) => {
-        await tx.delete(sessions).where(eq(sessions.id, authSession.sessionId));
+      let txResult: {
+        userId: string;
+        email: string;
+        session: typeof sessions.$inferSelect;
+        rawToken: string;
+      };
+      try {
+        // Lock the user row FOR SHARE, re-check user is active, verify/consume the second factor,
+        // and atomically consume the live pending_challenge session inside one transaction so
+        // deactivation, password reset, login reset, MFA reset, or logout-all cannot be raced.
+        txResult = await db.transaction(async (tx) => {
+          const [currentUser] = await tx
+            .select({ id: users.id, email: users.email, isActive: users.isActive })
+            .from(users)
+            .where(eq(users.id, authSession.userId))
+            .for('share');
 
-        const rotated = await createSession(
-          db,
-          {
-            userId: user.id,
-            mfaStatus: 'verified',
-            mfaVerifiedAt: currentTime,
-            ipAddress: request.ip,
-            userAgent,
-            maxAgeMs: config.SESSION_MAX_AGE_MS,
-            reauthenticatedAt: currentTime,
-            now: currentTime,
-          },
-          tx,
-        );
+          if (!currentUser || !currentUser.isActive) {
+            throw new MfaVerifyRollback('account_unavailable');
+          }
 
-        await tx
-          .update(users)
-          .set({ lastLoginAt: currentTime, updatedAt: currentTime })
-          .where(eq(users.id, user.id));
+          if (request.body.method === 'totp') {
+            const [totpRow] = await tx
+              .select({
+                secretEncrypted: userTotp.secretEncrypted,
+                verifiedAt: userTotp.verifiedAt,
+                lastUsedStep: userTotp.lastUsedStep,
+              })
+              .from(userTotp)
+              .where(eq(userTotp.userId, currentUser.id))
+              .limit(1);
 
-        await auditService.record(
-          {
-            actorUserId: user.id,
-            action: 'auth.mfa.challenge_succeeded',
-            targetType: 'user',
-            targetId: user.id,
-            outcome: 'success',
-            metadata: { method: request.body.method, sessionRotated: true },
-            ipAddress: request.ip,
-            userAgent,
-            requestId: request.id,
-          },
-          tx,
-        );
+            if (!totpRow || totpRow.verifiedAt === null) {
+              throw new MfaVerifyRollback('totp_not_enabled');
+            }
 
-        return rotated;
-      });
+            const secret = decryptSecret(totpRow.secretEncrypted, config.MFA_ENCRYPTION_KEY);
+            const verification = await verifyTotpCode({
+              token: request.body.code,
+              secret,
+              afterTimeStep: totpRow.lastUsedStep,
+              nowMs: currentTime.getTime(),
+            });
+
+            if (!verification.valid) {
+              throw new MfaVerifyRollback('invalid_totp');
+            }
+
+            const updatedTotp = await tx
+              .update(userTotp)
+              .set({ lastUsedStep: verification.timeStep, updatedAt: currentTime })
+              .where(
+                and(
+                  eq(userTotp.userId, currentUser.id),
+                  isNotNull(userTotp.verifiedAt),
+                  eq(userTotp.secretEncrypted, totpRow.secretEncrypted),
+                  or(
+                    isNull(userTotp.lastUsedStep),
+                    lt(userTotp.lastUsedStep, verification.timeStep),
+                  ),
+                ),
+              )
+              .returning({ userId: userTotp.userId });
+
+            if (updatedTotp.length === 0) {
+              throw new MfaVerifyRollback('reused_totp');
+            }
+          } else {
+            const claimed = await tx
+              .update(userRecoveryCodes)
+              .set({ usedAt: currentTime })
+              .where(
+                and(
+                  eq(userRecoveryCodes.userId, currentUser.id),
+                  eq(userRecoveryCodes.codeHash, recoveryCodeHash!),
+                  isNull(userRecoveryCodes.usedAt),
+                ),
+              )
+              .returning({ id: userRecoveryCodes.id });
+
+            if (claimed.length === 0) {
+              throw new MfaVerifyRollback('invalid_recovery_code');
+            }
+          }
+
+          // Atomically claim the pending_challenge session; if it was already revoked/deleted,
+          // throw to roll back any TOTP step / recovery-code claim and create zero sessions.
+          const deletedPending = await tx
+            .delete(sessions)
+            .where(
+              and(
+                eq(sessions.id, authSession.sessionId),
+                eq(sessions.userId, currentUser.id),
+                eq(sessions.mfaStatus, 'pending_challenge'),
+                isNull(sessions.revokedAt),
+              ),
+            )
+            .returning({ id: sessions.id });
+
+          if (deletedPending.length === 0) {
+            throw new MfaVerifyRollback('session_revoked', true);
+          }
+
+          const rotated = await createSession(
+            db,
+            {
+              userId: currentUser.id,
+              mfaStatus: 'verified',
+              mfaVerifiedAt: currentTime,
+              ipAddress: request.ip,
+              userAgent,
+              maxAgeMs: config.SESSION_MAX_AGE_MS,
+              reauthenticatedAt: currentTime,
+              now: currentTime,
+            },
+            tx,
+          );
+
+          await auditService.record(
+            {
+              actorUserId: currentUser.id,
+              action: 'auth.mfa.challenge_succeeded',
+              targetType: 'user',
+              targetId: currentUser.id,
+              outcome: 'success',
+              metadata: { method: request.body.method, sessionRotated: true },
+              ipAddress: request.ip,
+              userAgent,
+              requestId: request.id,
+            },
+            tx,
+          );
+
+          if (testHooks?.onInsideSessionTransaction) {
+            await testHooks.onInsideSessionTransaction({
+              flow: 'mfa_verify',
+              userId: currentUser.id,
+            });
+          }
+
+          return {
+            userId: currentUser.id,
+            email: currentUser.email,
+            session: rotated.session,
+            rawToken: rotated.rawToken,
+          };
+        });
+      } catch (err) {
+        if (err instanceof MfaVerifyRollback) {
+          if (err.sessionRevoked) {
+            await auditService.record({
+              actorUserId: authSession.userId,
+              action: 'auth.mfa.challenge_failed',
+              targetType: 'user',
+              targetId: authSession.userId,
+              outcome: 'failure',
+              metadata: { method: request.body.method, reason: err.reason },
+              ipAddress: request.ip,
+              userAgent,
+              requestId: request.id,
+            });
+            throw AppError.unauthorized();
+          }
+          return failChallenge(err.reason);
+        }
+        throw err;
+      }
+
+      // Update lastLoginAt outside FOR SHARE transaction to avoid FOR SHARE -> UPDATE deadlocks.
+      await db
+        .update(users)
+        .set({ lastLoginAt: currentTime, updatedAt: currentTime })
+        .where(and(eq(users.id, txResult.userId), eq(users.isActive, true)));
 
       await reservation.release();
-      setSessionCookie(reply, rawToken, config);
+      setSessionCookie(reply, txResult.rawToken, config);
       return reply.status(200).send({
         status: 'authenticated',
-        user: { id: user.id, email: user.email },
-        csrfToken: generateCsrfToken(newSession.id, config.CSRF_SECRET),
+        user: { id: txResult.userId, email: txResult.email },
+        csrfToken: generateCsrfToken(txResult.session.id, config.CSRF_SECRET),
       });
     },
   );
@@ -924,7 +1018,14 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         const [stillActiveSession] = await tx
           .select({ id: sessions.id })
           .from(sessions)
-          .where(eq(sessions.id, authSession.sessionId))
+          .where(
+            and(
+              eq(sessions.id, authSession.sessionId),
+              eq(sessions.userId, authSession.userId),
+              eq(sessions.mfaStatus, authSession.mfaStatus),
+              isNull(sessions.revokedAt),
+            ),
+          )
           .limit(1);
 
         if (!stillActiveSession) {
@@ -1083,29 +1184,39 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
       const principal = request.principal!;
       const userAgent = getUserAgent(request.headers['user-agent']);
 
-      const [passkey] = await db
-        .select({ id: userPasskeys.id })
-        .from(userPasskeys)
-        .where(
-          and(
-            eq(userPasskeys.id, request.params.passkeyId),
-            eq(userPasskeys.userId, principal.userId),
-          ),
-        )
-        .limit(1);
-
-      if (!passkey) {
-        throw AppError.notFound('Passkey not found');
-      }
-
-      const mfaSummary = await getUserMfaSummary(db, principal.userId);
-      if (mfaSummary.mfaRequiredByRole && !mfaSummary.totpEnabled && mfaSummary.passkeyCount <= 1) {
-        throw AppError.conflict(
-          'Your role requires MFA. Enroll another factor before deleting your last passkey.',
-        );
-      }
-
       await db.transaction(async (tx) => {
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, principal.userId))
+          .for('update');
+
+        const [passkey] = await tx
+          .select({ id: userPasskeys.id })
+          .from(userPasskeys)
+          .where(
+            and(
+              eq(userPasskeys.id, request.params.passkeyId),
+              eq(userPasskeys.userId, principal.userId),
+            ),
+          )
+          .limit(1);
+
+        if (!passkey) {
+          throw AppError.notFound('Passkey not found');
+        }
+
+        const mfaSummary = await getUserMfaSummary(db, principal.userId, tx);
+        if (
+          mfaSummary.mfaRequiredByRole &&
+          !mfaSummary.totpEnabled &&
+          mfaSummary.passkeyCount <= 1
+        ) {
+          throw AppError.conflict(
+            'Your role requires MFA. Enroll another factor before deleting your last passkey.',
+          );
+        }
+
         await tx
           .delete(userPasskeys)
           .where(
@@ -1269,8 +1380,31 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         return failLogin('assertion_failed', record.userId);
       }
 
-      const { session, rawToken } = await db.transaction(async (tx) => {
-        await tx
+      if (testHooks?.onBeforeSessionTransaction) {
+        await testHooks.onBeforeSessionTransaction({
+          flow: 'passkey_login',
+          userId: record.userId,
+        });
+      }
+
+      // Lock the user row FOR SHARE, re-check the user is active and the passkey credential
+      // still exists unchanged, read MFA status inside the transaction, and create the session.
+      const passkeyLoginResult = await db.transaction(async (tx) => {
+        const [currentUser] = await tx
+          .select({
+            id: users.id,
+            email: users.email,
+            isActive: users.isActive,
+          })
+          .from(users)
+          .where(eq(users.id, record.userId))
+          .for('share');
+
+        if (!currentUser || !currentUser.isActive) {
+          return { ok: false as const, reason: 'account_disabled' };
+        }
+
+        const updatedPasskeys = await tx
           .update(userPasskeys)
           .set({
             counter: verified.newCounter,
@@ -1279,12 +1413,30 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
             lastUsedAt: currentTime,
             updatedAt: currentTime,
           })
-          .where(eq(userPasskeys.id, record.passkey.id));
+          .where(
+            and(
+              eq(userPasskeys.id, record.passkey.id),
+              eq(userPasskeys.userId, currentUser.id),
+              eq(userPasskeys.credentialId, record.passkey.credentialId),
+              eq(userPasskeys.publicKey, record.passkey.publicKey),
+              eq(userPasskeys.counter, record.passkey.counter),
+            ),
+          )
+          .returning({ id: userPasskeys.id });
+
+        if (updatedPasskeys.length === 0) {
+          return { ok: false as const, reason: 'credential_changed' };
+        }
+
+        const mfaSummary = await getUserMfaSummary(db, currentUser.id, tx);
+        if (mfaSummary.passkeyCount === 0) {
+          return { ok: false as const, reason: 'credential_changed' };
+        }
 
         const created = await createSession(
           db,
           {
-            userId: record.userId,
+            userId: currentUser.id,
             mfaStatus: 'verified',
             mfaVerifiedAt: currentTime,
             ipAddress: request.ip,
@@ -1296,17 +1448,12 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
           tx,
         );
 
-        await tx
-          .update(users)
-          .set({ lastLoginAt: currentTime, updatedAt: currentTime })
-          .where(eq(users.id, record.userId));
-
         await auditService.record(
           {
-            actorUserId: record.userId,
+            actorUserId: currentUser.id,
             action: 'auth.login.passkey_succeeded',
             targetType: 'user',
-            targetId: record.userId,
+            targetId: currentUser.id,
             outcome: 'success',
             metadata: { passkeyId: record.passkey.id },
             ipAddress: request.ip,
@@ -1316,15 +1463,38 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
           tx,
         );
 
-        return created;
+        if (testHooks?.onInsideSessionTransaction) {
+          await testHooks.onInsideSessionTransaction({
+            flow: 'passkey_login',
+            userId: currentUser.id,
+          });
+        }
+
+        return {
+          ok: true as const,
+          userId: currentUser.id,
+          email: currentUser.email,
+          session: created.session,
+          rawToken: created.rawToken,
+        };
       });
 
+      if (!passkeyLoginResult.ok) {
+        return failLogin(passkeyLoginResult.reason, record.userId);
+      }
+
+      // Update lastLoginAt outside the FOR SHARE transaction to prevent FOR SHARE -> UPDATE deadlocks.
+      await db
+        .update(users)
+        .set({ lastLoginAt: currentTime, updatedAt: currentTime })
+        .where(and(eq(users.id, passkeyLoginResult.userId), eq(users.isActive, true)));
+
       await reservation.release();
-      setSessionCookie(reply, rawToken, config);
+      setSessionCookie(reply, passkeyLoginResult.rawToken, config);
       return reply.status(200).send({
         status: 'authenticated',
-        user: { id: record.userId, email: record.email },
-        csrfToken: generateCsrfToken(session.id, config.CSRF_SECRET),
+        user: { id: passkeyLoginResult.userId, email: passkeyLoginResult.email },
+        csrfToken: generateCsrfToken(passkeyLoginResult.session.id, config.CSRF_SECRET),
       });
     },
   );
@@ -1471,64 +1641,158 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         return failMfa('assertion_failed');
       }
 
-      const { session: newSession, rawToken } = await db.transaction(async (tx) => {
-        await tx
-          .update(userPasskeys)
-          .set({
-            counter: verified.newCounter,
-            deviceType: verified.deviceType,
-            backedUp: verified.backedUp,
-            lastUsedAt: currentTime,
-            updatedAt: currentTime,
-          })
-          .where(eq(userPasskeys.id, passkey.id));
+      if (testHooks?.onBeforeSessionTransaction) {
+        await testHooks.onBeforeSessionTransaction({
+          flow: 'mfa_passkey_verify',
+          userId: authSession.userId,
+        });
+      }
 
-        await tx.delete(sessions).where(eq(sessions.id, authSession.sessionId));
+      class PasskeyMfaRollback extends Error {
+        readonly reason: string;
+        readonly sessionRevoked: boolean;
+        constructor(reason: string, sessionRevoked = false) {
+          super(reason);
+          this.reason = reason;
+          this.sessionRevoked = sessionRevoked;
+        }
+      }
 
-        const rotated = await createSession(
-          db,
-          {
-            userId: user.id,
-            mfaStatus: 'verified',
-            mfaVerifiedAt: currentTime,
-            ipAddress: request.ip,
-            userAgent,
-            maxAgeMs: config.SESSION_MAX_AGE_MS,
-            reauthenticatedAt: currentTime,
-            now: currentTime,
-          },
-          tx,
-        );
+      let passkeyMfaResult: {
+        userId: string;
+        email: string;
+        session: typeof sessions.$inferSelect;
+        rawToken: string;
+      };
+      try {
+        passkeyMfaResult = await db.transaction(async (tx) => {
+          const [currentUser] = await tx
+            .select({ id: users.id, email: users.email, isActive: users.isActive })
+            .from(users)
+            .where(eq(users.id, authSession.userId))
+            .for('share');
 
-        await tx
-          .update(users)
-          .set({ lastLoginAt: currentTime, updatedAt: currentTime })
-          .where(eq(users.id, user.id));
+          if (!currentUser || !currentUser.isActive) {
+            throw new PasskeyMfaRollback('account_unavailable');
+          }
 
-        await auditService.record(
-          {
-            actorUserId: user.id,
-            action: 'auth.mfa.challenge_succeeded',
-            targetType: 'user',
-            targetId: user.id,
-            outcome: 'success',
-            metadata: { method: 'passkey', passkeyId: passkey.id, sessionRotated: true },
-            ipAddress: request.ip,
-            userAgent,
-            requestId: request.id,
-          },
-          tx,
-        );
+          const updatedPasskeys = await tx
+            .update(userPasskeys)
+            .set({
+              counter: verified.newCounter,
+              deviceType: verified.deviceType,
+              backedUp: verified.backedUp,
+              lastUsedAt: currentTime,
+              updatedAt: currentTime,
+            })
+            .where(
+              and(
+                eq(userPasskeys.id, passkey.id),
+                eq(userPasskeys.userId, currentUser.id),
+                eq(userPasskeys.credentialId, passkey.credentialId),
+                eq(userPasskeys.publicKey, passkey.publicKey),
+                eq(userPasskeys.counter, passkey.counter),
+              ),
+            )
+            .returning({ id: userPasskeys.id });
 
-        return rotated;
-      });
+          if (updatedPasskeys.length === 0) {
+            throw new PasskeyMfaRollback('credential_changed');
+          }
+
+          const deletedPending = await tx
+            .delete(sessions)
+            .where(
+              and(
+                eq(sessions.id, authSession.sessionId),
+                eq(sessions.userId, currentUser.id),
+                eq(sessions.mfaStatus, 'pending_challenge'),
+                isNull(sessions.revokedAt),
+              ),
+            )
+            .returning({ id: sessions.id });
+
+          if (deletedPending.length === 0) {
+            throw new PasskeyMfaRollback('session_revoked', true);
+          }
+
+          const rotated = await createSession(
+            db,
+            {
+              userId: currentUser.id,
+              mfaStatus: 'verified',
+              mfaVerifiedAt: currentTime,
+              ipAddress: request.ip,
+              userAgent,
+              maxAgeMs: config.SESSION_MAX_AGE_MS,
+              reauthenticatedAt: currentTime,
+              now: currentTime,
+            },
+            tx,
+          );
+
+          await auditService.record(
+            {
+              actorUserId: currentUser.id,
+              action: 'auth.mfa.challenge_succeeded',
+              targetType: 'user',
+              targetId: currentUser.id,
+              outcome: 'success',
+              metadata: { method: 'passkey', passkeyId: passkey.id, sessionRotated: true },
+              ipAddress: request.ip,
+              userAgent,
+              requestId: request.id,
+            },
+            tx,
+          );
+
+          if (testHooks?.onInsideSessionTransaction) {
+            await testHooks.onInsideSessionTransaction({
+              flow: 'mfa_passkey_verify',
+              userId: currentUser.id,
+            });
+          }
+
+          return {
+            userId: currentUser.id,
+            email: currentUser.email,
+            session: rotated.session,
+            rawToken: rotated.rawToken,
+          };
+        });
+      } catch (err) {
+        if (err instanceof PasskeyMfaRollback) {
+          if (err.sessionRevoked) {
+            await auditService.record({
+              actorUserId: authSession.userId,
+              action: 'auth.mfa.challenge_failed',
+              targetType: 'user',
+              targetId: authSession.userId,
+              outcome: 'failure',
+              metadata: { method: 'passkey', reason: err.reason },
+              ipAddress: request.ip,
+              userAgent,
+              requestId: request.id,
+            });
+            throw AppError.unauthorized();
+          }
+          return failMfa(err.reason);
+        }
+        throw err;
+      }
+
+      // Update lastLoginAt outside FOR SHARE transaction to prevent FOR SHARE -> UPDATE deadlocks.
+      await db
+        .update(users)
+        .set({ lastLoginAt: currentTime, updatedAt: currentTime })
+        .where(and(eq(users.id, passkeyMfaResult.userId), eq(users.isActive, true)));
 
       await reservation.release();
-      setSessionCookie(reply, rawToken, config);
+      setSessionCookie(reply, passkeyMfaResult.rawToken, config);
       return reply.status(200).send({
         status: 'authenticated',
-        user: { id: user.id, email: user.email },
-        csrfToken: generateCsrfToken(newSession.id, config.CSRF_SECRET),
+        user: { id: passkeyMfaResult.userId, email: passkeyMfaResult.email },
+        csrfToken: generateCsrfToken(passkeyMfaResult.session.id, config.CSRF_SECRET),
       });
     },
   );
@@ -1665,42 +1929,108 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
         return failReauth('assertion_failed');
       }
 
-      await db.transaction(async (tx) => {
-        await tx
-          .update(userPasskeys)
-          .set({
-            counter: verified.newCounter,
-            deviceType: verified.deviceType,
-            backedUp: verified.backedUp,
-            lastUsedAt: currentTime,
-            updatedAt: currentTime,
-          })
-          .where(eq(userPasskeys.id, passkey.id));
+      class PasskeyReauthRollback extends Error {
+        readonly reason: string;
+        readonly sessionRevoked: boolean;
+        constructor(reason: string, sessionRevoked = false) {
+          super(reason);
+          this.reason = reason;
+          this.sessionRevoked = sessionRevoked;
+        }
+      }
 
-        await tx
-          .update(sessions)
-          .set({
-            reauthenticatedAt: currentTime,
-            mfaVerifiedAt: currentTime,
-            updatedAt: currentTime,
-          })
-          .where(eq(sessions.id, principal.sessionId));
+      try {
+        await db.transaction(async (tx) => {
+          const [currentUser] = await tx
+            .select({ id: users.id, isActive: users.isActive })
+            .from(users)
+            .where(eq(users.id, principal.userId))
+            .for('share');
 
-        await auditService.record(
-          {
-            actorUserId: principal.userId,
-            action: 'auth.reauth.succeeded',
-            targetType: 'user',
-            targetId: principal.userId,
-            outcome: 'success',
-            metadata: { secondFactorUsed: 'passkey', passkeyId: passkey.id },
-            ipAddress: request.ip,
-            userAgent,
-            requestId: request.id,
-          },
-          tx,
-        );
-      });
+          if (!currentUser || !currentUser.isActive) {
+            throw new PasskeyReauthRollback('account_unavailable', true);
+          }
+
+          const updatedPasskeys = await tx
+            .update(userPasskeys)
+            .set({
+              counter: verified.newCounter,
+              deviceType: verified.deviceType,
+              backedUp: verified.backedUp,
+              lastUsedAt: currentTime,
+              updatedAt: currentTime,
+            })
+            .where(
+              and(
+                eq(userPasskeys.id, passkey.id),
+                eq(userPasskeys.userId, currentUser.id),
+                eq(userPasskeys.credentialId, passkey.credentialId),
+                eq(userPasskeys.publicKey, passkey.publicKey),
+                eq(userPasskeys.counter, passkey.counter),
+              ),
+            )
+            .returning({ id: userPasskeys.id });
+
+          if (updatedPasskeys.length === 0) {
+            throw new PasskeyReauthRollback('credential_changed');
+          }
+
+          const updatedSessions = await tx
+            .update(sessions)
+            .set({
+              reauthenticatedAt: currentTime,
+              mfaVerifiedAt: currentTime,
+              updatedAt: currentTime,
+            })
+            .where(
+              and(
+                eq(sessions.id, principal.sessionId),
+                eq(sessions.userId, currentUser.id),
+                eq(sessions.mfaStatus, 'verified'),
+                isNull(sessions.revokedAt),
+              ),
+            )
+            .returning({ id: sessions.id });
+
+          if (updatedSessions.length === 0) {
+            throw new PasskeyReauthRollback('session_revoked', true);
+          }
+
+          await auditService.record(
+            {
+              actorUserId: principal.userId,
+              action: 'auth.reauth.succeeded',
+              targetType: 'user',
+              targetId: principal.userId,
+              outcome: 'success',
+              metadata: { secondFactorUsed: 'passkey', passkeyId: passkey.id },
+              ipAddress: request.ip,
+              userAgent,
+              requestId: request.id,
+            },
+            tx,
+          );
+        });
+      } catch (err) {
+        if (err instanceof PasskeyReauthRollback) {
+          if (err.sessionRevoked) {
+            await auditService.record({
+              actorUserId: principal.userId,
+              action: 'auth.reauth.failed',
+              targetType: 'user',
+              targetId: principal.userId,
+              outcome: 'failure',
+              metadata: { secondFactorUsed: 'passkey', reason: err.reason },
+              ipAddress: request.ip,
+              userAgent,
+              requestId: request.id,
+            });
+            throw AppError.unauthorized();
+          }
+          return failReauth(err.reason);
+        }
+        throw err;
+      }
 
       await reservation.release();
       return reply.status(200).send({

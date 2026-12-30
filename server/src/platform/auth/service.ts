@@ -68,6 +68,7 @@ export type DeactivateLinkedUserResult = {
 export type ReactivateLinkedUserResult = {
   reactivatedLogin: boolean;
   removedRoleCount: number;
+  deletedSessions: number;
 };
 
 export type ResetUserLoginForRecoveryResult = {
@@ -675,7 +676,7 @@ export function createPlatformUserService(
           .for('update');
 
         if (!targetUser) {
-          return { reactivatedLogin: false, removedRoleCount: 0 };
+          return { reactivatedLogin: false, removedRoleCount: 0, deletedSessions: 0 };
         }
 
         const existingAssignments = await loadUserAssignments(db, targetUser.id, tx);
@@ -686,11 +687,16 @@ export function createPlatformUserService(
         }));
 
         // Security rule: Reactivation removes ALL old role assignments so roles must
-        // be intentionally granted again.
+        // be intentionally granted again, and deletes any leftover sessions.
         const deletedRoles = await tx
           .delete(userRoles)
           .where(eq(userRoles.userId, targetUser.id))
           .returning({ id: userRoles.id });
+
+        const deletedSessions = await tx
+          .delete(sessions)
+          .where(eq(sessions.userId, targetUser.id))
+          .returning({ id: sessions.id });
 
         await tx
           .update(users)
@@ -714,6 +720,7 @@ export function createPlatformUserService(
               email: targetUser.email,
               removedRoleCount: deletedRoles.length,
               removedRoles: removedRolesSummary,
+              deletedSessions: deletedSessions.length,
               ...(input.reason ? { reason: input.reason } : {}),
             },
             ipAddress: input.meta?.ipAddress ?? null,
@@ -726,6 +733,7 @@ export function createPlatformUserService(
         return {
           reactivatedLogin: true,
           removedRoleCount: deletedRoles.length,
+          deletedSessions: deletedSessions.length,
         };
       };
 
@@ -940,6 +948,14 @@ export function createPlatformUserService(
             }
           }
         }
+
+        // Lock the target user row FOR UPDATE before disabling and deleting sessions so
+        // an in-flight login (holding users FOR SHARE) strictly serializes with disable.
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, userId))
+          .for('update');
 
         const now = options.now ?? new Date();
         const updatedUsers = await tx
