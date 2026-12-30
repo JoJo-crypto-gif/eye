@@ -137,10 +137,10 @@
   --modal-scale-close: var(--scale-large);
   --modal-ease: var(--motion-ease);
 
-  /* Toast open / close */
+  /* Toast open / close (22-toast) */
   --toast-open: var(--motion-toast-enter);
   --toast-close: var(--motion-toast-exit);
-  --toast-distance: 12px;
+  --toast-distance: 16px;
   --toast-blur: var(--motion-blur-swap);
   --toast-scale: var(--scale-medium);
   --toast-ease: var(--motion-ease);

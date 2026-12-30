@@ -16,6 +16,7 @@ import {
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { FloatingSelectField } from '../../components/FloatingField.js';
 import { Spinner } from '../../components/Spinner.js';
+import { useToast } from '../../components/ToastProvider.js';
 import { hasAnyPermission, hasPermissionForBranch, isGlobalAdminUser } from '../auth/access.js';
 import { ConfirmDialog } from '../auth/components/ConfirmDialog.js';
 import { formatAuthError } from '../auth/errors.js';
@@ -88,6 +89,7 @@ export function StaffRolesCard({
     (callerIsAdmin ||
       hasPermissionForBranch(me, PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE, staff.branchId));
 
+  const toast = useToast();
   const roleSelectId = useId();
   const branchSelectId = useId();
 
@@ -101,7 +103,6 @@ export function StaffRolesCard({
     userId !== null && canReadUserRoles && initialAssignments === undefined,
   );
   const [error, setError] = useState<string | null>(null);
-  const [banner, setBanner] = useState<string | null>(null);
 
   const manageableBranches = useMemo(() => {
     const activeBranches = branches.filter((branch) => branch.isActive);
@@ -223,7 +224,6 @@ export function StaffRolesCard({
     }
 
     setError(null);
-    setBanner(null);
     setAssignBusy(true);
     try {
       const result = await assignUserRole(userId, {
@@ -235,7 +235,10 @@ export function StaffRolesCard({
         result.terminatedSessions > 0
           ? ` Ended ${result.terminatedSessions} active session${result.terminatedSessions === 1 ? '' : 's'} that had not verified MFA.`
           : '';
-      setBanner(`Assigned "${result.assignment.roleName}" (${scopeLabel}).${sessionNote}`);
+      toast.success(
+        `Assigned "${result.assignment.roleName}" (${scopeLabel}).${sessionNote}`,
+        result.terminatedSessions > 0 ? 6500 : undefined,
+      );
       await loadAssignments();
     } catch (err: unknown) {
       setError(formatAuthError(err, 'Could not assign role.'));
@@ -248,12 +251,11 @@ export function StaffRolesCard({
     if (!userId || !revokingAssignment) return;
     setRevokeBusy(true);
     setError(null);
-    setBanner(null);
     try {
       await revokeUserRole(userId, revokingAssignment.id);
       const label = `${revokingAssignment.roleName} (${formatAssignmentScope(revokingAssignment)})`;
       setRevokingAssignment(null);
-      setBanner(`Revoked "${label}".`);
+      toast.success(`Revoked "${label}".`);
       await loadAssignments();
     } catch (err: unknown) {
       setRevokingAssignment(null);
@@ -278,12 +280,6 @@ export function StaffRolesCard({
           {assignments.length} assigned
         </span>
       </div>
-
-      {banner ? (
-        <AlertBanner kind="success" onDismiss={() => setBanner(null)}>
-          {banner}
-        </AlertBanner>
-      ) : null}
 
       {error ? (
         <AlertBanner kind="error" onDismiss={() => setError(null)}>

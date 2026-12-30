@@ -1,8 +1,8 @@
 import type { AuthMeResponse } from '@eye-clinic/shared';
 import { useId, useRef, useState } from 'react';
-import { AlertBanner } from '../../components/AlertBanner.js';
 import { FloatingField } from '../../components/FloatingField.js';
 import { PageHeader } from '../../components/PageHeader.js';
+import { useToast } from '../../components/ToastProvider.js';
 import { ToggleSwitch } from '../../components/ToggleSwitch.js';
 import {
   DEFAULT_UI_PREFERENCES,
@@ -178,8 +178,8 @@ export function SettingsPage({
   initialSection = 'appearance',
 }: SettingsPageProps) {
   const { preferences, updatePreferences, resetPreferences } = useUiPreferences();
+  const toast = useToast();
   const [activeSection, setActiveSection] = useState<SettingsSection>(initialSection);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [previewSampleInput, setPreviewSampleInput] = useState('Main Eye Clinic');
 
   const highContrastLabelId = useId();
@@ -201,7 +201,7 @@ export function SettingsPage({
 
   function handleReset() {
     resetPreferences();
-    setStatusMessage('Display and accessibility settings restored to defaults.');
+    toast.success('Display and accessibility settings restored to defaults.');
   }
 
   function handleThemeKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -212,7 +212,6 @@ export function SettingsPage({
     const nextOption = THEME_OPTIONS[nextIndex];
     if (!nextOption) return;
     updatePreferences({ appearance: nextOption.value });
-    setStatusMessage(null);
     themeRefs.current.get(nextOption.value)?.focus();
   }
 
@@ -324,12 +323,6 @@ export function SettingsPage({
         }
       />
 
-      {statusMessage ? (
-        <AlertBanner kind="success" onDismiss={() => setStatusMessage(null)}>
-          {statusMessage}
-        </AlertBanner>
-      ) : null}
-
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings categories">
           <div className="settings-nav-list" role="tablist" aria-label="Settings sections">
@@ -404,7 +397,6 @@ export function SettingsPage({
                         className={`theme-card t-press t-focus-ring${selected ? ' is-active' : ''}`}
                         onClick={() => {
                           updatePreferences({ appearance: option.value });
-                          setStatusMessage(null);
                         }}
                         onKeyDown={(event) => handleThemeKeyDown(event, index)}
                       >
@@ -462,7 +454,6 @@ export function SettingsPage({
                         value={preferences.radius}
                         onChange={(radius) => {
                           updatePreferences({ radius });
-                          setStatusMessage(null);
                         }}
                         options={[
                           { value: 'sharp', label: 'Sharp' },
@@ -486,7 +477,6 @@ export function SettingsPage({
                         value={preferences.density}
                         onChange={(density) => {
                           updatePreferences({ density });
-                          setStatusMessage(null);
                         }}
                         options={[
                           { value: 'comfortable', label: 'Comfortable' },
@@ -509,7 +499,6 @@ export function SettingsPage({
                         value={preferences.layoutWidth}
                         onChange={(layoutWidth) => {
                           updatePreferences({ layoutWidth });
-                          setStatusMessage(null);
                         }}
                         options={[
                           { value: 'full', label: 'Full' },
@@ -558,7 +547,6 @@ export function SettingsPage({
                         checked={preferences.contrast === 'high'}
                         onChange={(enabled) => {
                           updatePreferences({ contrast: enabled ? 'high' : 'standard' });
-                          setStatusMessage(null);
                         }}
                         ariaLabelledBy={highContrastLabelId}
                         ariaDescribedBy={highContrastDescId}
@@ -579,7 +567,6 @@ export function SettingsPage({
                         value={preferences.size}
                         onChange={(size) => {
                           updatePreferences({ size });
-                          setStatusMessage(null);
                         }}
                         options={[
                           { value: 'compact', label: 'Compact' },
@@ -606,7 +593,6 @@ export function SettingsPage({
                         checked={preferences.underlineLinks}
                         onChange={(underlineLinks) => {
                           updatePreferences({ underlineLinks });
-                          setStatusMessage(null);
                         }}
                         ariaLabelledBy={underlineLabelId}
                         ariaDescribedBy={underlineDescId}
@@ -651,7 +637,6 @@ export function SettingsPage({
                         value={preferences.motion}
                         onChange={(motion) => {
                           updatePreferences({ motion });
-                          setStatusMessage(null);
                         }}
                         options={[
                           { value: 'system', label: 'System' },

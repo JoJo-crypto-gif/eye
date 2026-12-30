@@ -12,6 +12,7 @@ import { fetchBranches } from '../../api/branches.js';
 import { fetchStaffList } from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
+import { useToast } from '../../components/ToastProvider.js';
 import {
   formatAssignmentBranch,
   hasAnyPermission,
@@ -73,13 +74,14 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
   const canWriteAnyStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_WRITE);
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
 
+  const toast = useToast();
   const [data, setData] = useState<StaffListResponse | null>(initialData ?? null);
   const [branches, setBranches] = useState<StaffBranchOption[]>(() =>
     initialBranches ? [...initialBranches] : buildFallbackBranchesFromMe(me),
   );
   const [loading, setLoading] = useState(initialData === undefined && canReadStaff);
   const [error, setError] = useState<string | null>(null);
-  const [banner, setBanner] = useState<{ kind: 'success' | 'warn'; text: string } | null>(null);
+  const [warnBanner, setWarnBanner] = useState<string | null>(null);
 
   const [page, setPage] = useState(initialData?.pagination.page ?? 1);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -185,13 +187,13 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
   }
 
   function openCreateDialog() {
-    setBanner(null);
+    setWarnBanner(null);
     setEditingStaff(null);
     setDialogOpen(true);
   }
 
   function openEditDialog(record: StaffSummary) {
-    setBanner(null);
+    setWarnBanner(null);
     setEditingStaff(record);
     setDialogOpen(true);
   }
@@ -201,25 +203,22 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
     setDialogOpen(false);
     setEditingStaff(null);
     if (wasEdit) {
-      setBanner({
-        kind: 'success',
-        text: `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
-      });
+      toast.success(
+        `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
+      );
     } else if (saved.inviteEmailSent === false) {
-      setBanner({
-        kind: 'warn',
-        text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}), but ${saved.warning ?? 'the invite email was not sent — open their profile and use Resend invite.'}`,
-      });
+      setWarnBanner(
+        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}), but ${saved.warning ?? 'the invite email was not sent — open their profile and use Resend invite.'}`,
+      );
     } else if (saved.loginStatus.state === 'invited' && saved.loginStatus.loginEmail) {
-      setBanner({
-        kind: 'success',
-        text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`,
-      });
+      toast.success(
+        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`,
+        6500,
+      );
     } else {
-      setBanner({
-        kind: 'success',
-        text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
-      });
+      toast.success(
+        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
+      );
     }
     await loadStaff();
   }
@@ -284,9 +283,9 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
         }
       />
 
-      {banner ? (
-        <AlertBanner kind={banner.kind} onDismiss={() => setBanner(null)}>
-          {banner.text}
+      {warnBanner ? (
+        <AlertBanner kind="warn" onDismiss={() => setWarnBanner(null)}>
+          {warnBanner}
         </AlertBanner>
       ) : null}
 

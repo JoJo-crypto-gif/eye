@@ -16,6 +16,7 @@ import { AlertBanner } from '../../../components/AlertBanner.js';
 import { FloatingField } from '../../../components/FloatingField.js';
 import { PageHeader } from '../../../components/PageHeader.js';
 import { Spinner } from '../../../components/Spinner.js';
+import { useToast } from '../../../components/ToastProvider.js';
 import { formatAssignmentBranch, isGlobalAdminUser } from '../access.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { MfaSetupFlow } from '../components/MfaSetupFlow.js';
@@ -58,6 +59,7 @@ export function AccountSecurityPage({
   onSignedOut,
   embeddedInShell = false,
 }: AccountSecurityPageProps) {
+  const toast = useToast();
   const [passkeys, setPasskeys] = useState<PasskeySummary[]>([]);
   const [recoveryRemaining, setRecoveryRemaining] = useState<number | null>(null);
   const [reauthenticatedUntil, setReauthenticatedUntil] = useState<string | null>(
@@ -65,9 +67,7 @@ export function AccountSecurityPage({
   );
   const [loadingDetails, setLoadingDetails] = useState(true);
 
-  const [banner, setBanner] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(
-    null,
-  );
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [activeInlineSetup, setActiveInlineSetup] = useState<'none' | 'totp' | 'passkey'>('none');
   const [regeneratedCodes, setRegeneratedCodes] = useState<string[] | null>(null);
 
@@ -102,10 +102,7 @@ export function AccountSecurityPage({
       setPasskeys(pkRes.passkeys);
       setRecoveryRemaining(rcRes.remainingCount);
     } catch (err: unknown) {
-      setBanner({
-        kind: 'error',
-        text: formatAuthError(err, 'Could not load MFA details.'),
-      });
+      setErrorBanner(formatAuthError(err, 'Could not load MFA details.'));
     } finally {
       setLoadingDetails(false);
     }
@@ -133,7 +130,7 @@ export function AccountSecurityPage({
           setReauthOpen(true);
           return;
         }
-        setBanner({ kind: 'error', text: formatAuthError(err) });
+        setErrorBanner(formatAuthError(err));
       }
     };
 
@@ -155,7 +152,7 @@ export function AccountSecurityPage({
       try {
         await pending();
       } catch (err: unknown) {
-        setBanner({ kind: 'error', text: formatAuthError(err) });
+        setErrorBanner(formatAuthError(err));
       }
     }
   }
@@ -169,7 +166,7 @@ export function AccountSecurityPage({
       if (result.signedOut) {
         onSignedOut();
       } else {
-        setBanner({ kind: 'error', text: result.errorMessage });
+        setErrorBanner(result.errorMessage);
       }
     } finally {
       setBusyAction(null);
@@ -178,7 +175,7 @@ export function AccountSecurityPage({
 
   function handlePasswordChangeSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBanner(null);
+    setErrorBanner(null);
     runWithReauth(
       'Confirm your identity to change your password. All other devices will be signed out.',
       async () => {
@@ -188,10 +185,10 @@ export function AccountSecurityPage({
           setNewPassword('');
           setReauthenticatedUntil(null);
           await onRefreshMe();
-          setBanner({
-            kind: 'success',
-            text: 'Password updated. All other sessions were signed out and pending reset/email-change links were voided.',
-          });
+          toast.success(
+            'Password updated. All other sessions were signed out and pending reset/email-change links were voided.',
+            6500,
+          );
         } finally {
           setBusyAction(null);
         }
@@ -201,7 +198,7 @@ export function AccountSecurityPage({
 
   function handleEmailChangeSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBanner(null);
+    setErrorBanner(null);
     const trimmed = newEmail.trim();
     runWithReauth(
       'Confirm your identity before requesting an email address change.',
@@ -210,10 +207,10 @@ export function AccountSecurityPage({
         try {
           const res = await requestEmailChange({ newEmail: trimmed });
           setNewEmail('');
-          setBanner({
-            kind: 'success',
-            text: `${res.message} A security notice was also sent to ${me.user.email}.`,
-          });
+          toast.success(
+            `${res.message} A security notice was also sent to ${me.user.email}.`,
+            6500,
+          );
         } finally {
           setBusyAction(null);
         }
@@ -234,7 +231,7 @@ export function AccountSecurityPage({
           try {
             await disableTotp();
             await Promise.all([onRefreshMe(), loadSecurityDetails()]);
-            setBanner({ kind: 'success', text: 'Authenticator app disabled.' });
+            toast.success('Authenticator app disabled.');
           } finally {
             setBusyAction(null);
           }
@@ -256,7 +253,7 @@ export function AccountSecurityPage({
           try {
             await deletePasskey(pk.id);
             await Promise.all([onRefreshMe(), loadSecurityDetails()]);
-            setBanner({ kind: 'success', text: `Passkey "${pk.label}" removed.` });
+            toast.success(`Passkey "${pk.label}" removed.`);
           } finally {
             setBusyAction(null);
           }
@@ -279,10 +276,10 @@ export function AccountSecurityPage({
             const res = await regenerateRecoveryCodes();
             setRegeneratedCodes(res.recoveryCodes);
             await loadSecurityDetails();
-            setBanner({
-              kind: 'success',
-              text: 'Generated 10 new one-time recovery codes. Save them below now.',
-            });
+            toast.success(
+              'Generated 10 new one-time recovery codes. Save them below now.',
+              6000,
+            );
           } finally {
             setBusyAction(null);
           }
@@ -312,10 +309,10 @@ export function AccountSecurityPage({
             });
             setAdminTargetEmail('');
             setAdminReason('');
-            setBanner({
-              kind: 'success',
-              text: `${res.message} for ${res.email} (${res.deletedSessions} active session${res.deletedSessions === 1 ? '' : 's'} ended).`,
-            });
+            toast.success(
+              `${res.message} for ${res.email} (${res.deletedSessions} active session${res.deletedSessions === 1 ? '' : 's'} ended).`,
+              6500,
+            );
           } finally {
             setBusyAction(null);
           }
@@ -444,9 +441,9 @@ export function AccountSecurityPage({
         </header>
       )}
 
-      {banner ? (
-        <AlertBanner kind={banner.kind} onDismiss={() => setBanner(null)}>
-          {banner.text}
+      {errorBanner ? (
+        <AlertBanner kind="error" onDismiss={() => setErrorBanner(null)}>
+          {errorBanner}
         </AlertBanner>
       ) : null}
 
@@ -481,7 +478,7 @@ export function AccountSecurityPage({
               }}
               onCompleted={() => {
                 setActiveInlineSetup('none');
-                setBanner({ kind: 'success', text: 'Authenticator app enabled.' });
+                toast.success('Authenticator app enabled.');
               }}
             />
           ) : me.mfa.totpEnabled ? (
@@ -590,7 +587,7 @@ export function AccountSecurityPage({
               }}
               onCompleted={() => {
                 setActiveInlineSetup('none');
-                setBanner({ kind: 'success', text: 'Passkey registered.' });
+                toast.success('Passkey registered.');
               }}
             />
           ) : (

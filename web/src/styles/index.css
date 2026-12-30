@@ -1655,6 +1655,134 @@ code {
   color: var(--warn-ink);
 }
 
+/* ── Top-Center Notification Toasts (Transitions.dev 22-toast) ────────────── */
+.toast-viewport {
+  --toast-distance: -16px;
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 60;
+  width: min(30rem, calc(100vw - 2rem));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+
+.toast-card {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: fit-content;
+  min-width: min(20rem, 100%);
+  max-width: 100%;
+  padding: 0.75rem 0.875rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-dropdown);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.toast-card:not(.is-open) {
+  pointer-events: none;
+}
+
+.toast-card--success {
+  border-color: var(--success-border);
+}
+
+.toast-card--warn {
+  border-color: var(--warn-border);
+}
+
+.toast-card--error {
+  border-color: var(--danger-border);
+}
+
+.toast-card--info {
+  border-color: var(--info-border);
+}
+
+.toast-icon-badge {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  display: inline-grid;
+  place-items: center;
+}
+
+.toast-icon-badge--success {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success-ink);
+}
+
+.toast-icon-badge--warn {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-ink);
+}
+
+.toast-icon-badge--error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-ink);
+}
+
+.toast-icon-badge--info {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info-ink);
+}
+
+.toast-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.toast-dismiss {
+  flex: none;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-inline-end: -0.25rem;
+  border-radius: var(--radius-sm);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .toast-dismiss:hover {
+    background: var(--surface-subtle);
+    color: var(--ink);
+  }
+}
+
+@media (max-width: 39.99rem) {
+  .toast-viewport {
+    top: 0.75rem;
+    width: calc(100vw - 1.5rem);
+  }
+  .toast-card {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
 /* Crisp rectangular micro-tags (NOT bubbly pills!) */
 .status-badge {
   display: inline-flex;

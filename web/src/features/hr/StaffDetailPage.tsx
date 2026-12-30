@@ -11,6 +11,7 @@ import { AlertBanner } from '../../components/AlertBanner.js';
 import { FloatingField } from '../../components/FloatingField.js';
 import { PageHeader } from '../../components/PageHeader.js';
 import { Spinner } from '../../components/Spinner.js';
+import { useToast } from '../../components/ToastProvider.js';
 import { hasAnyPermission, hasPermissionForBranch } from '../auth/access.js';
 import { formatAuthError } from '../auth/errors.js';
 import { StaffRolesCard } from '../roles/StaffRolesCard.js';
@@ -47,6 +48,7 @@ export function StaffDetailPage({
   const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
 
+  const toast = useToast();
   const inviteEmailInputId = useId();
   const [record, setRecord] = useState<StaffSummary | null>(initialStaff ?? null);
   const [branches, setBranches] = useState<StaffBranchOption[]>(() =>
@@ -173,10 +175,10 @@ export function StaffDetailPage({
       setRecord(res.staff);
       setInviteEmailInput('');
       if (res.inviteEmailSent) {
-        setBanner({
-          kind: 'success',
-          text: `${res.message} Setup link sent to ${res.staff.loginStatus.loginEmail ?? emailToUse} (valid until ${formatDateTime(res.inviteExpiresAt)}).`,
-        });
+        toast.success(
+          `${res.message} Setup link sent to ${res.staff.loginStatus.loginEmail ?? emailToUse} (valid until ${formatDateTime(res.inviteExpiresAt)}).`,
+          6500,
+        );
       } else {
         setBanner({
           kind: 'warn',
@@ -199,10 +201,10 @@ export function StaffDetailPage({
       const res = await resendStaffInvite(record.id);
       setRecord(res.staff);
       if (res.inviteEmailSent) {
-        setBanner({
-          kind: 'success',
-          text: `${res.message} Sent to ${res.staff.loginStatus.loginEmail ?? 'staff email'} (valid until ${formatDateTime(res.inviteExpiresAt)}).`,
-        });
+        toast.success(
+          `${res.message} Sent to ${res.staff.loginStatus.loginEmail ?? 'staff email'} (valid until ${formatDateTime(res.inviteExpiresAt)}).`,
+          6500,
+        );
       } else {
         setBanner({
           kind: 'warn',
@@ -439,12 +441,14 @@ export function StaffDetailPage({
                   record.loginStatus.state === 'invited' && saved.email !== record.email;
                 setEditOpen(false);
                 setRecord(saved);
-                setBanner({
-                  kind: 'success',
-                  text: invitedEmailChanged
-                    ? `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — click Resend invite to email a fresh link.`
-                    : `Updated staff record for ${saved.firstName} ${saved.lastName}.`,
-                });
+                if (invitedEmailChanged) {
+                  toast.success(
+                    `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — click Resend invite to email a fresh link.`,
+                    7000,
+                  );
+                } else {
+                  toast.success(`Updated staff record for ${saved.firstName} ${saved.lastName}.`);
+                }
               }}
               onCancel={() => setEditOpen(false)}
             />

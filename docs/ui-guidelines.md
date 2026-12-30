@@ -109,7 +109,8 @@ Applies to Branches and all upcoming Phase 3+ directories (Staff, Roles, Audit L
   - Short waits / session checks: quiet `.t-spinner` (`role="status"`, `aria-live="polite"`).
   - Data lists & panels: layout-preserving `.t-skel` skeleton bars that cross-fade into real content so the layout never jumps.
 - **Empty:** Use `.empty-state` (dashed hairline border, neutral icon, plain-language explanation, and an optional primary/secondary next action).
-- **Errors:** Use `.alert.alert--error` (`role="alert"`) with a circle-X icon and clear action text. Connection failures include an explicit Retry button.
+- **Errors & persistent warnings:** Use inline `.alert.alert--error` (`role="alert"`) or `.alert.alert--warn` with an icon and clear action text for blocking validation errors, page-load failures (with Retry), session-change notices, and actionable partial-failure warnings (such as an unsent staff invite email). Never auto-dismiss errors or warnings that require user action.
+- **Transient confirmation toasts:** Use `ToastProvider` / `useToast()` (`web/src/components/ToastProvider.tsx`) for transient save/create/update/delete/reset confirmations. Toasts appear centered at the top of the viewport (`.toast-viewport`, max 4 visible, newest first) using the Transitions.dev `22-toast` recipe (`.t-toast` / `.is-open`, asymmetric `350ms` enter / `250ms` exit with `--toast-distance: -16px` slide-down). Each toast pairs a semantic icon badge with text, announces via `role="status"` + `aria-live="polite"` (or `role="alert"` + `aria-live="assertive"` for errors), pauses its auto-dismiss timer (`4.5s` success/info, `7s` warn/error) while hovered or keyboard-focused, and can be dismissed immediately via the `×` button or `Escape`.
 - **Status badges (`.status-badge`):** Always pair colour with a distinct leading indicator dot/icon and clear text (`ok`, `warn`, `error`, `info`, `neutral`, `loading`). Never rely on background colour alone.
 
 ---

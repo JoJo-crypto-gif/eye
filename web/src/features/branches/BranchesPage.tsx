@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { fetchBranches } from '../../api/branches.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
+import { useToast } from '../../components/ToastProvider.js';
 import { hasAnyPermission, isGlobalAdminUser } from '../auth/access.js';
 import { formatAuthError } from '../auth/errors.js';
 import { BranchFormDialog } from './BranchFormDialog.js';
@@ -28,10 +29,10 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
   const canManageBranches =
     isGlobalAdminUser(me) && hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_MANAGE);
 
+  const toast = useToast();
   const [data, setData] = useState<BranchListResponse | null>(initialData ?? null);
   const [loading, setLoading] = useState(initialData === undefined && canReadBranches);
   const [error, setError] = useState<string | null>(null);
-  const [banner, setBanner] = useState<string | null>(null);
 
   const [page, setPage] = useState(initialData?.pagination.page ?? 1);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -96,13 +97,11 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
   }
 
   function openCreateDialog() {
-    setBanner(null);
     setEditingBranch(null);
     setDialogOpen(true);
   }
 
   function openEditDialog(branch: BranchSummary) {
-    setBanner(null);
     setEditingBranch(branch);
     setDialogOpen(true);
   }
@@ -111,7 +110,7 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
     const wasEdit = editingBranch !== null;
     setDialogOpen(false);
     setEditingBranch(null);
-    setBanner(
+    toast.success(
       wasEdit
         ? `Updated branch "${saved.name}" (${saved.code}).`
         : `Created branch "${saved.name}" (${saved.code}).`,
@@ -178,12 +177,6 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
           ) : null
         }
       />
-
-      {banner ? (
-        <AlertBanner kind="success" onDismiss={() => setBanner(null)}>
-          {banner}
-        </AlertBanner>
-      ) : null}
 
       {error ? (
         <AlertBanner kind="error" onDismiss={() => setError(null)}>
