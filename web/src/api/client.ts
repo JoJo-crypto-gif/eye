@@ -8,7 +8,7 @@ import {
 export const CSRF_HEADER_NAME = 'X-CSRF-Token';
 
 export const CSRF_SESSION_CHANGED_MESSAGE =
-  'Your session changed in another tab. Your session has been refreshed — please review the page and try again if still needed.';
+  'Your session changed in another tab. Please review the updated session state and try again if still needed.';
 
 export const NETWORK_ERROR_MESSAGE =
   'Unable to reach the clinic server. Check your network connection and try again.';

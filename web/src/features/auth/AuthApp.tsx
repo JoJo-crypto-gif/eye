@@ -59,6 +59,119 @@ export function handleCsrfSessionChange(params: {
   void params.refreshSession();
 }
 
+/**
+ * Renders the authenticated view (`MfaChallengePage`, `MfaSetupPage`, or `AppShell`)
+ * keyed by `me.user.id` so switching accounts in another tab cleanly unmounts the
+ * previous user's page state, loaded lists, and open dialogs while keeping `sessionNotice`.
+ */
+export function renderAuthenticatedSession(params: {
+  me: AuthMeResponse;
+  health: HealthState;
+  pathname: string;
+  sessionNotice: string | null;
+  onDismissSessionNotice: () => void;
+  onNavigate: (path: string) => void;
+  onRefreshSession: () => Promise<void>;
+  onVerifiedOrEnrolled: () => Promise<void>;
+  onSignedOut: () => void;
+}) {
+  const {
+    me,
+    health,
+    pathname,
+    sessionNotice,
+    onDismissSessionNotice,
+    onNavigate,
+    onRefreshSession,
+    onVerifiedOrEnrolled,
+    onSignedOut,
+  } = params;
+
+  if (me.mfaStatus === 'pending_challenge') {
+    return (
+      <MfaChallengePage
+        key={me.user.id}
+        me={me}
+        sessionNotice={sessionNotice}
+        onDismissSessionNotice={onDismissSessionNotice}
+        onVerified={onVerifiedOrEnrolled}
+        onSignedOut={onSignedOut}
+      />
+    );
+  }
+
+  if (me.mfaStatus === 'pending_setup') {
+    return (
+      <MfaSetupPage
+        key={me.user.id}
+        me={me}
+        sessionNotice={sessionNotice}
+        onDismissSessionNotice={onDismissSessionNotice}
+        onEnrolled={onVerifiedOrEnrolled}
+        onSignedOut={onSignedOut}
+      />
+    );
+  }
+
+  const activeRoute =
+    pathname === '/account'
+      ? '/account'
+      : pathname === '/branches'
+        ? '/branches'
+        : pathname === '/settings'
+          ? '/settings'
+          : '/';
+
+  const pageTitle =
+    activeRoute === '/account'
+      ? 'Account & Security'
+      : activeRoute === '/branches'
+        ? 'Branches'
+        : activeRoute === '/settings'
+          ? 'Settings'
+          : 'Dashboard';
+
+  const pageSubtitle =
+    activeRoute === '/account'
+      ? 'Manage MFA, passkeys, recovery codes, password, and email.'
+      : activeRoute === '/branches'
+        ? 'Clinic branch directory and branch status'
+        : activeRoute === '/settings'
+          ? 'Appearance, contrast, reduced motion, and layout sizing.'
+          : 'Eye Clinic ERP workspace overview';
+
+  return (
+    <AppShell
+      key={me.user.id}
+      me={me}
+      health={health}
+      currentPath={activeRoute}
+      pageTitle={pageTitle}
+      pageSubtitle={pageSubtitle}
+      onNavigate={onNavigate}
+      onSignedOut={onSignedOut}
+      sessionNotice={sessionNotice}
+      onDismissSessionNotice={onDismissSessionNotice}
+    >
+      {activeRoute === '/account' ? (
+        <AccountSecurityPage
+          me={me}
+          health={health}
+          embeddedInShell
+          onRefreshMe={onRefreshSession}
+          onSignedOut={onSignedOut}
+        />
+      ) : activeRoute === '/branches' ? (
+        <BranchesPage me={me} onNavigate={onNavigate} />
+      ) : activeRoute === '/settings' ? (
+        <SettingsPage me={me} onNavigate={onNavigate} />
+      ) : (
+        <DashboardPage me={me} health={health} onNavigate={onNavigate} />
+      )}
+    </AppShell>
+  );
+}
+
 export function AuthApp() {
   const [route, setRoute] = useState<RouteLocation>(() => readLocation());
   const [session, setSession] = useState<SessionState>({ kind: 'loading' });
@@ -183,48 +296,6 @@ export function AuthApp() {
   }
 
   if (session.kind === 'authenticated') {
-    if (session.me.mfaStatus === 'pending_challenge') {
-      return (
-        <MfaChallengePage
-          me={session.me}
-          sessionNotice={sessionNotice}
-          onDismissSessionNotice={() => setSessionNotice(null)}
-          onVerified={async () => {
-            setSessionNotice(null);
-            await refreshSession();
-            navigate('/');
-          }}
-          onSignedOut={() => {
-            clearCsrfToken();
-            setSessionNotice(null);
-            setSession({ kind: 'anonymous' });
-            navigate('/login');
-          }}
-        />
-      );
-    }
-
-    if (session.me.mfaStatus === 'pending_setup') {
-      return (
-        <MfaSetupPage
-          me={session.me}
-          sessionNotice={sessionNotice}
-          onDismissSessionNotice={() => setSessionNotice(null)}
-          onEnrolled={async () => {
-            setSessionNotice(null);
-            await refreshSession();
-            navigate('/');
-          }}
-          onSignedOut={() => {
-            clearCsrfToken();
-            setSessionNotice(null);
-            setSession({ kind: 'anonymous' });
-            navigate('/login');
-          }}
-        />
-      );
-    }
-
     const handleSignedOut = () => {
       clearCsrfToken();
       setSessionNotice(null);
@@ -232,64 +303,23 @@ export function AuthApp() {
       navigate('/login');
     };
 
-    const activeRoute =
-      route.pathname === '/account'
-        ? '/account'
-        : route.pathname === '/branches'
-          ? '/branches'
-          : route.pathname === '/settings'
-            ? '/settings'
-            : '/';
-
-    const pageTitle =
-      activeRoute === '/account'
-        ? 'Account & Security'
-        : activeRoute === '/branches'
-          ? 'Branches'
-          : activeRoute === '/settings'
-            ? 'Settings'
-            : 'Dashboard';
-
-    const pageSubtitle =
-      activeRoute === '/account'
-        ? 'Manage MFA, passkeys, recovery codes, password, and email.'
-        : activeRoute === '/branches'
-          ? 'Clinic branch directory and branch status'
-          : activeRoute === '/settings'
-            ? 'Appearance, contrast, reduced motion, and layout sizing.'
-            : 'Eye Clinic ERP workspace overview';
-
-    return (
-      <AppShell
-        me={session.me}
-        health={health}
-        currentPath={activeRoute}
-        pageTitle={pageTitle}
-        pageSubtitle={pageSubtitle}
-        onNavigate={navigate}
-        onSignedOut={handleSignedOut}
-        sessionNotice={sessionNotice}
-        onDismissSessionNotice={() => setSessionNotice(null)}
-      >
-        {activeRoute === '/account' ? (
-          <AccountSecurityPage
-            me={session.me}
-            health={health}
-            embeddedInShell
-            onRefreshMe={async () => {
-              await refreshSession();
-            }}
-            onSignedOut={handleSignedOut}
-          />
-        ) : activeRoute === '/branches' ? (
-          <BranchesPage me={session.me} onNavigate={navigate} />
-        ) : activeRoute === '/settings' ? (
-          <SettingsPage me={session.me} onNavigate={navigate} />
-        ) : (
-          <DashboardPage me={session.me} health={health} onNavigate={navigate} />
-        )}
-      </AppShell>
-    );
+    return renderAuthenticatedSession({
+      me: session.me,
+      health,
+      pathname: route.pathname,
+      sessionNotice,
+      onDismissSessionNotice: () => setSessionNotice(null),
+      onNavigate: navigate,
+      onRefreshSession: async () => {
+        await refreshSession();
+      },
+      onVerifiedOrEnrolled: async () => {
+        setSessionNotice(null);
+        await refreshSession();
+        navigate('/');
+      },
+      onSignedOut: handleSignedOut,
+    });
   }
 
   if (route.pathname === '/forgot-password') {

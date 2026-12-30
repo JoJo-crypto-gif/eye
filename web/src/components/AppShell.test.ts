@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ADMIN_ROLE_SLUG, PLATFORM_PERMISSIONS, type AuthMeResponse } from '@eye-clinic/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -10,7 +13,7 @@ import {
   NETWORK_ERROR_MESSAGE,
   setCsrfToken,
 } from '../api/client.js';
-import { handleCsrfSessionChange } from '../features/auth/AuthApp.js';
+import { handleCsrfSessionChange, renderAuthenticatedSession } from '../features/auth/AuthApp.js';
 import { AccountSecurityPage } from '../features/auth/pages/AccountSecurityPage.js';
 import { LoginPage } from '../features/auth/pages/LoginPage.js';
 import { performSignOut } from '../features/auth/sign-out.js';
@@ -365,5 +368,45 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(htmlWithError).toContain('role="alert"');
     expect(htmlWithError).toContain('Database temporarily unavailable');
     expect(htmlWithError).toContain('admin@clinic.example');
+  });
+
+  it('keys authenticated AppShell and MFA views by user.id so switching accounts in another tab clears stale page state', () => {
+    const common = {
+      health: sampleHealth,
+      pathname: '/branches',
+      sessionNotice: CSRF_SESSION_CHANGED_MESSAGE,
+      onDismissSessionNotice: () => {},
+      onNavigate: () => {},
+      onRefreshSession: async () => {},
+      onVerifiedOrEnrolled: async () => {},
+      onSignedOut: () => {},
+    };
+
+    const userAView = renderAuthenticatedSession({ ...common, me: sampleAdminMe });
+    const userBView = renderAuthenticatedSession({ ...common, me: sampleBranchHrMe });
+    const userAChallenge = renderAuthenticatedSession({
+      ...common,
+      me: { ...sampleAdminMe, mfaStatus: 'pending_challenge' },
+    });
+    const userBSetup = renderAuthenticatedSession({
+      ...common,
+      me: { ...sampleBranchHrMe, mfaStatus: 'pending_setup' },
+    });
+
+    expect(userAView.key).toBe(sampleAdminMe.user.id);
+    expect(userBView.key).toBe(sampleBranchHrMe.user.id);
+    expect(userAView.key).not.toBe(userBView.key);
+    expect(userAChallenge.key).toBe(sampleAdminMe.user.id);
+    expect(userBSetup.key).toBe(sampleBranchHrMe.user.id);
+  });
+
+  it('ships identical Outfit SIL OFL 1.1 licence files in both src/styles/fonts and public/fonts for builds', () => {
+    const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const srcOfl = fs.readFileSync(path.join(webRoot, 'src/styles/fonts/OFL.txt'), 'utf8');
+    const publicOfl = fs.readFileSync(path.join(webRoot, 'public/fonts/OFL.txt'), 'utf8');
+
+    expect(srcOfl).toContain('The Outfit Project Authors');
+    expect(srcOfl).toContain('SIL OPEN FONT LICENSE Version 1.1');
+    expect(publicOfl).toBe(srcOfl);
   });
 });
