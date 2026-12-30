@@ -271,16 +271,15 @@ export function StaffFormDialog({
                   ? 'Moving a staff member requires staff write access at both branches.'
                   : undefined
               }
-            >
-              {selectableBranches.length === 0 ? (
-                <option value="">No active branches available</option>
-              ) : null}
-              {selectableBranches.map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {branch.name} ({branch.code})
-                </option>
-              ))}
-            </FloatingSelectField>
+              options={
+                selectableBranches.length === 0
+                  ? [{ value: '', label: 'No active branches available', disabled: true }]
+                  : selectableBranches.map((branch) => ({
+                      value: branch.id,
+                      label: `${branch.name} (${branch.code})`,
+                    }))
+              }
+            />
 
             <FloatingField
               id={codeId}

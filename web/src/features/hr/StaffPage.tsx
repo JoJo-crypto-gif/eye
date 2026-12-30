@@ -12,6 +12,7 @@ import { fetchBranches } from '../../api/branches.js';
 import { fetchStaffList } from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
+import { SelectDropdown } from '../../components/SelectDropdown.js';
 import { useToast } from '../../components/ToastProvider.js';
 import {
   formatAssignmentBranch,
@@ -363,27 +364,27 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
 
           {readableBranches.length > 0 ? (
             <div className="directory-search-select">
-              <label htmlFor="staff-branch-filter" className="visually-hidden">
+              <label id="staff-branch-filter-label" htmlFor="staff-branch-filter" className="visually-hidden">
                 Home branch
               </label>
-              <select
+              <SelectDropdown
                 id="staff-branch-filter"
                 name="branchId"
-                className="input-control input-control--sm t-focus-ring"
+                size="sm"
+                ariaLabelledBy="staff-branch-filter-label"
                 value={branchFilter}
-                onChange={(event) => {
-                  setBranchFilter(event.target.value);
+                onChange={(next) => {
+                  setBranchFilter(next);
                   setPage(1);
                 }}
-              >
-                <option value="">All accessible branches</option>
-                {readableBranches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.name}
-                    {branch.isActive ? '' : ' (Inactive)'}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: '', label: 'All accessible branches' },
+                  ...readableBranches.map((branch) => ({
+                    value: branch.id,
+                    label: `${branch.name}${branch.isActive ? '' : ' (Inactive)'}`,
+                  })),
+                ]}
+              />
             </div>
           ) : null}
 

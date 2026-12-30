@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { fetchBranches } from '../../api/branches.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
+import { SelectDropdown } from '../../components/SelectDropdown.js';
 import { useToast } from '../../components/ToastProvider.js';
 import { hasAnyPermission, isGlobalAdminUser } from '../auth/access.js';
 import { formatAuthError } from '../auth/errors.js';
@@ -253,23 +254,25 @@ export function BranchesPage({ me, onNavigate, initialData }: BranchesPageProps)
           </div>
 
           <div className="directory-search-select">
-            <label htmlFor="branch-status-filter" className="visually-hidden">
+            <label id="branch-status-filter-label" htmlFor="branch-status-filter" className="visually-hidden">
               Status
             </label>
-            <select
+            <SelectDropdown
               id="branch-status-filter"
               name="status"
-              className="input-control input-control--sm t-focus-ring"
+              size="sm"
+              ariaLabelledBy="branch-status-filter-label"
               value={statusFilter}
-              onChange={(event) => {
-                setStatusFilter(event.target.value as StatusFilter);
+              onChange={(next) => {
+                setStatusFilter(next as StatusFilter);
                 setPage(1);
               }}
-            >
-              <option value="all">All statuses</option>
-              <option value="active">Active only</option>
-              <option value="inactive">Inactive only</option>
-            </select>
+              options={[
+                { value: 'all', label: 'All statuses' },
+                { value: 'active', label: 'Active only' },
+                { value: 'inactive', label: 'Inactive only' },
+              ]}
+            />
           </div>
 
           <div className="directory-search-actions">

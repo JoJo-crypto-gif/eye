@@ -363,16 +363,16 @@ export function StaffRolesCard({
               value={selectedBranchValue}
               onChange={setSelectedBranchValue}
               required
-            >
-              {callerIsAdmin ? (
-                <option value={ALL_BRANCHES_OPTION}>All branches (global)</option>
-              ) : null}
-              {manageableBranches.map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {branch.name} ({branch.code})
-                </option>
-              ))}
-            </FloatingSelectField>
+              options={[
+                ...(callerIsAdmin
+                  ? [{ value: ALL_BRANCHES_OPTION, label: 'All branches (global)' }]
+                  : []),
+                ...manageableBranches.map((branch) => ({
+                  value: branch.id,
+                  label: `${branch.name} (${branch.code})`,
+                })),
+              ]}
+            />
 
             <FloatingSelectField
               id={roleSelectId}
@@ -382,18 +382,15 @@ export function StaffRolesCard({
               onChange={setSelectedRoleId}
               required
               disabled={eligibleRoles.length === 0}
-            >
-              {eligibleRoles.length === 0 ? (
-                <option value="">No assignable roles for this scope</option>
-              ) : (
-                eligibleRoles.map((role) => (
-                  <option key={role.id} value={role.id}>
-                    {role.name} ({role.slug})
-                    {role.requireMfa ? ' · MFA required' : ''}
-                  </option>
-                ))
-              )}
-            </FloatingSelectField>
+              options={
+                eligibleRoles.length === 0
+                  ? [{ value: '', label: 'No assignable roles for this scope', disabled: true }]
+                  : eligibleRoles.map((role) => ({
+                      value: role.id,
+                      label: `${role.name} (${role.slug})${role.requireMfa ? ' · MFA required' : ''}`,
+                    }))
+              }
+            />
           </div>
 
           <div className="btn-row">

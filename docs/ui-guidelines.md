@@ -75,6 +75,7 @@ All colours are defined in one place: [`web/src/styles/tokens.css`](../web/src/s
   - Optional valid-state confirmation uses `.t-float-help` / `data-valid` (`150ms` cross-blur swap; cross-fade only under reduced motion).
   - Invalid inputs display crimson borders (`aria-invalid="true"`), a `.field-error` message (`role="alert"`), and replay `.t-input.is-shaking` on failed submit only (never while typing).
 - **Specialized controls:**
+  - **Select dropdowns:** Use `SelectDropdown` (`web/src/components/SelectDropdown.tsx`) directly for filter bars and via `FloatingSelectField` for forms, wired to Transitions.dev `05-menu-dropdown` (`.t-dropdown` / `.is-open` / `.is-closing`, `250ms` enter from `0.97` scale, `150ms` exit to `0.99` scale, automatic `top-left` → `bottom-left` viewport flip). Exposes `role="combobox"` + `role="listbox"` / `role="option"`, full arrow/Home/End/Escape/type-ahead keyboard control, instant keyboard highlight (never tweened), and checkmark + bold weight on the selected option.
   - **Password visibility:** Uses `PasswordField` with Transitions.dev `.t-icon-swap` eye icon, `aria-pressed`, and a visually hidden screen-reader warning.
   - **Switches:** Use Transitions.dev `.t-toggle` (`role="switch"`, `aria-checked`, `data-on="true|false"`, `.is-init` set on first interaction so mount never animates).
   - **Checkboxes:** Accessible native `<input type="checkbox">` or `.t-check` stroke-draw checkboxes with `accent-color: var(--brand-orange)`.

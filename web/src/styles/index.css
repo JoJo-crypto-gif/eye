@@ -1390,6 +1390,155 @@ code {
   border-color: var(--danger-dot);
 }
 
+/* ── Branded Select Dropdown (Transitions.dev 05-menu-dropdown) ───────────── */
+.select-dropdown {
+  position: relative;
+  width: 100%;
+}
+
+.select-dropdown-trigger {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.select-dropdown-trigger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.select-dropdown-trigger.is-open {
+  border-color: var(--border-strong);
+}
+
+.select-dropdown-trigger--floating {
+  align-items: flex-end;
+}
+
+.select-dropdown-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.select-dropdown-value--placeholder {
+  color: var(--ink-muted);
+}
+
+.select-dropdown-chevron {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--ink-muted);
+  transform: scaleY(1);
+  transition:
+    transform var(--dropdown-open-dur) var(--dropdown-ease),
+    color var(--press-hover-out) ease;
+}
+
+.select-dropdown-trigger.is-open .select-dropdown-chevron {
+  transform: scaleY(-1);
+  color: var(--ink);
+}
+
+.select-dropdown-trigger--floating .select-dropdown-chevron {
+  margin-block-end: 0.125rem;
+}
+
+.select-dropdown-menu {
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc(100% + 0.375rem);
+  min-width: 100%;
+  max-width: min(24rem, calc(100vw - 2rem));
+  max-height: min(16rem, 45vh);
+  overflow-y: auto;
+  z-index: 50;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-dropdown);
+  padding: 0.3125rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.select-dropdown-menu[data-placement='top'] {
+  top: auto;
+  bottom: calc(100% + 0.375rem);
+}
+
+.select-dropdown-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  min-height: 2.125rem;
+  padding: 0.4375rem 0.625rem;
+  border-radius: var(--radius-sm);
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  user-select: none;
+}
+
+.select-dropdown-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.select-dropdown-check {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--brand-orange-ink);
+}
+
+/* Highlight is instant (Transitions.dev DS rule: never tween menu highlights) */
+.select-dropdown-option[data-highlighted='true'] {
+  background: var(--surface-subtle);
+  color: var(--ink);
+}
+
+.select-dropdown-option[aria-selected='true'] {
+  background: var(--brand-orange-soft);
+  color: var(--brand-orange-ink);
+  font-weight: 600;
+}
+
+.select-dropdown-option[aria-selected='true'][data-highlighted='true'] {
+  background: var(--brand-orange-subtle);
+  color: var(--brand-orange-ink-strong);
+}
+
+.select-dropdown-option[aria-disabled='true'] {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .select-dropdown-chevron {
+    transition: none !important;
+  }
+}
+
+:root[data-motion='reduced'] .select-dropdown-chevron {
+  transition: none !important;
+}
+
 .password-row {
   position: relative;
   display: flex;
@@ -1915,7 +2064,6 @@ code {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  overflow: hidden;
 }
 
 .directory-search-bar {
@@ -1926,6 +2074,8 @@ code {
   padding: 0.875rem 1rem;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+  border-start-start-radius: var(--radius-lg);
+  border-start-end-radius: var(--radius-lg);
 }
 
 .directory-search-field {
@@ -1937,8 +2087,8 @@ code {
 }
 
 .directory-search-select {
-  flex: 0 1 10.5rem;
-  min-width: 9.5rem;
+  flex: 0 1 12.5rem;
+  min-width: 10.5rem;
 }
 
 .directory-search-actions {
@@ -2044,6 +2194,8 @@ code {
   border-top: 1px solid var(--border);
   background: var(--surface-canvas);
   font-variant-numeric: tabular-nums;
+  border-end-start-radius: var(--radius-lg);
+  border-end-end-radius: var(--radius-lg);
 }
 
 @container (width < 600px) {
