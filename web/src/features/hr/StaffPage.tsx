@@ -33,7 +33,43 @@ export type StaffPageProps = {
   initialBranches?: readonly StaffBranchOption[];
   /** Optional initial load error (used by render tests). */
   initialError?: string | null;
+  /** Optional initial warning banner text (used by render tests). */
+  initialWarnBanner?: string | null;
 };
+
+export function resolveStaffEditFeedback(
+  previousStaff: Pick<StaffSummary, 'branchId' | 'email' | 'loginStatus'>,
+  saved: Pick<
+    StaffSummary,
+    'branchId' | 'branchName' | 'employeeCode' | 'firstName' | 'lastName' | 'email' | 'loginStatus'
+  >,
+): { kind: 'warn' | 'toast'; text: string } {
+  const invitedEmailChanged =
+    previousStaff.loginStatus.state === 'invited' && saved.email !== previousStaff.email;
+  const transferred = saved.branchId !== previousStaff.branchId;
+  const transferNote = transferred
+    ? ` Moved home branch to ${saved.branchName} — role assignments do not move automatically, so review their branch roles if needed.`
+    : '';
+
+  if (invitedEmailChanged) {
+    return {
+      kind: 'warn',
+      text: `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — open their profile and click Resend invite to email a fresh link.${transferNote}`,
+    };
+  }
+
+  if (transferred) {
+    return {
+      kind: 'warn',
+      text: `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and moved home branch to ${saved.branchName}. Role assignments do not move automatically — review their branch roles if needed.`,
+    };
+  }
+
+  return {
+    kind: 'toast',
+    text: `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
+  };
+}
 
 const PAGE_SIZE = 20;
 
@@ -78,6 +114,7 @@ export function StaffPage({
   initialData,
   initialBranches,
   initialError = null,
+  initialWarnBanner = null,
 }: StaffPageProps) {
   const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
   const canWriteAnyStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_WRITE);
@@ -92,7 +129,7 @@ export function StaffPage({
     initialData === undefined && initialError === null && canReadStaff,
   );
   const [error, setError] = useState<string | null>(initialError);
-  const [warnBanner, setWarnBanner] = useState<string | null>(null);
+  const [warnBanner, setWarnBanner] = useState<string | null>(initialWarnBanner);
 
   const [page, setPage] = useState(initialData?.pagination.page ?? 1);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -211,30 +248,15 @@ export function StaffPage({
 
   async function handleSaved(saved: CreateStaffResponse) {
     const previousStaff = editingStaff;
-    const previousBranchId = previousStaff?.branchId ?? null;
-    const wasEdit = previousStaff !== null;
     setDialogOpen(false);
     setEditingStaff(null);
-    if (wasEdit) {
-      const invitedEmailChanged =
-        previousStaff.loginStatus.state === 'invited' && saved.email !== previousStaff.email;
-      const transferred = previousBranchId !== null && saved.branchId !== previousBranchId;
-      const transferNote = transferred
-        ? ` Moved home branch to ${saved.branchName} — role assignments do not move automatically, so review their branch roles if needed.`
-        : '';
-      if (invitedEmailChanged) {
-        setWarnBanner(
-          `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — open their profile and click Resend invite to email a fresh link.${transferNote}`,
-        );
-      } else if (transferred) {
-        toast.success(
-          `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and moved home branch to ${saved.branchName}. Role assignments do not move automatically — review their branch roles if needed.`,
-          7000,
-        );
+    if (previousStaff !== null) {
+      const feedback = resolveStaffEditFeedback(previousStaff, saved);
+      if (feedback.kind === 'warn') {
+        setWarnBanner(feedback.text);
       } else {
-        toast.success(
-          `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
-        );
+        setWarnBanner(null);
+        toast.success(feedback.text);
       }
     } else if (saved.inviteEmailSent === false) {
       setWarnBanner(

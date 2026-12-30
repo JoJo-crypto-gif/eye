@@ -8,8 +8,12 @@ import {
 } from '@eye-clinic/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
-import { StaffDetailPage } from './StaffDetailPage.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  applyResetStaffLoginFeedback,
+  resolveStaffDetailEditFeedback,
+  StaffDetailPage,
+} from './StaffDetailPage.js';
 import {
   BRANCH_TRANSFER_ROLES_NOTICE,
   isBranchTransferSelection,
@@ -20,7 +24,7 @@ import {
   ReactivateStaffDialog,
   ResetStaffLoginDialog,
 } from './StaffLifecycleDialogs.js';
-import { StaffPage } from './StaffPage.js';
+import { resolveStaffEditFeedback, StaffPage } from './StaffPage.js';
 
 const BRANCH_A = '01950000-0000-7000-8000-000000000101';
 const BRANCH_B = '01950000-0000-7000-8000-000000000102';
@@ -459,5 +463,90 @@ describe('Staff directory and detail UI', () => {
     expect(resetDialogHtml).toContain('ada@clinic.example');
     expect(resetDialogHtml).toContain('removes any password, authenticator app, passkeys');
     expect(resetDialogHtml).toContain('Reset login &amp; send new invite');
+  });
+
+  it('uses persistent warning banners for branch transfers and clears stale banners after successful login reset', () => {
+    const transferredRecord: StaffSummary = {
+      ...activeStaffRecord,
+      branchId: BRANCH_B,
+      branchCode: 'NORTH',
+      branchName: 'North Clinic',
+    };
+    const plainEditedRecord: StaffSummary = {
+      ...activeStaffRecord,
+      jobTitle: 'Lead Optometrist',
+    };
+
+    // StaffPage: branch transfer and invited-email change stay persistent warning banners; plain edits use toast
+    const listTransfer = resolveStaffEditFeedback(activeStaffRecord, transferredRecord);
+    expect(listTransfer.kind).toBe('warn');
+    expect(listTransfer.text).toContain('Role assignments do not move automatically');
+
+    const listPlain = resolveStaffEditFeedback(activeStaffRecord, plainEditedRecord);
+    expect(listPlain.kind).toBe('toast');
+
+    const staffPageWarnHtml = renderToStaticMarkup(
+      createElement(StaffPage, {
+        me: hrBranchAMe,
+        onNavigate: () => {},
+        initialData: sampleStaffList,
+        initialBranches: sampleBranches,
+        initialWarnBanner: listTransfer.text,
+      }),
+    );
+    expect(staffPageWarnHtml).toContain('alert--warn');
+    expect(staffPageWarnHtml).toContain('Role assignments do not move automatically');
+
+    // StaffDetailPage: branch transfer and invited-email change stay persistent warning banners; plain edits use toast
+    const detailTransfer = resolveStaffDetailEditFeedback(activeStaffRecord, transferredRecord);
+    expect(detailTransfer.kind).toBe('warn');
+    expect(detailTransfer.text).toContain('Role assignments do not move automatically');
+
+    const detailInvitedChanged = resolveStaffDetailEditFeedback(invitedStaffRecord, {
+      ...invitedStaffRecord,
+      email: 'updated.invite@clinic.example',
+      loginStatus: {
+        ...invitedStaffRecord.loginStatus,
+        loginEmail: 'updated.invite@clinic.example',
+      },
+    });
+    expect(detailInvitedChanged.kind).toBe('warn');
+    expect(detailInvitedChanged.text).toContain('Resend invite');
+
+    const detailPlain = resolveStaffDetailEditFeedback(activeStaffRecord, plainEditedRecord);
+    expect(detailPlain.kind).toBe('toast');
+
+    // Successful staff login reset clears any old banner and emits a toast; failed invite email sets warning banner
+    const setBanner = vi.fn();
+    const toastSuccess = vi.fn();
+
+    applyResetStaffLoginFeedback(
+      {
+        inviteEmailSent: true,
+        inviteExpiresAt: '2027-01-02T10:00:00.000Z',
+        message: 'Login reset and fresh invite sent.',
+        warning: null,
+      },
+      { setBanner, toastSuccess },
+    );
+    expect(setBanner).toHaveBeenCalledWith(null);
+    expect(toastSuccess).toHaveBeenCalledTimes(1);
+
+    setBanner.mockClear();
+    toastSuccess.mockClear();
+    applyResetStaffLoginFeedback(
+      {
+        inviteEmailSent: false,
+        inviteExpiresAt: '2027-01-02T10:00:00.000Z',
+        message: 'Login reset, but invite email failed.',
+        warning: 'Invite email was not sent — click Resend invite to try again.',
+      },
+      { setBanner, toastSuccess },
+    );
+    expect(setBanner).toHaveBeenCalledWith({
+      kind: 'warn',
+      text: 'Invite email was not sent — click Resend invite to try again.',
+    });
+    expect(toastSuccess).not.toHaveBeenCalled();
   });
 });

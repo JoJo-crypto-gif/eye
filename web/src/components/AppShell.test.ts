@@ -22,6 +22,7 @@ import {
 import {
   handleCsrfSessionChange,
   handleSessionUnauthorized,
+  handleSignOutCleanup,
   renderAuthenticatedSession,
 } from '../features/auth/AuthApp.js';
 import { AccountSecurityPage } from '../features/auth/pages/AccountSecurityPage.js';
@@ -390,9 +391,10 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(htmlWithError).toContain('Database temporarily unavailable');
     expect(htmlWithError).toContain('admin@clinic.example');
 
-    // 7. 401 while app thinks it is signed in -> clears session & CSRF, shows sign-in with short message
+    // 7. 401 while app thinks it is signed in -> clears session, CSRF, and toasts, shows sign-in with short message
     setCsrfToken('active-csrf-before-401');
     const clearSession = vi.fn();
+    const clearToasts = vi.fn();
     const setNotice = vi.fn();
     const navigate = vi.fn();
 
@@ -400,11 +402,13 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
       isSignedIn: true,
       currentPathname: '/roles',
       clearSession,
+      clearToasts,
       setSessionNotice: setNotice,
       navigate,
     });
     expect(handled).toBe(true);
     expect(getCsrfToken()).toBeNull();
+    expect(clearToasts).toHaveBeenCalledTimes(1);
     expect(clearSession).toHaveBeenCalledTimes(1);
     expect(setNotice).toHaveBeenCalledWith(SESSION_EXPIRED_MESSAGE);
     expect(navigate).toHaveBeenCalledWith('/login');
@@ -418,16 +422,37 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     );
     expect(expiredLoginHtml).toContain(SESSION_EXPIRED_MESSAGE);
 
-    // When already anonymous, 401 handler is a no-op
+    // When already anonymous, 401 handler is a no-op and does not clear toasts again
     const ignored = handleSessionUnauthorized({
       isSignedIn: false,
       currentPathname: '/login',
       clearSession,
+      clearToasts,
       setSessionNotice: setNotice,
       navigate,
     });
     expect(ignored).toBe(false);
     expect(clearSession).toHaveBeenCalledTimes(1);
+    expect(clearToasts).toHaveBeenCalledTimes(1);
+
+    // 8. Explicit sign-out cleanup clears CSRF, all active toasts, session notice, and navigates to /login
+    setCsrfToken('active-csrf-before-signout');
+    const signOutClearSession = vi.fn();
+    const signOutClearToasts = vi.fn();
+    const signOutSetNotice = vi.fn();
+    const signOutNavigate = vi.fn();
+
+    handleSignOutCleanup({
+      clearSession: signOutClearSession,
+      clearToasts: signOutClearToasts,
+      setSessionNotice: signOutSetNotice,
+      navigate: signOutNavigate,
+    });
+    expect(getCsrfToken()).toBeNull();
+    expect(signOutClearToasts).toHaveBeenCalledTimes(1);
+    expect(signOutSetNotice).toHaveBeenCalledWith(null);
+    expect(signOutClearSession).toHaveBeenCalledTimes(1);
+    expect(signOutNavigate).toHaveBeenCalledWith('/login');
   });
 
   it('keys authenticated AppShell and MFA views by user.id so switching accounts in another tab clears stale page state', () => {

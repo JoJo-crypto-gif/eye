@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_TOAST_DURATIONS,
   MAX_VISIBLE_TOASTS,
@@ -8,8 +8,10 @@ import {
   createToastRecord,
   enqueueToast,
   resolveToastDurationMs,
+  syncClosingToasts,
   useToast,
   type ToastApi,
+  type ToastRecord,
 } from './ToastProvider.js';
 
 describe('ToastProvider and Transitions.dev toast notifications', () => {
@@ -130,5 +132,77 @@ describe('ToastProvider and Transitions.dev toast notifications', () => {
     expect(captured!.success('Test')).toBe('');
     expect(() => captured!.dismiss('missing')).not.toThrow();
     expect(() => captured!.clearAll()).not.toThrow();
+  });
+
+  it('removes all evicted toasts via the closing effect when 5+ toasts arrive, leaving no hidden ones behind', () => {
+    vi.useFakeTimers();
+    try {
+      const timers = new Map<string, ReturnType<typeof setTimeout>>();
+      let toasts: ToastRecord[] = [];
+
+      const runSync = (reducedMotion = false) => {
+        syncClosingToasts({
+          toasts,
+          timers,
+          reducedMotion,
+          closeMs: 280,
+          scheduleTimeout: (fn, ms) => setTimeout(fn, ms),
+          cancelTimeout: (timer) => clearTimeout(timer),
+          removeIds: (ids) => {
+            toasts = toasts.filter((item) => !ids.has(item.id));
+          },
+        });
+      };
+
+      // Enqueue 7 toasts in rapid succession (exceeding MAX_VISIBLE_TOASTS = 4)
+      for (let i = 1; i <= 7; i += 1) {
+        const next = createToastRecord(
+          { kind: 'success', message: `Saved item ${i}` },
+          { id: `t${i}`, phase: 'open' },
+        );
+        toasts = enqueueToast(toasts, next, MAX_VISIBLE_TOASTS).items;
+        runSync(false);
+      }
+
+      // 3 oldest toasts (t1, t2, t3) are closing and each has a scheduled removal timer
+      expect(toasts.filter((item) => item.phase === 'closing').map((item) => item.id)).toEqual([
+        't3',
+        't2',
+        't1',
+      ]);
+      expect(timers.size).toBe(3);
+
+      // Once the close duration elapses, all evicted toasts are removed and zero hidden ones remain
+      vi.advanceTimersByTime(280);
+      runSync(false);
+
+      expect(toasts.map((item) => item.id)).toEqual(['t7', 't6', 't5', 't4']);
+      expect(toasts.every((item) => item.phase === 'open')).toBe(true);
+      expect(timers.size).toBe(0);
+
+      const rendered = renderToStaticMarkup(
+        createElement(ToastProvider, { initialToasts: toasts }, createElement('div', null, 'Body')),
+      );
+      expect((rendered.match(/class="toast-card /g) ?? []).length).toBe(MAX_VISIBLE_TOASTS);
+      expect(rendered).not.toContain('data-open="false"');
+      expect(rendered).not.toContain('Saved item 1');
+      expect(rendered).not.toContain('Saved item 2');
+      expect(rendered).not.toContain('Saved item 3');
+
+      // Under reduced motion, pushing 5+ toasts strips evicted toasts immediately with 0 pending timers
+      for (let i = 8; i <= 10; i += 1) {
+        const next = createToastRecord(
+          { kind: 'info', message: `Reduced item ${i}` },
+          { id: `t${i}`, phase: 'open' },
+        );
+        toasts = enqueueToast(toasts, next, MAX_VISIBLE_TOASTS).items;
+        runSync(true);
+      }
+      expect(toasts.map((item) => item.id)).toEqual(['t10', 't9', 't8', 't7']);
+      expect(toasts.every((item) => item.phase === 'open')).toBe(true);
+      expect(timers.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

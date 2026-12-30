@@ -39,6 +39,7 @@ export type StaffRolesCardProps = {
     roleId: string;
     roleName: string;
     roleSlug?: string;
+    hasRolesManage?: boolean;
     branchId: string | null;
     scopeLabel: string;
   } | null;
@@ -50,6 +51,7 @@ export type PendingRoleAssign = {
   roleId: string;
   roleName: string;
   roleSlug: string;
+  hasRolesManage?: boolean;
   branchId: string | null;
   scopeLabel: string;
 };
@@ -64,11 +66,24 @@ export function needsAdminRoleConfirmation(
   return role?.slug === ADMIN_ROLE_SLUG;
 }
 
+export function needsElevatedRoleConfirmation(
+  role: Pick<RoleSummary, 'slug' | 'permissions'> | null | undefined,
+  branchId: string | null,
+): boolean {
+  if (!role) return false;
+  return (
+    role.slug === ADMIN_ROLE_SLUG ||
+    branchId === null ||
+    role.permissions.includes(PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE)
+  );
+}
+
 export function needsRoleAssignConfirmation(
   staff: Pick<StaffSummary, 'loginStatus'>,
-  role: Pick<RoleSummary, 'slug'> | null | undefined,
+  role: Pick<RoleSummary, 'slug' | 'permissions'> | null | undefined,
+  branchId: string | null = null,
 ): boolean {
-  return needsInvitedRoleConfirmation(staff) || needsAdminRoleConfirmation(role);
+  return needsInvitedRoleConfirmation(staff) || needsElevatedRoleConfirmation(role, branchId);
 }
 
 export function buildInvitedRoleConfirmation(
@@ -86,13 +101,15 @@ export function buildInvitedRoleConfirmation(
 
 export function buildRoleAssignConfirmation(
   staff: Pick<StaffSummary, 'firstName' | 'lastName' | 'email' | 'loginStatus'>,
-  pending: Pick<PendingRoleAssign, 'roleName' | 'roleSlug' | 'scopeLabel'>,
+  pending: Pick<PendingRoleAssign, 'roleName' | 'roleSlug' | 'hasRolesManage' | 'branchId' | 'scopeLabel'>,
 ): { title: string; description: string; confirmLabel: string; danger: boolean } {
   const isInvited = needsInvitedRoleConfirmation(staff);
   const isAdmin = pending.roleSlug === ADMIN_ROLE_SLUG;
+  const hasRolesManage = Boolean(pending.hasRolesManage);
+  const isAllBranches = pending.branchId === null;
+  const loginEmail = staff.loginStatus.loginEmail ?? staff.email ?? 'the invited email address';
 
   if (isAdmin && isInvited) {
-    const loginEmail = staff.loginStatus.loginEmail ?? staff.email ?? 'the invited email address';
     return {
       title: `Grant Administrator to ${staff.firstName} ${staff.lastName} before password setup?`,
       description: `${staff.firstName} ${staff.lastName} has not set a password yet (login email: ${loginEmail}). Granting "${pending.roleName}" (${pending.scopeLabel}) gives full administrative access across branches, roles, and staff logins. Confirm that ${loginEmail} belongs to the right person before granting Administrator.`,
@@ -106,6 +123,34 @@ export function buildRoleAssignConfirmation(
       title: `Grant Administrator to ${staff.firstName} ${staff.lastName}?`,
       description: `Assigning "${pending.roleName}" (${pending.scopeLabel}) gives ${staff.firstName} ${staff.lastName} full administrative access, including managing branches, roles, staff accounts, and security settings. This change takes effect immediately and is audited.`,
       confirmLabel: 'Grant Administrator',
+      danger: true,
+    };
+  }
+
+  if (hasRolesManage || isAllBranches) {
+    const titleSuffix = isInvited ? ' before password setup' : '';
+    const title =
+      hasRolesManage && isAllBranches
+        ? `Grant "${pending.roleName}" across all branches with role-management access${titleSuffix}?`
+        : hasRolesManage
+          ? `Grant "${pending.roleName}" with role-management access${titleSuffix}?`
+          : `Grant "${pending.roleName}" across all branches${titleSuffix}?`;
+
+    const reason =
+      hasRolesManage && isAllBranches
+        ? `Assigning "${pending.roleName}" (${pending.scopeLabel}) grants role-management access (auth.roles.manage) across all clinic branches.`
+        : hasRolesManage
+          ? `Assigning "${pending.roleName}" (${pending.scopeLabel}) includes role-management access (auth.roles.manage), allowing ${staff.firstName} ${staff.lastName} to assign and revoke roles in this scope.`
+          : `Assigning "${pending.roleName}" (${pending.scopeLabel}) grants access across all clinic branches rather than a single branch.`;
+
+    const description = isInvited
+      ? `${staff.firstName} ${staff.lastName} has not set a password yet (login email: ${loginEmail}). ${reason} Confirm that ${loginEmail} belongs to the right person before assigning this role.`
+      : `${reason} This change takes effect immediately and is audited.`;
+
+    return {
+      title,
+      description,
+      confirmLabel: 'Confirm & assign role',
       danger: true,
     };
   }
@@ -247,6 +292,7 @@ export function StaffRolesCard({
         roleId: initialPendingInvitedAssign.roleId,
         roleName: initialPendingInvitedAssign.roleName,
         roleSlug: initialPendingInvitedAssign.roleSlug ?? '',
+        hasRolesManage: initialPendingInvitedAssign.hasRolesManage ?? false,
         branchId: initialPendingInvitedAssign.branchId,
         scopeLabel: initialPendingInvitedAssign.scopeLabel,
       };
@@ -363,7 +409,7 @@ export function StaffRolesCard({
     }
 
     const role = eligibleRoles.find((item) => item.id === selectedRoleId);
-    if (needsRoleAssignConfirmation(staff, role)) {
+    if (needsRoleAssignConfirmation(staff, role, targetBranchId)) {
       const matchedBranch = targetBranchId
         ? manageableBranches.find((b) => b.id === targetBranchId)
         : null;
@@ -377,6 +423,9 @@ export function StaffRolesCard({
         roleId: selectedRoleId,
         roleName: role?.name ?? 'selected role',
         roleSlug: role?.slug ?? '',
+        hasRolesManage: Boolean(
+          role?.permissions.includes(PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE),
+        ),
         branchId: targetBranchId,
         scopeLabel,
       });
@@ -548,10 +597,16 @@ export function StaffRolesCard({
             />
           </div>
 
-          {needsAdminRoleConfirmation(selectedRole) ? (
+          {needsElevatedRoleConfirmation(selectedRole, targetBranchId) ? (
             <p className="field-hint">
-              Administrator grants full clinic-wide administrative access. You will be asked to
-              confirm before assigning it.
+              {selectedRole?.slug === ADMIN_ROLE_SLUG
+                ? 'Administrator grants full clinic-wide administrative access. You will be asked to confirm before assigning it.'
+                : targetBranchId === null &&
+                    selectedRole?.permissions.includes(PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE)
+                  ? 'This grants role-management access (auth.roles.manage) across all branches. You will be asked to confirm before assigning it.'
+                  : selectedRole?.permissions.includes(PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE)
+                    ? 'This role includes auth.roles.manage (assigning and revoking roles). You will be asked to confirm before assigning it.'
+                    : 'This grants access across all clinic branches. You will be asked to confirm before assigning it.'}
             </p>
           ) : null}
 

@@ -104,6 +104,59 @@ export function enqueueToast(
   return { items, evictedIds };
 }
 
+/**
+ * Schedules removal timers for every toast in `closing` (or removes them immediately
+ * when reduced motion is active) and cancels any orphaned timers for removed toasts.
+ * Driven purely from React effects so no side effects happen inside `setState` updaters.
+ */
+export function syncClosingToasts<TTimer = number>(params: {
+  toasts: readonly ToastRecord[];
+  timers: Map<string, TTimer>;
+  reducedMotion: boolean;
+  closeMs: number;
+  scheduleTimeout: (fn: () => void, ms: number) => TTimer;
+  cancelTimeout: (timer: TTimer) => void;
+  removeIds: (ids: ReadonlySet<string>) => void;
+}): void {
+  const presentIds = new Set(params.toasts.map((item) => item.id));
+  for (const [id, timer] of params.timers.entries()) {
+    if (!presentIds.has(id)) {
+      params.cancelTimeout(timer);
+      params.timers.delete(id);
+    }
+  }
+
+  const closingIds = params.toasts
+    .filter((item) => item.phase === 'closing')
+    .map((item) => item.id);
+  if (closingIds.length === 0) {
+    return;
+  }
+
+  if (params.reducedMotion) {
+    for (const id of closingIds) {
+      const existing = params.timers.get(id);
+      if (existing !== undefined) {
+        params.cancelTimeout(existing);
+        params.timers.delete(id);
+      }
+    }
+    params.removeIds(new Set(closingIds));
+    return;
+  }
+
+  for (const id of closingIds) {
+    if (params.timers.has(id)) {
+      continue;
+    }
+    const timer = params.scheduleTimeout(() => {
+      params.timers.delete(id);
+      params.removeIds(new Set([id]));
+    }, params.closeMs);
+    params.timers.set(id, timer);
+  }
+}
+
 const NOOP_TOAST_API: ToastApi = {
   show: () => '',
   success: () => '',
@@ -350,69 +403,44 @@ export function ToastProvider({ children, initialToasts }: ToastProviderProps) {
   );
   const closeTimersRef = useRef<Map<string, number>>(new Map());
 
-  const scheduleRemoval = useCallback((id: string) => {
-    if (closeTimersRef.current.has(id)) {
-      return;
-    }
-    if (isReducedMotionActive()) {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-      return;
-    }
-    const closeMs = readMotionTokenMs('--toast-close', 250) + 30;
-    const timer = window.setTimeout(() => {
-      closeTimersRef.current.delete(id);
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, closeMs);
-    closeTimersRef.current.set(id, timer);
-  }, []);
+  // Schedule removal for every toast in `closing` (from eviction or manual/auto dismiss).
+  useEffect(() => {
+    syncClosingToasts({
+      toasts,
+      timers: closeTimersRef.current,
+      reducedMotion: isReducedMotionActive(),
+      closeMs: readMotionTokenMs('--toast-close', 250) + 30,
+      scheduleTimeout: (fn, ms) => window.setTimeout(fn, ms),
+      cancelTimeout: (timer) => window.clearTimeout(timer),
+      removeIds: (ids) => {
+        setToasts((prev) => prev.filter((item) => !ids.has(item.id)));
+      },
+    });
+  }, [toasts]);
 
-  const dismiss = useCallback(
-    (id: string) => {
-      if (isReducedMotionActive()) {
-        const existing = closeTimersRef.current.get(id);
-        if (existing !== undefined) {
-          window.clearTimeout(existing);
-          closeTimersRef.current.delete(id);
-        }
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-        return;
-      }
-
-      setToasts((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, phase: 'closing' } : item)),
-      );
-      scheduleRemoval(id);
-    },
-    [scheduleRemoval],
-  );
-
-  const handleEntered = useCallback((id: string) => {
+  const dismiss = useCallback((id: string) => {
     setToasts((prev) =>
-      prev.map((item) => (item.id === id && item.phase === 'entering' ? { ...item, phase: 'open' } : item)),
+      prev.map((item) => (item.id === id ? { ...item, phase: 'closing' } : item)),
     );
   }, []);
 
-  const show = useCallback(
-    (options: ToastOptions): string => {
-      const reduced = isReducedMotionActive();
-      const record = createToastRecord(options, {
-        phase: reduced ? 'open' : 'entering',
-      });
+  const handleEntered = useCallback((id: string) => {
+    setToasts((prev) =>
+      prev.map((item) =>
+        item.id === id && item.phase === 'entering' ? { ...item, phase: 'open' } : item,
+      ),
+    );
+  }, []);
 
-      let evicted: string[] = [];
-      setToasts((prev) => {
-        const result = enqueueToast(prev, record, MAX_VISIBLE_TOASTS);
-        evicted = result.evictedIds;
-        return result.items;
-      });
+  const show = useCallback((options: ToastOptions): string => {
+    const reduced = isReducedMotionActive();
+    const record = createToastRecord(options, {
+      phase: reduced ? 'open' : 'entering',
+    });
 
-      for (const id of evicted) {
-        scheduleRemoval(id);
-      }
-      return record.id;
-    },
-    [scheduleRemoval],
-  );
+    setToasts((prev) => enqueueToast(prev, record, MAX_VISIBLE_TOASTS).items);
+    return record.id;
+  }, []);
 
   const clearAll = useCallback(() => {
     for (const timer of closeTimersRef.current.values()) {

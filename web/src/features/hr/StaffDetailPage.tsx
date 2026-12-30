@@ -2,6 +2,7 @@ import {
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
   type AuthMeResponse,
+  type ResetStaffLoginResponse,
   type StaffSummary,
 } from '@eye-clinic/shared';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -46,6 +47,58 @@ function formatDateTime(iso: string | null): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleString();
+}
+
+export function resolveStaffDetailEditFeedback(
+  previousStaff: Pick<StaffSummary, 'branchId' | 'email' | 'loginStatus'>,
+  saved: Pick<StaffSummary, 'branchId' | 'firstName' | 'lastName' | 'email' | 'loginStatus'>,
+): { kind: 'warn' | 'toast'; text: string } {
+  const invitedEmailChanged =
+    previousStaff.loginStatus.state === 'invited' && saved.email !== previousStaff.email;
+  const transferred = saved.branchId !== previousStaff.branchId;
+  const transferNote = transferred
+    ? ' Role assignments do not move automatically — review their branch roles below.'
+    : '';
+
+  if (invitedEmailChanged) {
+    return {
+      kind: 'warn',
+      text: `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — click Resend invite to email a fresh link.${transferNote}`,
+    };
+  }
+
+  if (transferred) {
+    return {
+      kind: 'warn',
+      text: `Updated staff record for ${saved.firstName} ${saved.lastName}.${transferNote}`,
+    };
+  }
+
+  return {
+    kind: 'toast',
+    text: `Updated staff record for ${saved.firstName} ${saved.lastName}.`,
+  };
+}
+
+export function applyResetStaffLoginFeedback(
+  res: Pick<ResetStaffLoginResponse, 'inviteEmailSent' | 'inviteExpiresAt' | 'message' | 'warning'>,
+  handlers: {
+    setBanner: (banner: { kind: 'success' | 'warn'; text: string } | null) => void;
+    toastSuccess: (message: string, durationMs?: number) => void;
+  },
+): void {
+  if (res.inviteEmailSent) {
+    handlers.setBanner(null);
+    handlers.toastSuccess(
+      `${res.message} Setup link valid until ${formatDateTime(res.inviteExpiresAt)}.`,
+      6500,
+    );
+  } else {
+    handlers.setBanner({
+      kind: 'warn',
+      text: res.warning ?? res.message,
+    });
+  }
 }
 
 export function StaffDetailPage({
@@ -215,17 +268,10 @@ export function StaffDetailPage({
       setRecord(res.staff);
       setResetLoginOpen(false);
       pendingResetPayloadRef.current = null;
-      if (res.inviteEmailSent) {
-        toast.success(
-          `${res.message} Setup link valid until ${formatDateTime(res.inviteExpiresAt)}.`,
-          6500,
-        );
-      } else {
-        setBanner({
-          kind: 'warn',
-          text: res.warning ?? res.message,
-        });
-      }
+      applyResetStaffLoginFeedback(res, {
+        setBanner,
+        toastSuccess: toast.success,
+      });
     } catch (err: unknown) {
       if (isReauthRequiredError(err)) {
         setReauthenticatedUntil(null);
@@ -602,24 +648,14 @@ export function StaffDetailPage({
               staff={record}
               writableBranches={writableBranches}
               onSaved={(saved) => {
-                const invitedEmailChanged =
-                  record.loginStatus.state === 'invited' && saved.email !== record.email;
-                const transferred = saved.branchId !== record.branchId;
+                const feedback = resolveStaffDetailEditFeedback(record, saved);
                 setEditOpen(false);
                 setRecord(saved);
-                const transferNote = transferred
-                  ? ' Role assignments do not move automatically — review their branch roles below.'
-                  : '';
-                if (invitedEmailChanged) {
-                  setBanner({
-                    kind: 'warn',
-                    text: `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — click Resend invite to email a fresh link.${transferNote}`,
-                  });
+                if (feedback.kind === 'warn') {
+                  setBanner({ kind: 'warn', text: feedback.text });
                 } else {
-                  toast.success(
-                    `Updated staff record for ${saved.firstName} ${saved.lastName}.${transferNote}`,
-                    transferred ? 7000 : undefined,
-                  );
+                  setBanner(null);
+                  toast.success(feedback.text);
                 }
               }}
               onCancel={() => setEditOpen(false)}
@@ -633,6 +669,7 @@ export function StaffDetailPage({
               onDeactivated={(res) => {
                 setDeactivateOpen(false);
                 setRecord(res.staff);
+                setBanner(null);
                 toast.success(res.message, 6000);
               }}
               onCancel={() => setDeactivateOpen(false)}
