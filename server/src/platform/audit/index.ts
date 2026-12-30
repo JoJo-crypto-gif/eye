@@ -1,5 +1,13 @@
 import { auditLogs, type AuditLogRow, type DbExecutor, type PlatformDb } from '../db/index.js';
 
+export {
+  buildBranchTransferMatchCondition,
+  createAuditLogQueryService,
+  type AuditLogQueryService,
+  type CreateAuditLogQueryServiceDeps,
+} from './query-service.js';
+export { auditRoutesPlugin, type AuditRoutesPluginOptions } from './routes.js';
+
 export type AuditOutcome = 'success' | 'failure' | 'denied';
 
 export type AuditEventInput = {

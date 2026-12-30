@@ -1,6 +1,7 @@
 import {
   ADMIN_ROLE_SLUG,
   PLATFORM_PERMISSIONS,
+  type AssignUserRoleRequest,
   type AuthMeResponse,
   type RoleSummary,
   type StaffSummary,
@@ -42,6 +43,7 @@ export type StaffRolesCardProps = {
     hasRolesManage?: boolean;
     branchId: string | null;
     scopeLabel: string;
+    expectedLoginEmail?: string | null;
   } | null;
   /** Optional initial pending role assignment confirmation (used by render tests). */
   initialPendingAssign?: PendingRoleAssign | null;
@@ -54,7 +56,36 @@ export type PendingRoleAssign = {
   hasRolesManage?: boolean;
   branchId: string | null;
   scopeLabel: string;
+  /** Confirmed login email sent to the server when assigning to a user who has not set a password yet. */
+  expectedLoginEmail?: string | null;
 };
+
+export function resolveConfirmedLoginEmail(
+  staff: Pick<StaffSummary, 'email' | 'loginStatus'>,
+): string | null {
+  if (!needsInvitedRoleConfirmation(staff)) {
+    return null;
+  }
+  const candidate = staff.loginStatus.loginEmail ?? staff.email ?? null;
+  const trimmed = candidate?.trim().toLowerCase() ?? '';
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function buildAssignRolePayload(
+  pending: Pick<PendingRoleAssign, 'roleId' | 'branchId' | 'expectedLoginEmail'>,
+): AssignUserRoleRequest {
+  const email = pending.expectedLoginEmail?.trim().toLowerCase();
+  return email
+    ? {
+        roleId: pending.roleId,
+        branchId: pending.branchId,
+        expectedLoginEmail: email,
+      }
+    : {
+        roleId: pending.roleId,
+        branchId: pending.branchId,
+      };
+}
 
 export function needsInvitedRoleConfirmation(staff: Pick<StaffSummary, 'loginStatus'>): boolean {
   return staff.loginStatus.state === 'invited';
@@ -101,13 +132,20 @@ export function buildInvitedRoleConfirmation(
 
 export function buildRoleAssignConfirmation(
   staff: Pick<StaffSummary, 'firstName' | 'lastName' | 'email' | 'loginStatus'>,
-  pending: Pick<PendingRoleAssign, 'roleName' | 'roleSlug' | 'hasRolesManage' | 'branchId' | 'scopeLabel'>,
+  pending: Pick<
+    PendingRoleAssign,
+    'roleName' | 'roleSlug' | 'hasRolesManage' | 'branchId' | 'scopeLabel' | 'expectedLoginEmail'
+  >,
 ): { title: string; description: string; confirmLabel: string; danger: boolean } {
   const isInvited = needsInvitedRoleConfirmation(staff);
   const isAdmin = pending.roleSlug === ADMIN_ROLE_SLUG;
   const hasRolesManage = Boolean(pending.hasRolesManage);
   const isAllBranches = pending.branchId === null;
-  const loginEmail = staff.loginStatus.loginEmail ?? staff.email ?? 'the invited email address';
+  const loginEmail =
+    pending.expectedLoginEmail ??
+    staff.loginStatus.loginEmail ??
+    staff.email ??
+    'the invited email address';
 
   if (isAdmin && isInvited) {
     return {
@@ -295,6 +333,8 @@ export function StaffRolesCard({
         hasRolesManage: initialPendingInvitedAssign.hasRolesManage ?? false,
         branchId: initialPendingInvitedAssign.branchId,
         scopeLabel: initialPendingInvitedAssign.scopeLabel,
+        expectedLoginEmail:
+          initialPendingInvitedAssign.expectedLoginEmail ?? resolveConfirmedLoginEmail(staff),
       };
     }
     return null;
@@ -371,15 +411,19 @@ export function StaffRolesCard({
     return null;
   }
 
-  async function executeAssign(roleId: string, branchId: string | null) {
+  async function executeAssign(
+    roleId: string,
+    branchId: string | null,
+    expectedLoginEmail?: string | null,
+  ) {
     if (!userId) return;
     setError(null);
     setAssignBusy(true);
     try {
-      const result = await assignUserRole(userId, {
-        roleId,
-        branchId,
-      });
+      const result = await assignUserRole(
+        userId,
+        buildAssignRolePayload({ roleId, branchId, expectedLoginEmail }),
+      );
       const scopeLabel = formatAssignmentScope(result.assignment);
       const sessionNote =
         result.terminatedSessions > 0
@@ -428,6 +472,7 @@ export function StaffRolesCard({
         ),
         branchId: targetBranchId,
         scopeLabel,
+        expectedLoginEmail: resolveConfirmedLoginEmail(staff),
       });
       return;
     }
@@ -652,7 +697,11 @@ export function StaffRolesCard({
             busy={assignBusy}
             onConfirm={() => {
               if (pendingAssign) {
-                void executeAssign(pendingAssign.roleId, pendingAssign.branchId);
+                void executeAssign(
+                  pendingAssign.roleId,
+                  pendingAssign.branchId,
+                  pendingAssign.expectedLoginEmail,
+                );
               }
             }}
             onCancel={() => setPendingAssign(null)}

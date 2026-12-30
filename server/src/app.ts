@@ -4,7 +4,11 @@ import helmet from '@fastify/helmet';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { createHrBranchStaffService, hrModulePlugin } from './modules/hr/index.js';
-import { createAuditService } from './platform/audit/index.js';
+import {
+  auditRoutesPlugin,
+  createAuditLogQueryService,
+  createAuditService,
+} from './platform/audit/index.js';
 import {
   authRoutesPlugin,
   createCsrfPreHandler,
@@ -138,6 +142,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const hrBranchStaffService = createHrBranchStaffService(db);
     const branchService = createBranchService(db, auditService, hrBranchStaffService, now);
     await app.register(branchRoutesPlugin, { branchService });
+
+    const auditLogQueryService = createAuditLogQueryService({ db, branchService });
+    await app.register(auditRoutesPlugin, { auditLogQueryService });
 
     const roleService = createRoleService({
       db,

@@ -21,6 +21,7 @@ import { parseConfig } from '../src/platform/config/index.js';
 import {
   assertTestDatabaseUrl,
   auditLogs,
+  authTokens,
   branches,
   createDatabase,
   roles,
@@ -35,7 +36,10 @@ import {
   type PlatformSchema,
 } from '../src/platform/db/index.js';
 import * as platformSchema from '../src/platform/db/schema/index.js';
-import { createDevCaptureEmailService } from '../src/platform/email/index.js';
+import {
+  createDevCaptureEmailService,
+  type DevCaptureEmailService,
+} from '../src/platform/email/index.js';
 import { VirtualAuthenticator } from './helpers/virtual-authenticator.js';
 
 const TEST_APP_DATABASE_URL = assertTestDatabaseUrl(
@@ -158,6 +162,7 @@ describe('Deterministic session-creation vs session-invalidation concurrency ord
   let appToClose: FastifyInstance | undefined;
   let passwordHash: string;
   let clockMs: number;
+  let emailService: DevCaptureEmailService;
 
   let activeBeforeHooks: Partial<Record<AuthSessionLifecycleFlow, (userId: string) => Promise<void>>> = {};
   let activeInsideHooks: Partial<Record<AuthSessionLifecycleFlow, (userId: string) => Promise<void>>> = {};
@@ -180,14 +185,15 @@ describe('Deterministic session-creation vs session-invalidation concurrency ord
         }
       },
     };
+    emailService = createDevCaptureEmailService({
+      nodeEnv: 'test',
+      from: config.EMAIL_FROM,
+    });
     const app = await buildApp({
       config,
       checkDatabaseHealth: async () => true,
       db: appDb.db,
-      emailService: createDevCaptureEmailService({
-        nodeEnv: 'test',
-        from: config.EMAIL_FROM,
-      }),
+      emailService,
       now: getNow,
       authTestHooks,
     });
@@ -1548,4 +1554,340 @@ describe('Deterministic session-creation vs session-invalidation concurrency ord
       deletedSessions: 1,
     });
   });
+
+  it('closes TOCTOU races on password-reset/request and email/change/request under users FOR UPDATE', async () => {
+    const app = await setupApp();
+    const [branchA] = await appDb.db
+      .insert(branches)
+      .values({ code: 'MAIN', name: 'Main Clinic', isActive: true })
+      .returning();
+
+    // 1. password-reset/request vs concurrent user disable: blocks on users FOR UPDATE,
+    //    sees is_active = false after commit, issues 0 tokens and sends 0 emails.
+    const victim1 = await signInActor(app, 'toctou.reset1@clinic.example', [
+      { roleSlug: 'staff', branchId: branchA!.id },
+    ]);
+    emailService.clear();
+
+    const disableClient = await appDb.pool.connect();
+    let resetFinishedEarly = false;
+    try {
+      await disableClient.query('BEGIN');
+      await disableClient.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [victim1.userId]);
+      await disableClient.query(
+        'UPDATE users SET is_active = false, disabled_at = NOW() WHERE id = $1',
+        [victim1.userId],
+      );
+
+      const pendingResetReq = app
+        .inject({
+          method: 'POST',
+          url: '/api/v1/auth/password-reset/request',
+          headers: { origin: TEST_ORIGIN },
+          payload: { email: 'toctou.reset1@clinic.example' },
+        })
+        .then((res) => {
+          resetFinishedEarly = true;
+          return res;
+        });
+
+      await waitForPostgresLockWaiter(ownerDb);
+      expect(resetFinishedEarly).toBe(false);
+
+      await disableClient.query('COMMIT');
+      const resetReqRes = await pendingResetReq;
+      expect(resetReqRes.statusCode).toBe(200);
+    } finally {
+      await disableClient.query('ROLLBACK').catch(() => {});
+      disableClient.release();
+    }
+
+    expect(
+      await appDb.db.select().from(authTokens).where(eq(authTokens.userId, victim1.userId)),
+    ).toHaveLength(0);
+    expect(emailService.getCaptured()).toHaveLength(0);
+
+    // 2. password-reset/request vs concurrent email change: blocks on users FOR UPDATE,
+    //    sees changed email after commit, issues 0 tokens and sends 0 emails to old address.
+    const victim2 = await signInActor(app, 'toctou.reset2@clinic.example', [
+      { roleSlug: 'staff', branchId: branchA!.id },
+    ]);
+    emailService.clear();
+
+    const swapClient = await appDb.pool.connect();
+    let swapResetFinishedEarly = false;
+    try {
+      await swapClient.query('BEGIN');
+      await swapClient.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [victim2.userId]);
+      await swapClient.query('UPDATE users SET email = $1 WHERE id = $2', [
+        'moved.reset2@clinic.example',
+        victim2.userId,
+      ]);
+
+      const pendingResetReq = app
+        .inject({
+          method: 'POST',
+          url: '/api/v1/auth/password-reset/request',
+          headers: { origin: TEST_ORIGIN },
+          payload: { email: 'toctou.reset2@clinic.example' },
+        })
+        .then((res) => {
+          swapResetFinishedEarly = true;
+          return res;
+        });
+
+      await waitForPostgresLockWaiter(ownerDb);
+      expect(swapResetFinishedEarly).toBe(false);
+
+      await swapClient.query('COMMIT');
+      expect((await pendingResetReq).statusCode).toBe(200);
+    } finally {
+      await swapClient.query('ROLLBACK').catch(() => {});
+      swapClient.release();
+    }
+
+    expect(
+      await appDb.db.select().from(authTokens).where(eq(authTokens.userId, victim2.userId)),
+    ).toHaveLength(0);
+    expect(emailService.getCaptured()).toHaveLength(0);
+
+    // 3. email/change/request vs concurrent user disable: blocks on users FOR UPDATE,
+    //    returns 401 after commit, issues 0 tokens and sends 0 emails.
+    const victim3 = await signInActor(app, 'toctou.email@clinic.example', [
+      { roleSlug: 'staff', branchId: branchA!.id },
+    ]);
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/reauthenticate',
+          headers: victim3.writeHeaders,
+          payload: { password: STRONG_PASSWORD },
+        })
+      ).statusCode,
+    ).toBe(200);
+    emailService.clear();
+
+    const emailDisableClient = await appDb.pool.connect();
+    let emailReqFinishedEarly = false;
+    try {
+      await emailDisableClient.query('BEGIN');
+      await emailDisableClient.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [
+        victim3.userId,
+      ]);
+      await emailDisableClient.query(
+        'UPDATE users SET is_active = false, disabled_at = NOW() WHERE id = $1',
+        [victim3.userId],
+      );
+      await emailDisableClient.query('DELETE FROM sessions WHERE user_id = $1', [victim3.userId]);
+
+      const pendingEmailReq = app
+        .inject({
+          method: 'POST',
+          url: '/api/v1/auth/email/change/request',
+          headers: victim3.writeHeaders,
+          payload: { newEmail: 'hijacked@clinic.example' },
+        })
+        .then((res) => {
+          emailReqFinishedEarly = true;
+          return res;
+        });
+
+      await waitForPostgresLockWaiter(ownerDb);
+      expect(emailReqFinishedEarly).toBe(false);
+
+      await emailDisableClient.query('COMMIT');
+      const emailReqRes = await pendingEmailReq;
+      expect(emailReqRes.statusCode).toBe(401);
+    } finally {
+      await emailDisableClient.query('ROLLBACK').catch(() => {});
+      emailDisableClient.release();
+    }
+
+    expect(
+      await appDb.db.select().from(authTokens).where(eq(authTokens.userId, victim3.userId)),
+    ).toHaveLength(0);
+    expect(emailService.getCaptured()).toHaveLength(0);
+  });
+
+  it('enforces users -> auth_tokens lock order on password-reset/confirm and email/change/confirm without 40P01 deadlocks', async () => {
+    const app = await setupApp();
+    const [branchA] = await appDb.db
+      .insert(branches)
+      .values({ code: 'MAIN', name: 'Main Clinic', isActive: true })
+      .returning();
+
+    const admin = await signInActor(app, 'admin@clinic.example', [
+      { roleSlug: ADMIN_ROLE_SLUG, branchId: null },
+    ]);
+
+    // 1. Forced-ordering proof for email/change/confirm: hold users FOR UPDATE, disable user &
+    //    void auth_tokens; confirm MUST block on users BEFORE touching auth_tokens and fail 403!
+    const emailVictim = await signInActor(app, 'confirm.email@clinic.example', [
+      { roleSlug: 'staff', branchId: branchA!.id },
+    ]);
+    const emailToken = await issueAuthToken(appDb.db, {
+      userId: emailVictim.userId,
+      purpose: 'email_change',
+      pendingEmail: 'new.confirm.email@clinic.example',
+      ttlMs: 3600_000,
+      now: getNow(),
+    });
+    emailService.clear();
+
+    const lockClient1 = await appDb.pool.connect();
+    let emailConfirmFinishedEarly = false;
+    try {
+      await lockClient1.query('BEGIN');
+      await lockClient1.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [
+        emailVictim.userId,
+      ]);
+      await lockClient1.query(
+        'UPDATE users SET is_active = false, disabled_at = NOW() WHERE id = $1',
+        [emailVictim.userId],
+      );
+      await lockClient1.query('UPDATE auth_tokens SET used_at = NOW() WHERE user_id = $1', [
+        emailVictim.userId,
+      ]);
+
+      const pendingConfirm = app
+        .inject({
+          method: 'POST',
+          url: '/api/v1/auth/email/change/confirm',
+          headers: { origin: TEST_ORIGIN },
+          payload: { token: emailToken.rawToken },
+        })
+        .then((res) => {
+          emailConfirmFinishedEarly = true;
+          return res;
+        });
+
+      await waitForPostgresLockWaiter(ownerDb);
+      expect(emailConfirmFinishedEarly).toBe(false);
+
+      await lockClient1.query('COMMIT');
+      const confirmRes = await pendingConfirm;
+      expect(confirmRes.statusCode).toBe(403);
+    } finally {
+      await lockClient1.query('ROLLBACK').catch(() => {});
+      lockClient1.release();
+    }
+
+    const [emailVictimRow] = await appDb.db
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, emailVictim.userId));
+    expect(emailVictimRow?.email).toBe('confirm.email@clinic.example');
+    expect(emailService.getCaptured()).toHaveLength(0);
+
+    // 2. Forced-ordering proof for password-reset/confirm: hold users FOR UPDATE, disable user &
+    //    void auth_tokens; confirm MUST block on users BEFORE touching auth_tokens and fail 403!
+    const resetVictim = await signInActor(app, 'confirm.reset@clinic.example', [
+      { roleSlug: 'staff', branchId: branchA!.id },
+    ]);
+    const resetToken = await issueAuthToken(appDb.db, {
+      userId: resetVictim.userId,
+      purpose: 'password_reset',
+      ttlMs: 3600_000,
+      now: getNow(),
+    });
+
+    const lockClient2 = await appDb.pool.connect();
+    let resetConfirmFinishedEarly = false;
+    try {
+      await lockClient2.query('BEGIN');
+      await lockClient2.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [
+        resetVictim.userId,
+      ]);
+      await lockClient2.query(
+        'UPDATE users SET is_active = false, disabled_at = NOW() WHERE id = $1',
+        [resetVictim.userId],
+      );
+      await lockClient2.query('UPDATE auth_tokens SET used_at = NOW() WHERE user_id = $1', [
+        resetVictim.userId,
+      ]);
+
+      const pendingResetConfirm = app
+        .inject({
+          method: 'POST',
+          url: '/api/v1/auth/password-reset/confirm',
+          headers: { origin: TEST_ORIGIN },
+          payload: { token: resetToken.rawToken, newPassword: RESET_PASSWORD },
+        })
+        .then((res) => {
+          resetConfirmFinishedEarly = true;
+          return res;
+        });
+
+      await waitForPostgresLockWaiter(ownerDb);
+      expect(resetConfirmFinishedEarly).toBe(false);
+
+      await lockClient2.query('COMMIT');
+      const confirmRes = await pendingResetConfirm;
+      expect(confirmRes.statusCode).toBe(403);
+    } finally {
+      await lockClient2.query('ROLLBACK').catch(() => {});
+      lockClient2.release();
+    }
+
+    // 3. Real parallel races: password-reset/confirm and email/change/confirm racing
+    //    against staff deactivation MUST NEVER hit 500 (PostgreSQL 40P01 deadlock).
+    for (let i = 0; i < 3; i += 1) {
+      const raceUser = await signInActor(app, `race.deadlock.${i}@clinic.example`, [
+        { roleSlug: 'staff', branchId: branchA!.id },
+      ]);
+      const [raceStaff] = await appDb.db
+        .insert(staff)
+        .values({
+          branchId: branchA!.id,
+          userId: raceUser.userId,
+          employeeCode: `EMP-DL-${i}`,
+          firstName: 'Race',
+          lastName: `Case${i}`,
+          email: `race.deadlock.${i}@clinic.example`,
+          jobTitle: 'Optician',
+          isActive: true,
+        })
+        .returning();
+
+      const pwTok = await issueAuthToken(appDb.db, {
+        userId: raceUser.userId,
+        purpose: 'password_reset',
+        ttlMs: 3600_000,
+        now: getNow(),
+      });
+      const emTok = await issueAuthToken(appDb.db, {
+        userId: raceUser.userId,
+        purpose: 'email_change',
+        pendingEmail: `race.changed.${i}@clinic.example`,
+        ttlMs: 3600_000,
+        now: getNow(),
+      });
+
+      const [pwRes, emRes, deactRes] = await Promise.all([
+        app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/password-reset/confirm',
+          headers: { origin: TEST_ORIGIN },
+          payload: { token: pwTok.rawToken, newPassword: RESET_PASSWORD },
+        }),
+        app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/email/change/confirm',
+          headers: { origin: TEST_ORIGIN },
+          payload: { token: emTok.rawToken },
+        }),
+        app.inject({
+          method: 'POST',
+          url: `/api/v1/staff/${raceStaff!.id}/deactivate`,
+          headers: admin.writeHeaders,
+          payload: { reason: 'Deadlock stress check' },
+        }),
+      ]);
+
+      expect(deactRes.statusCode).toBe(200);
+      expect([200, 400, 403]).toContain(pwRes.statusCode);
+      expect([200, 400, 403]).toContain(emRes.statusCode);
+    }
+  }, 15_000);
 });

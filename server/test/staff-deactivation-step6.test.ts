@@ -8,8 +8,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { buildApp } from '../src/app.js';
 import { staff } from '../src/modules/hr/schema.js';
 import {
+  createSession,
   CSRF_HEADER_NAME,
+  generateCsrfToken,
   generateTotpCode,
+  getSessionCookieName,
   hashPassword,
   INVITE_NOT_SENT_WARNING,
   INVITE_TOKEN_TTL_MS,
@@ -1388,4 +1391,275 @@ describe('Phase 3 Step 6: staff deactivation, Admin-only reactivation, and wrong
     expect(failAudit?.targetId).toBe(target.userId);
     expect(failAudit?.outcome).toBe('failure');
   });
+
+  it('counts only sign-in-capable active global Admins (excluding unactivated invited Admins), re-verifies live actor under admin role lock, and cleans up reactivation tokens/challenges + deactivation audit meta', async () => {
+    const app = await setupApp();
+    const [branchA] = await appDb.db
+      .insert(branches)
+      .values({ code: 'MAIN', name: 'Main Clinic', isActive: true })
+      .returning();
+
+    const adminRole = await getRoleBySlug(ADMIN_ROLE_SLUG);
+
+    // Create 1 sign-in-capable Admin (admin1) and 1 unactivated invited Admin (invitedAdmin:
+    // password_hash IS NULL, 0 passkeys — CANNOT sign in yet!).
+    const admin1 = await createAndSignIn(app, 'admin1@clinic.example', [
+      { roleSlug: ADMIN_ROLE_SLUG, branchId: null },
+    ]);
+    const [invitedAdminUser] = await appDb.db
+      .insert(users)
+      .values({ email: 'invited.admin@clinic.example', passwordHash: null, isActive: true })
+      .returning();
+    await appDb.db.insert(userRoles).values({
+      userId: invitedAdminUser!.id,
+      roleId: adminRole.id,
+      branchId: null,
+    });
+
+    const [admin1Staff] = await appDb.db
+      .insert(staff)
+      .values({
+        branchId: branchA!.id,
+        userId: admin1.userId,
+        employeeCode: 'EMP-ADM1',
+        firstName: 'Primary',
+        lastName: 'Admin',
+        email: 'admin1@clinic.example',
+        jobTitle: 'Clinic Director',
+        isActive: true,
+      })
+      .returning();
+
+    const [admin1RoleRow] = await appDb.db
+      .select({ id: userRoles.id })
+      .from(userRoles)
+      .where(
+        and(
+          eq(userRoles.userId, admin1.userId),
+          eq(userRoles.roleId, adminRole.id),
+          isNull(userRoles.branchId),
+        ),
+      )
+      .limit(1);
+
+    // Give invitedAdminUser a synthetic verified session (simulating another Admin acting)
+    // to prove that revoking, disabling, or resetting admin1 is REFUSED (409) when the only
+    // other global Admin has no password and no passkeys!
+    const invitedAdminSession = await createSession(appDb.db, {
+      userId: invitedAdminUser!.id,
+      mfaStatus: 'verified',
+      mfaVerifiedAt: getNow(),
+      reauthenticatedAt: getNow(),
+      ipAddress: '127.0.0.1',
+      userAgent: 'invited-admin-test',
+      maxAgeMs: 12 * 60 * 60 * 1000,
+      now: getNow(),
+    });
+    const invitedAdminHeaders = {
+      origin: TEST_ORIGIN,
+      cookie: `${getSessionCookieName({ COOKIE_SECURE: false })}=${invitedAdminSession.rawToken}`,
+      [CSRF_HEADER_NAME]: generateCsrfToken(invitedAdminSession.session.id, TEST_CSRF_SECRET),
+    };
+
+    // 1. Revoking admin1's global admin role -> 409 (invitedAdmin has no password/passkey!)
+    expect(
+      (
+        await app.inject({
+          method: 'DELETE',
+          url: `/api/v1/users/${admin1.userId}/roles/${admin1RoleRow!.id}`,
+          headers: invitedAdminHeaders,
+        })
+      ).statusCode,
+    ).toBe(409);
+
+    // 2. Deactivating admin1 -> 409
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: `/api/v1/staff/${admin1Staff!.id}/deactivate`,
+          headers: invitedAdminHeaders,
+          payload: { reason: 'Should fail' },
+        })
+      ).statusCode,
+    ).toBe(409);
+
+    // 3. Resetting admin1's login -> 409 (wiping admin1's password would leave 0 sign-in-capable Admins!)
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: `/api/v1/staff/${admin1Staff!.id}/login/reset`,
+          headers: invitedAdminHeaders,
+          payload: { email: 'new.admin1@clinic.example', reason: 'Should fail' },
+        })
+      ).statusCode,
+    ).toBe(409);
+
+    // 4. Once invitedAdminUser enrols a passkey (still password_hash IS NULL!), they ARE
+    //    sign-in-capable, so resetting admin1's login is now allowed (200)!
+    await appDb.db.insert(userPasskeys).values({
+      userId: invitedAdminUser!.id,
+      credentialId: 'invited-admin-passkey-cred-1',
+      publicKey: 'dGVzdC1wdWJsaWMta2V5',
+      counter: 0,
+      deviceType: 'singleDevice',
+      label: 'YubiKey',
+    });
+
+    const resetAfterPasskey = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/${admin1Staff!.id}/login/reset`,
+      headers: invitedAdminHeaders,
+      payload: { email: 'recovered.admin1@clinic.example', reason: 'Second passkey admin active' },
+    });
+    expect(resetAfterPasskey.statusCode).toBe(200);
+
+    // 5. Live actor re-check under admin role lock: hold roles WHERE slug='admin' FOR UPDATE,
+    //    revoke caller's global admin role, fire revokeUserRole & resetStaffLogin -> both block
+    //    on admin role lock and fail 403 once committed!
+    const adminActor = await createAndSignIn(app, 'revoked.actor@clinic.example', [
+      { roleSlug: ADMIN_ROLE_SLUG, branchId: null },
+    ]);
+    const victimUser = await createAndSignIn(app, 'victim.lock@clinic.example', [
+      { roleSlug: 'staff', branchId: branchA!.id },
+    ]);
+    const [victimStaff] = await appDb.db
+      .insert(staff)
+      .values({
+        branchId: branchA!.id,
+        userId: victimUser.userId,
+        employeeCode: 'EMP-VICTIM-LOCK',
+        firstName: 'Victim',
+        lastName: 'Target',
+        email: 'victim.lock@clinic.example',
+        jobTitle: 'Receptionist',
+        isActive: true,
+      })
+      .returning();
+    const [victimRoleRow] = await appDb.db
+      .select({ id: userRoles.id })
+      .from(userRoles)
+      .where(eq(userRoles.userId, victimUser.userId))
+      .limit(1);
+
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/reauthenticate',
+          headers: adminActor.writeHeaders,
+          payload: { password: STRONG_PASSWORD },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    const roleLockClient = await appDb.pool.connect();
+    let actorOpsResolvedEarly = false;
+    try {
+      await roleLockClient.query('BEGIN');
+      await roleLockClient.query("SELECT id FROM roles WHERE slug = 'admin' FOR UPDATE");
+      await roleLockClient.query('DELETE FROM user_roles WHERE user_id = $1', [adminActor.userId]);
+
+      const pendingRevoke = app
+        .inject({
+          method: 'DELETE',
+          url: `/api/v1/users/${victimUser.userId}/roles/${victimRoleRow!.id}`,
+          headers: adminActor.writeHeaders,
+        })
+        .then((res) => {
+          actorOpsResolvedEarly = true;
+          return res;
+        });
+
+      const pendingReset = app
+        .inject({
+          method: 'POST',
+          url: `/api/v1/staff/${victimStaff!.id}/login/reset`,
+          headers: adminActor.writeHeaders,
+          payload: { email: 'hijack.victim@clinic.example' },
+        })
+        .then((res) => {
+          actorOpsResolvedEarly = true;
+          return res;
+        });
+
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(actorOpsResolvedEarly).toBe(false);
+
+      await roleLockClient.query('COMMIT');
+      const [revokeRes, resetRes] = await Promise.all([pendingRevoke, pendingReset]);
+      expect(revokeRes.statusCode).toBe(403);
+      expect(resetRes.statusCode).toBe(403);
+    } finally {
+      await roleLockClient.query('ROLLBACK').catch(() => {});
+      roleLockClient.release();
+    }
+
+    // 6. Deactivation forwards ipAddress/userAgent/requestId to auth.user.disabled, and
+    //    reactivation voids any pending auth_tokens and clears webauthn_challenges!
+    const deactWithMeta = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/${victimStaff!.id}/deactivate`,
+      headers: {
+        ...invitedAdminHeaders,
+        'user-agent': 'DeactAuditClient/1.0',
+      },
+      payload: { reason: 'Meta forwarding check' },
+    });
+    expect(deactWithMeta.statusCode).toBe(200);
+
+    const [disabledAudit] = await appDb.db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(eq(auditLogs.action, 'auth.user.disabled'), eq(auditLogs.targetId, victimUser.userId)),
+      )
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(1);
+    expect(disabledAudit?.ipAddress).toBeTruthy();
+    expect(disabledAudit?.userAgent).toBe('DeactAuditClient/1.0');
+    expect(disabledAudit?.requestId).toBeTruthy();
+
+    // Plant leftover pending tokens & WebAuthn challenge before reactivation
+    await issueAuthToken(appDb.db, {
+      userId: victimUser.userId,
+      purpose: 'password_reset',
+      ttlMs: 3600_000,
+      now: getNow(),
+    });
+    await issueAuthToken(appDb.db, {
+      userId: victimUser.userId,
+      purpose: 'email_change',
+      pendingEmail: 'stale.change@clinic.example',
+      ttlMs: 3600_000,
+      now: getNow(),
+    });
+    await storeWebAuthnChallenge(appDb.db, {
+      userId: victimUser.userId,
+      challenge: 'stale-reactivation-challenge',
+      purpose: 'reauthenticate',
+      now: getNow(),
+    });
+
+    const reactCleanRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/${victimStaff!.id}/reactivate`,
+      headers: invitedAdminHeaders,
+      payload: { reason: 'Defense-in-depth cleanup' },
+    });
+    expect(reactCleanRes.statusCode).toBe(200);
+
+    const remainingPendingTokens = await appDb.db
+      .select()
+      .from(authTokens)
+      .where(and(eq(authTokens.userId, victimUser.userId), isNull(authTokens.usedAt)));
+    expect(remainingPendingTokens).toHaveLength(0);
+
+    const remainingChallenges = await appDb.db
+      .select()
+      .from(webauthnChallenges)
+      .where(eq(webauthnChallenges.userId, victimUser.userId));
+    expect(remainingChallenges).toHaveLength(0);
+  }, 15_000);
 });

@@ -13,6 +13,7 @@ import { AlertBanner } from '../../components/AlertBanner.js';
 import { AppShell } from '../../components/AppShell.js';
 import { Spinner } from '../../components/Spinner.js';
 import { useToast } from '../../components/ToastProvider.js';
+import { AuditLogPage } from '../audit/AuditLogPage.js';
 import { BranchesPage } from '../branches/BranchesPage.js';
 import { DashboardPage } from '../dashboard/DashboardPage.js';
 import { StaffDetailPage } from '../hr/StaffDetailPage.js';
@@ -182,9 +183,11 @@ export function renderAuthenticatedSession(params: {
           ? '/staff'
           : pathname === '/roles'
             ? '/roles'
-            : pathname === '/settings'
-              ? '/settings'
-              : '/';
+            : pathname === '/audit-logs'
+              ? '/audit-logs'
+              : pathname === '/settings'
+                ? '/settings'
+                : '/';
 
   const pageTitle =
     activeRoute === '/account'
@@ -197,9 +200,11 @@ export function renderAuthenticatedSession(params: {
             : 'Staff'
           : activeRoute === '/roles'
             ? 'Roles & Permissions'
-            : activeRoute === '/settings'
-              ? 'Settings'
-              : 'Dashboard';
+            : activeRoute === '/audit-logs'
+              ? 'Audit Log'
+              : activeRoute === '/settings'
+                ? 'Settings'
+                : 'Dashboard';
 
   const pageSubtitle =
     activeRoute === '/account'
@@ -210,9 +215,11 @@ export function renderAuthenticatedSession(params: {
           ? 'Branch-scoped clinic staff directory and profiles'
           : activeRoute === '/roles'
             ? 'Role definitions, permissions, and MFA requirements'
-            : activeRoute === '/settings'
-              ? 'Appearance, contrast, reduced motion, and layout sizing.'
-              : 'Third Eyecare & Vision Centre workspace overview';
+            : activeRoute === '/audit-logs'
+              ? 'Read-only security and HR activity trail'
+              : activeRoute === '/settings'
+                ? 'Appearance, contrast, reduced motion, and layout sizing.'
+                : 'Third Eyecare & Vision Centre workspace overview';
 
   return (
     <AppShell
@@ -245,6 +252,8 @@ export function renderAuthenticatedSession(params: {
         )
       ) : activeRoute === '/roles' ? (
         <RolesPage me={me} onNavigate={onNavigate} />
+      ) : activeRoute === '/audit-logs' ? (
+        <AuditLogPage me={me} onNavigate={onNavigate} />
       ) : activeRoute === '/settings' ? (
         <SettingsPage me={me} onNavigate={onNavigate} />
       ) : (

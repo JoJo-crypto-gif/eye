@@ -29,7 +29,7 @@ import { AccountSecurityPage } from '../features/auth/pages/AccountSecurityPage.
 import { LoginPage } from '../features/auth/pages/LoginPage.js';
 import { performSignOut } from '../features/auth/sign-out.js';
 import { DashboardPage } from '../features/dashboard/DashboardPage.js';
-import { APP_NAV_ITEMS, AppShell } from './AppShell.js';
+import { APP_NAV_ITEMS, AppShell, getPrimaryRoleLabel } from './AppShell.js';
 
 const sampleAdminMe: AuthMeResponse = {
   authenticated: true,
@@ -51,6 +51,7 @@ const sampleAdminMe: AuthMeResponse = {
         HR_PERMISSIONS.STAFF_WRITE,
         PLATFORM_PERMISSIONS.AUTH_ROLES_READ,
         PLATFORM_PERMISSIONS.AUTH_ROLES_MANAGE,
+        PLATFORM_PERMISSIONS.AUDIT_LOGS_READ,
       ],
     },
   ],
@@ -157,6 +158,7 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(html).toContain('href="/branches"');
     expect(html).toContain('href="/staff"');
     expect(html).toContain('href="/roles"');
+    expect(html).toContain('href="/audit-logs"');
     expect(html).toContain('href="/account"');
     expect(html).toContain('aria-current="page"');
     expect(html).toContain('Welcome back');
@@ -208,6 +210,9 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(hrDashboardHtml).toContain('href="/branches"');
     expect(hrDashboardHtml).toContain('hr · Downtown Eye Clinic');
     expect(hrDashboardHtml).not.toContain('01950000');
+    expect(getPrimaryRoleLabel(sampleBranchHrMe)).toBe('HR');
+    expect(hrDashboardHtml).toContain('>HR<');
+    expect(hrDashboardHtml).not.toContain('>Hr<');
 
     const hrAccountEmbeddedHtml = renderToStaticMarkup(
       createElement(AccountSecurityPage, {
@@ -251,6 +256,7 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(staffHtml).not.toContain('href="/branches"');
     expect(staffHtml).not.toContain('href="/staff"');
     expect(staffHtml).not.toContain('href="/roles"');
+    expect(staffHtml).not.toContain('href="/audit-logs"');
     expect(staffHtml).toContain('staff · Downtown Eye Clinic');
     expect(staffHtml).not.toContain('01950000');
   });

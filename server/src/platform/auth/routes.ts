@@ -484,41 +484,62 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
         currentTime,
       );
 
-      const [user] = await db
-        .select({
-          id: users.id,
-          email: users.email,
-          isActive: users.isActive,
-        })
-        .from(users)
-        .where(sql`lower(${users.email}) = ${normalizedEmail}`)
-        .limit(1);
+      const issuedReset = await db.transaction(async (tx) => {
+        // Lock the matching user row FOR UPDATE so password-reset issuance cannot race
+        // with deactivation, login reset, or email changes (lock order: users -> auth_tokens).
+        const [user] = await tx
+          .select({
+            id: users.id,
+            email: users.email,
+            isActive: users.isActive,
+          })
+          .from(users)
+          .where(sql`lower(${users.email}) = ${normalizedEmail}`)
+          .for('update')
+          .limit(1);
 
-      if (user && user.isActive) {
-        const issued = await issueAuthToken(db, {
-          userId: user.id,
-          purpose: 'password_reset',
-          ttlMs: AUTH_TOKEN_TTL_MS,
-          now: currentTime,
-        });
+        if (!user || !user.isActive || user.email.trim().toLowerCase() !== normalizedEmail) {
+          return null;
+        }
 
-        const resetUrl = `${config.APP_ORIGIN}/reset-password?token=${encodeURIComponent(issued.rawToken)}`;
+        const issued = await issueAuthToken(
+          db,
+          {
+            userId: user.id,
+            purpose: 'password_reset',
+            ttlMs: AUTH_TOKEN_TTL_MS,
+            now: currentTime,
+          },
+          tx,
+        );
+
+        await auditService.record(
+          {
+            actorUserId: user.id,
+            action: 'auth.password_reset.requested',
+            targetType: 'user',
+            targetId: user.id,
+            outcome: 'success',
+            ipAddress: request.ip,
+            userAgent,
+            requestId: request.id,
+          },
+          tx,
+        );
+
+        return {
+          email: user.email,
+          rawToken: issued.rawToken,
+        };
+      });
+
+      if (issuedReset) {
+        const resetUrl = `${config.APP_ORIGIN}/reset-password?token=${encodeURIComponent(issuedReset.rawToken)}`;
         await emailService.send({
-          to: user.email,
+          to: issuedReset.email,
           category: 'password_reset',
           subject: 'Reset your Eye Clinic ERP password',
           text: `Use this one-time link to reset your password (expires in 1 hour): ${resetUrl}`,
-        });
-
-        await auditService.record({
-          actorUserId: user.id,
-          action: 'auth.password_reset.requested',
-          targetType: 'user',
-          targetId: user.id,
-          outcome: 'success',
-          ipAddress: request.ip,
-          userAgent,
-          requestId: request.id,
         });
       }
 
@@ -554,12 +575,52 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
       const tokenHash = hashToken(request.body.token);
 
       await db.transaction(async (tx) => {
+        // 1. Read-only lookup of the token's userId BEFORE acquiring any write lock on
+        //    auth_tokens (global lock order: roles -> staff -> branches -> users -> auth_tokens).
+        const [tokenPreview] = await tx
+          .select({
+            id: authTokens.id,
+            userId: authTokens.userId,
+          })
+          .from(authTokens)
+          .where(
+            and(
+              eq(authTokens.tokenHash, tokenHash),
+              or(
+                eq(authTokens.purpose, 'password_reset'),
+                eq(authTokens.purpose, 'set_password'),
+              ),
+              isNull(authTokens.usedAt),
+              gt(authTokens.expiresAt, currentTime),
+            ),
+          )
+          .limit(1);
+
+        if (!tokenPreview) {
+          throw AppError.validation('Invalid or expired token');
+        }
+
+        // 2. Lock the target user row FOR UPDATE BEFORE claiming auth_tokens so concurrent
+        //    deactivation, login reset, or email swap never deadlock (40P01) with reset confirm.
+        const [targetUser] = await tx
+          .select({ id: users.id, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, tokenPreview.userId))
+          .for('update');
+
+        if (!targetUser || !targetUser.isActive) {
+          throw AppError.forbidden('Account is disabled');
+        }
+
+        // 3. Atomically claim the token under the users FOR UPDATE lock.
         const [claimed] = await tx
           .update(authTokens)
           .set({ usedAt: currentTime })
           .where(
             and(
+              eq(authTokens.id, tokenPreview.id),
               eq(authTokens.tokenHash, tokenHash),
+              eq(authTokens.userId, targetUser.id),
               or(
                 eq(authTokens.purpose, 'password_reset'),
                 eq(authTokens.purpose, 'set_password'),
@@ -576,18 +637,6 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
 
         if (!claimed) {
           throw AppError.validation('Invalid or expired token');
-        }
-
-        // Lock the target user row FOR UPDATE before checking status, updating the password,
-        // and deleting sessions so any in-flight login/MFA flow strictly serializes.
-        const [targetUser] = await tx
-          .select({ id: users.id, isActive: users.isActive })
-          .from(users)
-          .where(eq(users.id, claimed.userId))
-          .for('update');
-
-        if (!targetUser || !targetUser.isActive) {
-          throw AppError.forbidden('Account is disabled');
         }
 
         await tx
@@ -1083,39 +1132,84 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
         currentTime,
       );
 
-      const [currentUser] = await db
-        .select({ id: users.id, email: users.email })
-        .from(users)
-        .where(eq(users.id, principal.userId))
-        .limit(1);
+      const issuedChange = await db.transaction(async (tx) => {
+        // Lock the calling user row FOR UPDATE before checking status, session validity,
+        // and issuing the email_change token (lock order: users -> auth_tokens).
+        const [currentUser] = await tx
+          .select({ id: users.id, email: users.email, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, principal.userId))
+          .for('update');
 
-      if (!currentUser) {
-        throw AppError.unauthorized();
-      }
+        if (!currentUser || !currentUser.isActive) {
+          throw AppError.unauthorized();
+        }
 
-      if (newEmail === currentUser.email.toLowerCase()) {
-        throw AppError.validation('New email must be different from your current email');
-      }
+        const [activeSession] = await tx
+          .select({ id: sessions.id, expiresAt: sessions.expiresAt })
+          .from(sessions)
+          .where(
+            and(
+              eq(sessions.id, principal.sessionId),
+              eq(sessions.userId, currentUser.id),
+              eq(sessions.mfaStatus, 'verified'),
+              isNull(sessions.revokedAt),
+            ),
+          )
+          .limit(1);
 
-      const [existing] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(sql`lower(${users.email}) = ${newEmail}`)
-        .limit(1);
+        if (!activeSession || activeSession.expiresAt.getTime() <= currentTime.getTime()) {
+          throw AppError.unauthorized();
+        }
 
-      if (existing) {
-        throw AppError.conflict('Email address is already in use');
-      }
+        if (newEmail === currentUser.email.trim().toLowerCase()) {
+          throw AppError.validation('New email must be different from your current email');
+        }
 
-      const issued = await issueAuthToken(db, {
-        userId: currentUser.id,
-        purpose: 'email_change',
-        pendingEmail: newEmail,
-        ttlMs: AUTH_TOKEN_TTL_MS,
-        now: currentTime,
+        const [existing] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(sql`lower(${users.email}) = ${newEmail}`)
+          .limit(1);
+
+        if (existing) {
+          throw AppError.conflict('Email address is already in use');
+        }
+
+        const issued = await issueAuthToken(
+          db,
+          {
+            userId: currentUser.id,
+            purpose: 'email_change',
+            pendingEmail: newEmail,
+            ttlMs: AUTH_TOKEN_TTL_MS,
+            now: currentTime,
+          },
+          tx,
+        );
+
+        await auditService.record(
+          {
+            actorUserId: currentUser.id,
+            action: 'auth.email_change.requested',
+            targetType: 'user',
+            targetId: currentUser.id,
+            outcome: 'success',
+            metadata: { newEmail },
+            ipAddress: request.ip,
+            userAgent,
+            requestId: request.id,
+          },
+          tx,
+        );
+
+        return {
+          currentEmail: currentUser.email,
+          rawToken: issued.rawToken,
+        };
       });
 
-      const verifyUrl = `${config.APP_ORIGIN}/confirm-email?token=${encodeURIComponent(issued.rawToken)}`;
+      const verifyUrl = `${config.APP_ORIGIN}/confirm-email?token=${encodeURIComponent(issuedChange.rawToken)}`;
       await emailService.send({
         to: newEmail,
         category: 'email_change_verify',
@@ -1125,22 +1219,10 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
 
       // Notify the current address immediately (never include the verification token).
       await emailService.send({
-        to: currentUser.email,
+        to: issuedChange.currentEmail,
         category: 'email_change_requested_notice',
         subject: 'Email change requested for your Eye Clinic ERP account',
         text: `A request was made to change your Eye Clinic ERP email address to ${newEmail}. Your email address has not changed yet. If you did not make this request, change your password and contact an administrator immediately.`,
-      });
-
-      await auditService.record({
-        actorUserId: currentUser.id,
-        action: 'auth.email_change.requested',
-        targetType: 'user',
-        targetId: currentUser.id,
-        outcome: 'success',
-        metadata: { newEmail },
-        ipAddress: request.ip,
-        userAgent,
-        requestId: request.id,
       });
 
       return reply.status(200).send({
@@ -1173,12 +1255,54 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
       const tokenHash = hashToken(request.body.token);
 
       const { oldEmail, newEmail } = await db.transaction(async (tx) => {
+        // 1. Read-only lookup of token's userId BEFORE locking auth_tokens
+        //    (global lock order: roles -> staff -> branches -> users -> auth_tokens).
+        const [tokenPreview] = await tx
+          .select({
+            id: authTokens.id,
+            userId: authTokens.userId,
+          })
+          .from(authTokens)
+          .where(
+            and(
+              eq(authTokens.tokenHash, tokenHash),
+              eq(authTokens.purpose, 'email_change'),
+              isNull(authTokens.usedAt),
+              gt(authTokens.expiresAt, currentTime),
+              isNotNull(authTokens.pendingEmail),
+            ),
+          )
+          .limit(1);
+
+        if (!tokenPreview) {
+          throw AppError.validation('Invalid or expired verification token');
+        }
+
+        // 2. Lock target user FOR UPDATE BEFORE claiming auth_tokens to prevent 40P01
+        //    deadlocks with deactivation or login reset and to re-verify active status.
+        const [targetUser] = await tx
+          .select({
+            id: users.id,
+            email: users.email,
+            isActive: users.isActive,
+          })
+          .from(users)
+          .where(eq(users.id, tokenPreview.userId))
+          .for('update');
+
+        if (!targetUser || !targetUser.isActive) {
+          throw AppError.forbidden('Account is disabled');
+        }
+
+        // 3. Atomically claim the token under the users FOR UPDATE lock.
         const [claimed] = await tx
           .update(authTokens)
           .set({ usedAt: currentTime })
           .where(
             and(
+              eq(authTokens.id, tokenPreview.id),
               eq(authTokens.tokenHash, tokenHash),
+              eq(authTokens.userId, targetUser.id),
               eq(authTokens.purpose, 'email_change'),
               isNull(authTokens.usedAt),
               gt(authTokens.expiresAt, currentTime),
@@ -1192,20 +1316,6 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
 
         if (!claimed || !claimed.pendingEmail) {
           throw AppError.validation('Invalid or expired verification token');
-        }
-
-        const [targetUser] = await tx
-          .select({
-            id: users.id,
-            email: users.email,
-            isActive: users.isActive,
-          })
-          .from(users)
-          .where(eq(users.id, claimed.userId))
-          .limit(1);
-
-        if (!targetUser || !targetUser.isActive) {
-          throw AppError.forbidden('Account is disabled');
         }
 
         try {

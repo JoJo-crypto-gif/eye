@@ -52,6 +52,7 @@ import {
   hasPermission,
   isGlobalAdmin,
 } from './policy.js';
+import { listSignInCapableActiveGlobalAdminIds } from './service.js';
 import { loadUserAssignments } from './sessions.js';
 import type { AuthenticatedPrincipal, RoleAssignment } from './types.js';
 
@@ -190,9 +191,10 @@ function toRoleAuditSnapshot(row: RoleRow, permissions: readonly string[]): Reco
 }
 
 /**
- * Computes a user's effective sorted permissions within a given branch scope
- * (`branchId === null` considers global assignments; a concrete branch includes
- * both global and branch-specific assignments).
+ * Computes a user's sorted permissions strictly within a single branch scope
+ * (`branchId === null` considers global assignments only; a concrete branch ID
+ * considers only assignments for that exact branch so branch-scoped audit logs
+ * never leak hidden global roles such as Administrator).
  */
 function effectivePermissionsForScope(
   assignments: readonly RoleAssignment[],
@@ -200,11 +202,7 @@ function effectivePermissionsForScope(
 ): string[] {
   const perms = new Set<string>();
   for (const assignment of assignments) {
-    const matches =
-      branchId === null
-        ? assignment.branchId === null
-        : assignment.branchId === null || assignment.branchId === branchId;
-    if (!matches) continue;
+    if (assignment.branchId !== branchId) continue;
     for (const permission of assignment.permissions) {
       perms.add(permission);
     }
@@ -814,6 +812,8 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
           const [targetUser] = await tx
             .select({
               id: users.id,
+              email: users.email,
+              passwordHash: users.passwordHash,
               isActive: users.isActive,
             })
             .from(users)
@@ -825,6 +825,31 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
           }
           if (!targetUser.isActive) {
             throw AppError.conflict('Cannot assign roles to a disabled user account');
+          }
+
+          // Fail-closed login email verification: when the target account has not set a
+          // password yet, the caller must send the login email they confirmed, and it must
+          // still match users.email under the FOR UPDATE lock. Also refuse a stale
+          // expectedLoginEmail if the caller provided one and users.email has since changed.
+          const currentLoginEmail = targetUser.email.trim().toLowerCase();
+          if (targetUser.passwordHash === null) {
+            if (!input.expectedLoginEmail) {
+              throw AppError.conflict(
+                'This user has not set a password yet. Confirm their current login email and try again.',
+              );
+            }
+            if (input.expectedLoginEmail !== currentLoginEmail) {
+              throw AppError.conflict(
+                "The user's login email no longer matches the confirmed address. Refresh and verify their current login email before assigning a role.",
+              );
+            }
+          } else if (
+            input.expectedLoginEmail !== undefined &&
+            input.expectedLoginEmail !== currentLoginEmail
+          ) {
+            throw AppError.conflict(
+              "The user's login email no longer matches the confirmed address. Refresh and verify their current login email before assigning a role.",
+            );
           }
 
           const beforeAssignments = await loadUserAssignments(db, targetUserId, tx);
@@ -879,6 +904,7 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
                 beforePermissions,
                 afterPermissions,
                 terminatedSessions,
+                confirmedLoginEmail: input.expectedLoginEmail ?? null,
               },
               ipAddress: meta?.ipAddress ?? null,
               userAgent: meta?.userAgent ?? null,
@@ -961,35 +987,40 @@ export function createRoleService(deps: CreateRoleServiceDeps): RoleService {
           throw AppError.notFound('Role assignment not found');
         }
 
+        const [actorRow] = await tx
+          .select({ id: users.id, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, principal.userId))
+          .limit(1);
+
+        if (!actorRow || !actorRow.isActive) {
+          throw AppError.forbidden('Your account is no longer active');
+        }
+
+        const liveActorAssignments = await loadUserAssignments(db, principal.userId, tx);
+        const liveActor: AuthenticatedPrincipal = {
+          ...principal,
+          assignments: liveActorAssignments,
+        };
+
         const permissionsMap = await loadPermissionsByRoleIds([assignment.roleId], tx);
         const targetRolePermissions = permissionsMap.get(assignment.roleId) ?? [];
 
         assertCanRevokeRole({
-          actor: principal,
+          actor: liveActor,
           targetUserId,
           targetRoleSlug: assignment.roleSlug,
           targetRolePermissions,
           targetBranchId: assignment.branchId,
         });
 
-        // Prevent revoking the last active global Admin.
+        // Prevent revoking the last sign-in-capable active global Admin.
         if (adminRole && assignment.roleId === adminRole.id && assignment.branchId === null) {
-          const activeAdmins = await tx
-            .selectDistinct({ userId: users.id })
-            .from(users)
-            .innerJoin(userRoles, eq(userRoles.userId, users.id))
-            .where(
-              and(
-                eq(users.isActive, true),
-                eq(userRoles.roleId, adminRole.id),
-                isNull(userRoles.branchId),
-              ),
-            );
+          const capableAdmins = await listSignInCapableActiveGlobalAdminIds(adminRole.id, tx);
+          const targetIsCapableAdmin = capableAdmins.includes(targetUserId);
+          const remainingCapableAdmins = capableAdmins.filter((id) => id !== targetUserId);
 
-          const targetIsActiveAdmin = activeAdmins.some((row) => row.userId === targetUserId);
-          const remainingActiveAdmins = activeAdmins.filter((row) => row.userId !== targetUserId);
-
-          if (targetIsActiveAdmin && remainingActiveAdmins.length === 0) {
+          if (targetIsCapableAdmin && remainingCapableAdmins.length === 0) {
             throw AppError.conflict('Cannot revoke the last active Admin');
           }
         }

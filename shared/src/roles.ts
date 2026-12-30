@@ -120,6 +120,13 @@ export type UserRoleListResponse = z.infer<typeof userRoleListResponseSchema>;
 export const assignUserRoleRequestSchema = z.object({
   roleId: z.string().uuid(),
   branchId: z.string().uuid().nullable(),
+  expectedLoginEmail: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email('Enter a valid email address')
+    .max(254)
+    .optional(),
 });
 export type AssignUserRoleRequest = z.infer<typeof assignUserRoleRequestSchema>;
 

@@ -32,6 +32,12 @@ export const auditLogs = pgTable(
     index('audit_logs_actor_created_idx').on(table.actorUserId, desc(table.createdAt)),
     index('audit_logs_target_idx').on(table.targetType, table.targetId),
     index('audit_logs_action_idx').on(table.action),
+    index('audit_logs_from_branch_idx')
+      .on(sql`(${table.metadata} ->> 'fromBranchId')`)
+      .where(sql`(${table.metadata} ->> 'fromBranchId') IS NOT NULL`),
+    index('audit_logs_to_branch_idx')
+      .on(sql`(${table.metadata} ->> 'toBranchId')`)
+      .where(sql`(${table.metadata} ->> 'toBranchId') IS NOT NULL`),
   ],
 );
 

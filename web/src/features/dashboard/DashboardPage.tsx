@@ -30,6 +30,7 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
   const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
   const canReadRoles = hasAnyPermission(me, PLATFORM_PERMISSIONS.AUTH_ROLES_READ);
+  const canReadAudit = hasAnyPermission(me, PLATFORM_PERMISSIONS.AUDIT_LOGS_READ);
   const factorCount = (me.mfa.totpEnabled ? 1 : 0) + me.mfa.passkeyCount;
 
   const mfaDetail = [
@@ -113,6 +114,29 @@ export function DashboardPage({ me, health, onNavigate }: DashboardPageProps) {
                   <path d="m7.5 10 1.75 1.75L12.75 8" />
                 </svg>
                 <span>Roles</span>
+              </button>
+            ) : null}
+            {canReadAudit ? (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm t-press t-focus-ring"
+                onClick={() => onNavigate('/audit-logs')}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 3.5h10a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1Z" />
+                  <path d="M7 7.5h6M7 10.5h6M7 13.5h4" />
+                </svg>
+                <span>Audit Log</span>
               </button>
             ) : null}
             <button

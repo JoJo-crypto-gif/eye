@@ -1424,7 +1424,11 @@ describe('Phase 3 Step 5: mfa_verified_at, require_mfa enforcement, roles CRUD, 
           method: 'POST',
           url: `/api/v1/users/${invitedUserId}/roles`,
           headers: admin.writeHeaders,
-          payload: { roleId: staffRole.id, branchId: branchA!.id },
+          payload: {
+            roleId: staffRole.id,
+            branchId: branchA!.id,
+            expectedLoginEmail: 'invited.orig@clinic.example',
+          },
         })
         .then((res) => {
           assignmentResolvedEarly = true;
@@ -1442,15 +1446,21 @@ describe('Phase 3 Step 5: mfa_verified_at, require_mfa enforcement, roles CRUD, 
       lockClient.release();
     }
 
-    // Part 2: Concurrent race — Admin assigns `hr` (an unrevokable role for HR) while HR attempts
-    // to swap the unactivated user's email. Serialization on `users FOR UPDATE` ensures zero deadlocks
-    // and enforces strict ordering: if `hr` commits first, HR's email swap MUST fail with 403!
+    // Part 2: Concurrent race — Admin assigns `hr` confirming `invited.orig@clinic.example` while
+    // HR attempts to swap the unactivated user's email. Serialization on `users FOR UPDATE` +
+    // fail-closed `expectedLoginEmail` guarantees strictly ONE succeeds:
+    //   - If `hr` commits first (201), HR's email swap MUST fail with 403 (cannot swap unrevokable role).
+    //   - If email swap commits first (200), Admin's grant MUST fail with 409 (confirmed email no longer matches).
     const [assignHrRes, emailSwapRes] = await Promise.all([
       app.inject({
         method: 'POST',
         url: `/api/v1/users/${invitedUserId}/roles`,
         headers: admin.writeHeaders,
-        payload: { roleId: hrRole.id, branchId: branchA!.id },
+        payload: {
+          roleId: hrRole.id,
+          branchId: branchA!.id,
+          expectedLoginEmail: 'invited.orig@clinic.example',
+        },
       }),
       app.inject({
         method: 'PATCH',
@@ -1460,17 +1470,209 @@ describe('Phase 3 Step 5: mfa_verified_at, require_mfa enforcement, roles CRUD, 
       }),
     ]);
 
-    expect(assignHrRes.statusCode).toBe(201);
-    expect([200, 403]).toContain(emailSwapRes.statusCode);
+    const hrWon = assignHrRes.statusCode === 201 && emailSwapRes.statusCode === 403;
+    const swapWon = assignHrRes.statusCode === 409 && emailSwapRes.statusCode === 200;
+    expect(hrWon || swapWon).toBe(true);
 
-    // After the `hr` role is committed, a subsequent HR email swap is ALWAYS refused 403
-    const postHrSwap = await app.inject({
-      method: 'PATCH',
-      url: `/api/v1/staff/${staffId}`,
+    if (hrWon) {
+      // After the `hr` role is committed, a subsequent HR email swap is ALWAYS refused 403
+      const postHrSwap = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/staff/${staffId}`,
+        headers: hrA.writeHeaders,
+        payload: { email: 'invited.blocked@clinic.example' },
+      });
+      expect(postHrSwap.statusCode).toBe(403);
+    } else {
+      // Swap won: target user MUST NOT hold `hr`
+      const rolesAfterSwap = await appDb.db
+        .select({ roleId: userRoles.roleId })
+        .from(userRoles)
+        .where(and(eq(userRoles.userId, invitedUserId), eq(userRoles.roleId, hrRole.id)));
+      expect(rolesAfterSwap).toHaveLength(0);
+    }
+  });
+
+  it('requires matching expectedLoginEmail (fail closed) when assigning roles to passwordless users and refuses stale email after swap', async () => {
+    const app = await setupApp();
+    const [branchA] = await appDb.db
+      .insert(branches)
+      .values({ code: 'MAIN', name: 'Main Clinic', isActive: true })
+      .returning();
+
+    const admin = await createAndSignIn(app, 'admin@clinic.example', [
+      { roleSlug: ADMIN_ROLE_SLUG, branchId: null },
+    ]);
+    const hrA = await createAndSignIn(app, 'hr-a@clinic.example', [
+      { roleSlug: 'hr', branchId: branchA!.id },
+    ]);
+
+    const createStaffRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/staff',
       headers: hrA.writeHeaders,
-      payload: { email: 'invited.blocked@clinic.example' },
+      payload: {
+        branchId: branchA!.id,
+        employeeCode: 'EMP-NO-PW',
+        firstName: 'Pending',
+        lastName: 'Doctor',
+        email: 'pending.doc@clinic.example',
+        jobTitle: 'Optometrist',
+        createLogin: true,
+      },
     });
-    expect(postHrSwap.statusCode).toBe(403);
+    expect(createStaffRes.statusCode).toBe(201);
+    const invitedUserId = createStaffRes.json().userId as string;
+
+    const staffRole = await getRoleBySlug('staff');
+    const bmRole = await getRoleBySlug('branch_manager');
+    const hrRole = await getRoleBySlug('hr');
+
+    // 1. Missing expectedLoginEmail when password_hash IS NULL -> fail closed (409)
+    const missingRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${invitedUserId}/roles`,
+      headers: admin.writeHeaders,
+      payload: { roleId: staffRole.id, branchId: branchA!.id },
+    });
+    expect(missingRes.statusCode).toBe(409);
+    expect(missingRes.json().error.message).toContain('has not set a password yet');
+
+    // 2. Mismatched expectedLoginEmail -> refused (409)
+    const mismatchRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${invitedUserId}/roles`,
+      headers: admin.writeHeaders,
+      payload: {
+        roleId: staffRole.id,
+        branchId: branchA!.id,
+        expectedLoginEmail: 'someone.else@clinic.example',
+      },
+    });
+    expect(mismatchRes.statusCode).toBe(409);
+    expect(mismatchRes.json().error.message).toContain('no longer matches');
+
+    // 3. Invalid email format -> 400 VALIDATION_ERROR
+    const invalidEmailRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${invitedUserId}/roles`,
+      headers: admin.writeHeaders,
+      payload: {
+        roleId: staffRole.id,
+        branchId: branchA!.id,
+        expectedLoginEmail: 'not-an-email',
+      },
+    });
+    expect(invalidEmailRes.statusCode).toBe(400);
+
+    // Zero roles should have been granted by any refused attempt
+    expect(
+      await appDb.db.select().from(userRoles).where(eq(userRoles.userId, invitedUserId)),
+    ).toHaveLength(0);
+
+    // 4. Matching expectedLoginEmail (case-insensitive / trimmed) -> succeeds (201) + audited
+    const matchedRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${invitedUserId}/roles`,
+      headers: admin.writeHeaders,
+      payload: {
+        roleId: staffRole.id,
+        branchId: branchA!.id,
+        expectedLoginEmail: '  PENDING.DOC@CLINIC.EXAMPLE  ',
+      },
+    });
+    expect(matchedRes.statusCode).toBe(201);
+
+    const [auditRow] = await appDb.db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(eq(auditLogs.action, 'auth.user_role.assigned'), eq(auditLogs.targetId, invitedUserId)),
+      )
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(1);
+    expect((auditRow?.metadata as Record<string, unknown>).confirmedLoginEmail).toBe(
+      'pending.doc@clinic.example',
+    );
+
+    // 5. Deterministic forced-ordering swap: hold users FOR UPDATE, update users.email,
+    //    start role assignment with old expectedLoginEmail (blocks on lock), then commit swap.
+    //    Assignment MUST see the newly committed email and refuse with 409!
+    const swapClient = await appDb.pool.connect();
+    let assignFinishedBeforeCommit = false;
+    try {
+      await swapClient.query('BEGIN');
+      await swapClient.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [invitedUserId]);
+      await swapClient.query('UPDATE users SET email = $1 WHERE id = $2', [
+        'reassigned.doc@clinic.example',
+        invitedUserId,
+      ]);
+
+      const blockedAssign = app
+        .inject({
+          method: 'POST',
+          url: `/api/v1/users/${invitedUserId}/roles`,
+          headers: admin.writeHeaders,
+          payload: {
+            roleId: hrRole.id,
+            branchId: branchA!.id,
+            expectedLoginEmail: 'pending.doc@clinic.example',
+          },
+        })
+        .then((res) => {
+          assignFinishedBeforeCommit = true;
+          return res;
+        });
+
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(assignFinishedBeforeCommit).toBe(false);
+
+      await swapClient.query('COMMIT');
+      const postSwapAssign = await blockedAssign;
+      expect(postSwapAssign.statusCode).toBe(409);
+      expect(postSwapAssign.json().error.message).toContain('no longer matches');
+    } finally {
+      await swapClient.query('ROLLBACK').catch(() => {});
+      swapClient.release();
+    }
+
+    // Confirm `hr` role was NOT granted after the forced swap
+    expect(
+      await appDb.db
+        .select()
+        .from(userRoles)
+        .where(and(eq(userRoles.userId, invitedUserId), eq(userRoles.roleId, hrRole.id))),
+    ).toHaveLength(0);
+
+    // 6. Once password is set, omitting expectedLoginEmail succeeds, while sending a stale
+    //    expectedLoginEmail is still refused (409) and matching expectedLoginEmail succeeds (201).
+    await appDb.db
+      .update(users)
+      .set({ passwordHash })
+      .where(eq(users.id, invitedUserId));
+
+    const staleAfterActivate = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${invitedUserId}/roles`,
+      headers: admin.writeHeaders,
+      payload: {
+        roleId: bmRole.id,
+        branchId: branchA!.id,
+        expectedLoginEmail: 'pending.doc@clinic.example',
+      },
+    });
+    expect(staleAfterActivate.statusCode).toBe(409);
+
+    const noEmailAfterActivate = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${invitedUserId}/roles`,
+      headers: admin.writeHeaders,
+      payload: {
+        roleId: bmRole.id,
+        branchId: branchA!.id,
+      },
+    });
+    expect(noEmailAfterActivate.statusCode).toBe(201);
   });
 
   it('locks the shared admin role row FOR UPDATE so concurrent revoke and disable can never leave zero active global Admins', async () => {
@@ -1516,21 +1718,22 @@ describe('Phase 3 Step 5: mfa_verified_at, require_mfa enforcement, roles CRUD, 
 
     const revokeSucceeded =
       revokeOutcome.status === 'fulfilled' && revokeOutcome.value.statusCode === 200;
-    const revokeConflict =
-      revokeOutcome.status === 'fulfilled' && revokeOutcome.value.statusCode === 409;
+    const revokeRefused =
+      revokeOutcome.status === 'fulfilled' &&
+      [401, 403, 409].includes(revokeOutcome.value.statusCode);
 
     const disableSucceeded =
       disableOutcome.status === 'fulfilled' && disableOutcome.value.disabled === true;
-    const disableConflict =
+    const disableRefused =
       disableOutcome.status === 'rejected' &&
       typeof disableOutcome.reason === 'object' &&
       disableOutcome.reason !== null &&
       'statusCode' in disableOutcome.reason &&
-      (disableOutcome.reason as { statusCode?: number }).statusCode === 409;
+      [403, 409].includes((disableOutcome.reason as { statusCode?: number }).statusCode ?? 0);
 
-    // Strictly one succeeded and the other returned 409 Conflict!
+    // Strictly one succeeded and the other was refused (401/403 from live caller re-check or 409 last-Admin)!
     expect(revokeSucceeded !== disableSucceeded).toBe(true);
-    expect(revokeSucceeded ? disableConflict : revokeConflict).toBe(true);
+    expect(revokeSucceeded ? disableRefused : revokeRefused).toBe(true);
 
     // Database MUST still have at least 1 active global Admin!
     const remainingActiveAdmins = await appDb.db

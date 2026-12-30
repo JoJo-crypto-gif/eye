@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { fetchAuditLogs } from './audit.js';
 import {
   adminResetUserMfa,
   changePassword,
@@ -651,13 +652,18 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
 
     const assignRes = await assignUserRole(
       userId,
-      { roleId, branchId },
+      { roleId, branchId, expectedLoginEmail: 'invited@clinic.example' },
       { fetchImpl: makeFetch({ assignment: sampleAssignment, terminatedSessions: 1 }) },
     );
     expect(assignRes.terminatedSessions).toBe(1);
     expect(calls.at(-1)?.method).toBe('POST');
     expect(calls.at(-1)?.url).toBe(`/api/v1/users/${userId}/roles`);
     expect(calls.at(-1)?.csrf).toBe('roles-csrf-token');
+    expect(JSON.parse(calls.at(-1)?.body ?? '{}')).toEqual({
+      roleId,
+      branchId,
+      expectedLoginEmail: 'invited@clinic.example',
+    });
 
     const revokeRes = await revokeUserRole(userId, assignmentId, {
       fetchImpl: makeFetch({
@@ -672,6 +678,65 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
     expect(calls.at(-1)?.method).toBe('DELETE');
     expect(calls.at(-1)?.url).toBe(`/api/v1/users/${userId}/roles/${assignmentId}`);
     expect(calls.at(-1)?.csrf).toBe('roles-csrf-token');
+  });
+
+  it('calls GET /api/v1/audit-logs with strict query parameters and no CSRF header', async () => {
+    setCsrfToken('audit-csrf-token');
+    const branchId = '01950000-0000-7000-8000-000000000101';
+    let capturedUrl = '';
+    let capturedCsrf: string | undefined;
+
+    const sampleResponse = {
+      items: [
+        {
+          id: '01950000-0000-7000-8000-000000000901',
+          createdAt: '2026-12-30T11:30:00.000Z',
+          action: 'hr.staff.updated',
+          outcome: 'success' as const,
+          actorUserId: null,
+          actorEmail: null,
+          branchId,
+          branchCode: 'MAIN',
+          branchName: 'Main Clinic',
+          targetType: 'staff',
+          targetId: null,
+          transferFromBranch: null,
+          transferToBranch: null,
+          metadata: {},
+          ipAddress: null,
+          userAgent: null,
+          requestId: null,
+        },
+      ],
+      pagination: { page: 1, pageSize: 25, total: 1, totalPages: 1 },
+    };
+
+    const res = await fetchAuditLogs(
+      {
+        page: 1,
+        pageSize: 25,
+        branchId,
+        globalOnly: false,
+        action: 'hr.staff',
+        outcome: 'success',
+        targetType: 'staff',
+        from: '2026-12-01',
+        to: '2026-12-30',
+      },
+      {
+        fetchImpl: async (input, init) => {
+          capturedUrl = String(input);
+          capturedCsrf = (init?.headers as Record<string, string>)[CSRF_HEADER_NAME];
+          return jsonResponse(sampleResponse);
+        },
+      },
+    );
+
+    expect(res.items).toHaveLength(1);
+    expect(capturedCsrf).toBeUndefined();
+    expect(capturedUrl).toBe(
+      `/api/v1/audit-logs?page=1&pageSize=25&branchId=${branchId}&globalOnly=false&action=hr.staff&outcome=success&targetType=staff&from=2026-12-01&to=2026-12-30`,
+    );
   });
 
   it('does not retry on CSRF failure, clears stale token, notifies session reload listeners, and shows plain message', async () => {
