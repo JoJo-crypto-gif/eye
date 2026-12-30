@@ -978,6 +978,7 @@ describe('Phase 2 Step 3: CLI admin, sessions, login, reset, reauth, and email c
     const { session: mfaSession, rawToken: mfaRawToken } = await createSession(appDb.db, {
       userId: mfaUser!.id,
       mfaStatus: 'verified',
+      mfaVerifiedAt: getNow(),
       ipAddress: '127.0.0.1',
       userAgent: 'vitest',
       maxAgeMs: 12 * 60 * 60 * 1000,

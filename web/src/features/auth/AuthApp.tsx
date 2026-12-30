@@ -14,6 +14,7 @@ import { BranchesPage } from '../branches/BranchesPage.js';
 import { DashboardPage } from '../dashboard/DashboardPage.js';
 import { StaffDetailPage } from '../hr/StaffDetailPage.js';
 import { StaffPage } from '../hr/StaffPage.js';
+import { RolesPage } from '../roles/RolesPage.js';
 import { SettingsPage } from '../settings/SettingsPage.js';
 import { AuthLayout } from './components/AuthLayout.js';
 import { formatAuthError } from './errors.js';
@@ -125,9 +126,11 @@ export function renderAuthenticatedSession(params: {
         ? '/branches'
         : pathname === '/staff' || staffDetailId !== null
           ? '/staff'
-          : pathname === '/settings'
-            ? '/settings'
-            : '/';
+          : pathname === '/roles'
+            ? '/roles'
+            : pathname === '/settings'
+              ? '/settings'
+              : '/';
 
   const pageTitle =
     activeRoute === '/account'
@@ -138,9 +141,11 @@ export function renderAuthenticatedSession(params: {
           ? staffDetailId
             ? 'Staff profile'
             : 'Staff'
-          : activeRoute === '/settings'
-            ? 'Settings'
-            : 'Dashboard';
+          : activeRoute === '/roles'
+            ? 'Roles & Permissions'
+            : activeRoute === '/settings'
+              ? 'Settings'
+              : 'Dashboard';
 
   const pageSubtitle =
     activeRoute === '/account'
@@ -149,9 +154,11 @@ export function renderAuthenticatedSession(params: {
         ? 'Clinic branch directory and branch status'
         : activeRoute === '/staff'
           ? 'Branch-scoped clinic staff directory and profiles'
-          : activeRoute === '/settings'
-            ? 'Appearance, contrast, reduced motion, and layout sizing.'
-            : 'Third Eyecare & Vision Centre workspace overview';
+          : activeRoute === '/roles'
+            ? 'Role definitions, permissions, and MFA requirements'
+            : activeRoute === '/settings'
+              ? 'Appearance, contrast, reduced motion, and layout sizing.'
+              : 'Third Eyecare & Vision Centre workspace overview';
 
   return (
     <AppShell
@@ -182,6 +189,8 @@ export function renderAuthenticatedSession(params: {
         ) : (
           <StaffPage me={me} onNavigate={onNavigate} />
         )
+      ) : activeRoute === '/roles' ? (
+        <RolesPage me={me} onNavigate={onNavigate} />
       ) : activeRoute === '/settings' ? (
         <SettingsPage me={me} onNavigate={onNavigate} />
       ) : (

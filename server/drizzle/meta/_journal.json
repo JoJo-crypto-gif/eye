@@ -57,6 +57,13 @@
       "when": 1798541930015,
       "tag": "0007_branches_address_phone",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798620446052,
+      "tag": "0008_sessions_mfa_verified_at",
+      "breakpoints": true
     }
   ]
 }

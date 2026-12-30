@@ -352,6 +352,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
             {
               userId: authSession.userId,
               mfaStatus: 'verified',
+              mfaVerifiedAt: currentTime,
               ipAddress: request.ip,
               userAgent,
               maxAgeMs: config.SESSION_MAX_AGE_MS,
@@ -365,18 +366,26 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
             .set({ lastLoginAt: currentTime, updatedAt: currentTime })
             .where(eq(users.id, authSession.userId));
           rotatedSession = { sessionId: created.session.id, rawToken: created.rawToken };
-        } else if (!hadAnyMfaBefore) {
-          // Verified user's first MFA enrollment: terminate all other pre-MFA sessions.
-          const deletedRows = await tx
-            .delete(sessions)
-            .where(
-              and(
-                eq(sessions.userId, authSession.userId),
-                ne(sessions.id, authSession.sessionId),
-              ),
-            )
-            .returning({ id: sessions.id });
-          deletedOtherSessions = deletedRows.length;
+        } else {
+          // Verified session just proved a live TOTP code; mark mfa_verified_at on this session.
+          await tx
+            .update(sessions)
+            .set({ mfaVerifiedAt: currentTime, updatedAt: currentTime })
+            .where(eq(sessions.id, authSession.sessionId));
+
+          if (!hadAnyMfaBefore) {
+            // Verified user's first MFA enrollment: terminate all other pre-MFA sessions.
+            const deletedRows = await tx
+              .delete(sessions)
+              .where(
+                and(
+                  eq(sessions.userId, authSession.userId),
+                  ne(sessions.id, authSession.sessionId),
+                ),
+              )
+              .returning({ id: sessions.id });
+            deletedOtherSessions = deletedRows.length;
+          }
         }
 
         await auditService.record(
@@ -682,6 +691,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
           {
             userId: user.id,
             mfaStatus: 'verified',
+            mfaVerifiedAt: currentTime,
             ipAddress: request.ip,
             userAgent,
             maxAgeMs: config.SESSION_MAX_AGE_MS,
@@ -969,6 +979,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
             {
               userId: authSession.userId,
               mfaStatus: 'verified',
+              mfaVerifiedAt: currentTime,
               ipAddress: request.ip,
               userAgent,
               maxAgeMs: config.SESSION_MAX_AGE_MS,
@@ -982,18 +993,26 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
             .set({ lastLoginAt: currentTime, updatedAt: currentTime })
             .where(eq(users.id, authSession.userId));
           rotatedSession = { sessionId: created.session.id, rawToken: created.rawToken };
-        } else if (!hadAnyMfaBefore) {
-          // Verified user's first MFA enrollment: terminate all other pre-MFA sessions.
-          const deletedRows = await tx
-            .delete(sessions)
-            .where(
-              and(
-                eq(sessions.userId, authSession.userId),
-                ne(sessions.id, authSession.sessionId),
-              ),
-            )
-            .returning({ id: sessions.id });
-          deletedOtherSessions = deletedRows.length;
+        } else {
+          // Verified session just registered a user-verified passkey; mark mfa_verified_at on this session.
+          await tx
+            .update(sessions)
+            .set({ mfaVerifiedAt: currentTime, updatedAt: currentTime })
+            .where(eq(sessions.id, authSession.sessionId));
+
+          if (!hadAnyMfaBefore) {
+            // Verified user's first MFA enrollment: terminate all other pre-MFA sessions.
+            const deletedRows = await tx
+              .delete(sessions)
+              .where(
+                and(
+                  eq(sessions.userId, authSession.userId),
+                  ne(sessions.id, authSession.sessionId),
+                ),
+              )
+              .returning({ id: sessions.id });
+            deletedOtherSessions = deletedRows.length;
+          }
         }
 
         await auditService.record(
@@ -1267,6 +1286,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
           {
             userId: record.userId,
             mfaStatus: 'verified',
+            mfaVerifiedAt: currentTime,
             ipAddress: request.ip,
             userAgent,
             maxAgeMs: config.SESSION_MAX_AGE_MS,
@@ -1470,6 +1490,7 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
           {
             userId: user.id,
             mfaStatus: 'verified',
+            mfaVerifiedAt: currentTime,
             ipAddress: request.ip,
             userAgent,
             maxAgeMs: config.SESSION_MAX_AGE_MS,
@@ -1658,7 +1679,11 @@ export const mfaRoutesPlugin: FastifyPluginAsync<MfaRoutesOptions> = async (app,
 
         await tx
           .update(sessions)
-          .set({ reauthenticatedAt: currentTime, updatedAt: currentTime })
+          .set({
+            reauthenticatedAt: currentTime,
+            mfaVerifiedAt: currentTime,
+            updatedAt: currentTime,
+          })
           .where(eq(sessions.id, principal.sessionId));
 
         await auditService.record(

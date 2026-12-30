@@ -1,0 +1,2 @@
+ALTER TABLE "sessions" ADD COLUMN "mfa_verified_at" timestamp with time zone;--> statement-breakpoint
+CREATE INDEX "sessions_user_mfa_verified_idx" ON "sessions" USING btree ("user_id","mfa_verified_at");

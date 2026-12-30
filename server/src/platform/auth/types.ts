@@ -30,6 +30,7 @@ export type RequestSessionContext = {
   sessionId: string;
   userId: string;
   mfaStatus: SessionMfaStatus;
+  mfaVerifiedAt?: Date | null;
   reauthenticatedAt?: Date | null;
 };
 

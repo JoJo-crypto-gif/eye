@@ -50,6 +50,12 @@ export function clearSessionCookie(
 export type CreateSessionInput = {
   userId: string;
   mfaStatus: SessionMfaStatus;
+  /**
+   * Required fail-closed MFA verification timestamp: set ONLY when a second factor
+   * (TOTP, recovery code, or user-verified passkey) was actually checked, or copied
+   * verbatim during password-change session rotation. Never defaults.
+   */
+  mfaVerifiedAt: Date | null;
   ipAddress: string | null;
   userAgent: string | null;
   maxAgeMs: number;
@@ -72,6 +78,7 @@ export async function createSession(
       userId: input.userId,
       tokenHash: hash,
       mfaStatus: input.mfaStatus,
+      mfaVerifiedAt: input.mfaVerifiedAt,
       expiresAt,
       lastSeenAt: now,
       reauthenticatedAt: input.reauthenticatedAt ?? null,
@@ -90,18 +97,20 @@ export async function createSession(
 }
 
 /**
- * Loads all role assignments and permissions for a user in a single joined query (no N+1).
+ * Loads all role assignments, permissions, and whether any assigned role requires MFA
+ * in a single joined query (no N+1).
  */
-export async function loadUserAssignments(
+async function loadUserAssignmentsWithMfaRequirement(
   db: PlatformDb,
   userId: string,
   executor: DbExecutor = db,
-): Promise<RoleAssignment[]> {
+): Promise<{ assignments: RoleAssignment[]; requiresMfa: boolean }> {
   const rows = await executor
     .select({
       assignmentId: userRoles.id,
       roleId: roles.id,
       roleSlug: roles.slug,
+      requireMfa: roles.requireMfa,
       branchId: userRoles.branchId,
       branchName: branches.name,
       permission: rolePermissions.permission,
@@ -112,6 +121,7 @@ export async function loadUserAssignments(
     .leftJoin(rolePermissions, eq(rolePermissions.roleId, roles.id))
     .where(eq(userRoles.userId, userId));
 
+  let requiresMfa = false;
   const grouped = new Map<
     string,
     {
@@ -124,6 +134,9 @@ export async function loadUserAssignments(
   >();
 
   for (const row of rows) {
+    if (row.requireMfa) {
+      requiresMfa = true;
+    }
     let entry = grouped.get(row.assignmentId);
     if (!entry) {
       entry = {
@@ -140,7 +153,19 @@ export async function loadUserAssignments(
     }
   }
 
-  return [...grouped.values()];
+  return { assignments: [...grouped.values()], requiresMfa };
+}
+
+/**
+ * Loads all role assignments and permissions for a user in a single joined query (no N+1).
+ */
+export async function loadUserAssignments(
+  db: PlatformDb,
+  userId: string,
+  executor: DbExecutor = db,
+): Promise<RoleAssignment[]> {
+  const { assignments } = await loadUserAssignmentsWithMfaRequirement(db, userId, executor);
+  return assignments;
 }
 
 export type SessionResolverOptions = {
@@ -184,6 +209,7 @@ export function registerSessionResolver(
         sessionId: sessions.id,
         userId: sessions.userId,
         mfaStatus: sessions.mfaStatus,
+        mfaVerifiedAt: sessions.mfaVerifiedAt,
         expiresAt: sessions.expiresAt,
         lastSeenAt: sessions.lastSeenAt,
         revokedAt: sessions.revokedAt,
@@ -216,6 +242,20 @@ export function registerSessionResolver(
       return;
     }
 
+    let loadedAssignments: RoleAssignment[] | null = null;
+    if (row.mfaStatus === 'verified') {
+      const { assignments, requiresMfa } = await loadUserAssignmentsWithMfaRequirement(
+        db,
+        row.userId,
+      );
+      // Dual-defense MFA invariant: reject any 'verified' session that lacks mfa_verified_at
+      // when the user holds any role with require_mfa = true.
+      if (requiresMfa && row.mfaVerifiedAt === null) {
+        return;
+      }
+      loadedAssignments = assignments;
+    }
+
     // Slide idle timeout without extending absolute expires_at.
     const updated = await db
       .update(sessions)
@@ -234,16 +274,16 @@ export function registerSessionResolver(
       sessionId: row.sessionId,
       userId: row.userId,
       mfaStatus: row.mfaStatus,
+      mfaVerifiedAt: row.mfaVerifiedAt,
       reauthenticatedAt: row.reauthenticatedAt,
     };
 
-    if (row.mfaStatus === 'verified') {
-      const assignments = await loadUserAssignments(db, row.userId);
+    if (row.mfaStatus === 'verified' && loadedAssignments !== null) {
       request.principal = {
         userId: row.userId,
         email: row.email,
         sessionId: row.sessionId,
-        assignments,
+        assignments: loadedAssignments,
       };
     }
   });

@@ -6,7 +6,11 @@ import type { PlatformDb } from '../../platform/db/index.js';
 import { hrRoutesPlugin } from './routes.js';
 import { createStaffService } from './staff-service.js';
 
-export { createHrBranchStaffService, type HrBranchStaffService } from './service.js';
+export {
+  createHrBranchStaffService,
+  type HrBranchStaffService,
+  type StaffUserHomeBranch,
+} from './service.js';
 export {
   createStaffService,
   type CreateStaffServiceDeps,

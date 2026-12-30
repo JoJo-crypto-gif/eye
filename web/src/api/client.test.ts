@@ -12,6 +12,15 @@ import {
 } from './auth.js';
 import { createBranch, fetchBranchById, fetchBranches, updateBranch } from './branches.js';
 import {
+  assignUserRole,
+  createRole,
+  deleteRole,
+  fetchRoles,
+  fetchUserRoles,
+  revokeUserRole,
+  updateRole,
+} from './roles.js';
+import {
   createStaff,
   createStaffLogin,
   fetchStaffById,
@@ -480,6 +489,122 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
     expect(calls.at(-1)?.method).toBe('POST');
     expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/login/resend-invite`);
     expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
+  });
+
+  it('calls roles CRUD and user role assignment/revocation endpoints with CSRF headers on writes', async () => {
+    setCsrfToken('roles-csrf-token');
+    const roleId = '01950000-0000-7000-8000-000000000501';
+    const userId = '01950000-0000-7000-8000-000000000601';
+    const branchId = '01950000-0000-7000-8000-000000000701';
+    const assignmentId = '01950000-0000-7000-8000-000000000801';
+
+    const sampleRole = {
+      id: roleId,
+      slug: 'optometry_lead',
+      name: 'Optometry Lead',
+      description: 'Clinical lead',
+      isSystem: false,
+      requireMfa: false,
+      permissions: ['hr.staff.read' as const],
+      assignedUserCount: 0,
+      createdAt: '2026-12-30T09:00:00.000Z',
+      updatedAt: '2026-12-30T09:00:00.000Z',
+    };
+
+    const sampleAssignment = {
+      id: assignmentId,
+      userId,
+      roleId,
+      roleSlug: 'optometry_lead',
+      roleName: 'Optometry Lead',
+      requireMfa: true,
+      permissions: ['hr.staff.read' as const],
+      branchId,
+      branchCode: 'MAIN',
+      branchName: 'Main Clinic',
+      assignedBy: null,
+      createdAt: '2026-12-30T09:00:00.000Z',
+    };
+
+    const calls: Array<{ url: string; method: string; csrf?: string; body?: string }> = [];
+    const makeFetch = (payload: unknown): typeof fetch => async (input, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        csrf: headers[CSRF_HEADER_NAME],
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      return jsonResponse(payload);
+    };
+
+    const listRes = await fetchRoles(
+      { page: 1, pageSize: 20, search: 'Optometry' },
+      {
+        fetchImpl: makeFetch({
+          items: [sampleRole],
+          pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+        }),
+      },
+    );
+    expect(listRes.items[0]?.slug).toBe('optometry_lead');
+    expect(calls.at(-1)?.url).toBe('/api/v1/roles?page=1&pageSize=20&search=Optometry');
+    expect(calls.at(-1)?.csrf).toBeUndefined();
+
+    await createRole(
+      { slug: 'optometry_lead', name: 'Optometry Lead', permissions: ['hr.staff.read'] },
+      { fetchImpl: makeFetch(sampleRole) },
+    );
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe('/api/v1/roles');
+    expect(calls.at(-1)?.csrf).toBe('roles-csrf-token');
+
+    const updated = await updateRole(
+      roleId,
+      { requireMfa: true },
+      { fetchImpl: makeFetch({ ...sampleRole, requireMfa: true, terminatedSessions: 2 }) },
+    );
+    expect(updated.terminatedSessions).toBe(2);
+    expect(calls.at(-1)?.method).toBe('PATCH');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/roles/${roleId}`);
+    expect(calls.at(-1)?.csrf).toBe('roles-csrf-token');
+
+    await deleteRole(roleId, {
+      fetchImpl: makeFetch({ deleted: true, roleId }),
+    });
+    expect(calls.at(-1)?.method).toBe('DELETE');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/roles/${roleId}`);
+    expect(calls.at(-1)?.csrf).toBe('roles-csrf-token');
+
+    const userRolesRes = await fetchUserRoles(userId, {
+      fetchImpl: makeFetch({ userId, assignments: [sampleAssignment] }),
+    });
+    expect(userRolesRes.assignments[0]?.branchName).toBe('Main Clinic');
+    expect(calls.at(-1)?.csrf).toBeUndefined();
+
+    const assignRes = await assignUserRole(
+      userId,
+      { roleId, branchId },
+      { fetchImpl: makeFetch({ assignment: sampleAssignment, terminatedSessions: 1 }) },
+    );
+    expect(assignRes.terminatedSessions).toBe(1);
+    expect(calls.at(-1)?.method).toBe('POST');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/users/${userId}/roles`);
+    expect(calls.at(-1)?.csrf).toBe('roles-csrf-token');
+
+    const revokeRes = await revokeUserRole(userId, assignmentId, {
+      fetchImpl: makeFetch({
+        revoked: true,
+        assignmentId,
+        userId,
+        roleId,
+        branchId,
+      }),
+    });
+    expect(revokeRes.revoked).toBe(true);
+    expect(calls.at(-1)?.method).toBe('DELETE');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/users/${userId}/roles/${assignmentId}`);
+    expect(calls.at(-1)?.csrf).toBe('roles-csrf-token');
   });
 
   it('does not retry on CSRF failure, clears stale token, notifies session reload listeners, and shows plain message', async () => {
