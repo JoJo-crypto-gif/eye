@@ -152,4 +152,20 @@ describe('BranchesPage UI', () => {
     expect(html).toContain('Branches access required');
     expect(html).not.toContain('<table');
   });
+
+  it('never shows an empty-list message when loading branches fails', () => {
+    const html = renderToStaticMarkup(
+      createElement(BranchesPage, {
+        me: adminMe,
+        onNavigate: () => {},
+        initialError: 'Unable to reach the clinic server.',
+      }),
+    );
+
+    expect(html).toContain('Unable to reach the clinic server.');
+    expect(html).toContain('Could not load clinic branches.');
+    expect(html).toContain('>Retry<');
+    expect(html).not.toContain('No clinic branches found.');
+    expect(html).not.toContain('No branches match your filters.');
+  });
 });

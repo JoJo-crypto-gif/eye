@@ -247,6 +247,14 @@ describe('Phase 3 Step 5: mfa_verified_at, require_mfa enforcement, roles CRUD, 
     expect(userSessions[0]?.mfaStatus).toBe('verified');
     expect(userSessions[0]?.mfaVerifiedAt).toBeNull();
 
+    const meBeforeMfa = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      headers: { cookie },
+    });
+    expect(meBeforeMfa.statusCode).toBe(200);
+    expect(meBeforeMfa.json().mfa.sessionMfaVerified).toBe(false);
+
     // 2. Password-only reauthenticate -> mfa_verified_at STAYS NULL
     clockMs += 10_000;
     const reauthPwd = await app.inject({
@@ -311,6 +319,14 @@ describe('Phase 3 Step 5: mfa_verified_at, require_mfa enforcement, roles CRUD, 
 
     userSessions = await appDb.db.select().from(sessions).where(eq(sessions.userId, user!.id));
     expect(userSessions[0]?.mfaVerifiedAt?.getTime()).toBe(enrollTimestampMs);
+
+    const meAfterMfa = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      headers: { cookie },
+    });
+    expect(meAfterMfa.statusCode).toBe(200);
+    expect(meAfterMfa.json().mfa.sessionMfaVerified).toBe(true);
 
     // 5. Register passkey on verified session -> updates mfa_verified_at to passkey registration time
     clockMs += 30_000;

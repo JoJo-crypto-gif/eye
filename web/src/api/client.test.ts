@@ -39,6 +39,8 @@ import {
   isCsrfError,
   NETWORK_ERROR_MESSAGE,
   onCsrfFailure,
+  onUnauthorized,
+  SESSION_EXPIRED_MESSAGE,
   setCsrfToken,
 } from './client.js';
 
@@ -700,5 +702,96 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
         },
       }),
     ).rejects.toBe(abortErr);
+  });
+
+  it('notifies onUnauthorized and clears CSRF on session-expired 401 while ignoring wrong-credential 401s', async () => {
+    const events: ApiClientError[] = [];
+    const unsubscribe = onUnauthorized((err) => events.push(err));
+    try {
+      // 1. Protected API 401 clears CSRF token and fires onUnauthorized
+      setCsrfToken('active-csrf');
+      await expect(
+        fetchBranches(
+          {},
+          {
+            fetchImpl: async () =>
+              jsonResponse(
+                { error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+                401,
+              ),
+          },
+        ),
+      ).rejects.toMatchObject({ status: 401, code: 'UNAUTHORIZED' });
+      expect(getCsrfToken()).toBeNull();
+      expect(events).toHaveLength(1);
+      expect(SESSION_EXPIRED_MESSAGE).toContain('sign in again');
+
+      // 2. Wrong MFA code 401 MUST NOT fire onUnauthorized or clear pending CSRF
+      setCsrfToken('pending-csrf');
+      await expect(
+        verifyMfaChallenge(
+          { method: 'totp', code: '000000' },
+          {
+            fetchImpl: async () =>
+              jsonResponse(
+                { error: { code: 'UNAUTHORIZED', message: 'Invalid MFA code' } },
+                401,
+              ),
+          },
+        ),
+      ).rejects.toMatchObject({ status: 401 });
+      expect(getCsrfToken()).toBe('pending-csrf');
+      expect(events).toHaveLength(1);
+
+      // 3. Expired session during MFA verify ("Authentication required") DOES fire onUnauthorized
+      await expect(
+        verifyMfaChallenge(
+          { method: 'totp', code: '123456' },
+          {
+            fetchImpl: async () =>
+              jsonResponse(
+                { error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+                401,
+              ),
+          },
+        ),
+      ).rejects.toMatchObject({ status: 401 });
+      expect(getCsrfToken()).toBeNull();
+      expect(events).toHaveLength(2);
+
+      // 4. fetchAuthMe, loginWithPassword, and logout suppress onUnauthorized
+      await expect(
+        loginWithPassword(
+          { email: 'a@b.com', password: 'wrong' },
+          {
+            fetchImpl: async () =>
+              jsonResponse(
+                { error: { code: 'UNAUTHORIZED', message: 'Invalid email or password' } },
+                401,
+              ),
+          },
+        ),
+      ).rejects.toMatchObject({ status: 401 });
+      const me = await fetchAuthMe({
+        fetchImpl: async () =>
+          jsonResponse(
+            { error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+            401,
+          ),
+      });
+      expect(me).toBeNull();
+      await expect(
+        logout({
+          fetchImpl: async () =>
+            jsonResponse(
+              { error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+              401,
+            ),
+        }),
+      ).rejects.toMatchObject({ status: 401 });
+      expect(events).toHaveLength(2);
+    } finally {
+      unsubscribe();
+    }
   });
 });

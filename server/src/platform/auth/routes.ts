@@ -347,6 +347,7 @@ export const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (ap
           totpEnabled: mfaSummary.totpEnabled,
           passkeyCount: mfaSummary.passkeyCount,
           mfaRequiredByRole: mfaSummary.mfaRequiredByRole,
+          sessionMfaVerified: authSession.mfaVerifiedAt !== null,
         },
         reauthenticatedUntil,
         csrfToken: generateCsrfToken(authSession.sessionId, config.CSRF_SECRET),

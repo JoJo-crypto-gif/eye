@@ -237,6 +237,23 @@ describe('Staff directory and detail UI', () => {
     expect(html).not.toContain('<table');
   });
 
+  it('never shows an empty-list message when loading staff fails', () => {
+    const html = renderToStaticMarkup(
+      createElement(StaffPage, {
+        me: hrBranchAMe,
+        onNavigate: () => {},
+        initialBranches: sampleBranches,
+        initialError: 'Unable to reach the clinic server.',
+      }),
+    );
+
+    expect(html).toContain('Unable to reach the clinic server.');
+    expect(html).toContain('Could not load staff records.');
+    expect(html).toContain('>Retry<');
+    expect(html).not.toContain('No staff records yet.');
+    expect(html).not.toContain('No staff records match your filters.');
+  });
+
   it('renders StaffDetailPage with profile/login details and Edit only for active records when caller holds hr.staff.write', () => {
     const hrActiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {

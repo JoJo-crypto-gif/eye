@@ -29,6 +29,8 @@ export type StaffPageProps = {
   initialData?: StaffListResponse;
   /** Optional initial branch options (used by render tests). */
   initialBranches?: readonly StaffBranchOption[];
+  /** Optional initial load error (used by render tests). */
+  initialError?: string | null;
 };
 
 const PAGE_SIZE = 20;
@@ -68,7 +70,13 @@ function buildFallbackBranchesFromMe(me: AuthMeResponse): StaffBranchOption[] {
   return [...byId.values()];
 }
 
-export function StaffPage({ me, onNavigate, initialData, initialBranches }: StaffPageProps) {
+export function StaffPage({
+  me,
+  onNavigate,
+  initialData,
+  initialBranches,
+  initialError = null,
+}: StaffPageProps) {
   const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
   const canWriteAnyStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_WRITE);
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
@@ -77,8 +85,10 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
   const [branches, setBranches] = useState<StaffBranchOption[]>(() =>
     initialBranches ? [...initialBranches] : buildFallbackBranchesFromMe(me),
   );
-  const [loading, setLoading] = useState(initialData === undefined && canReadStaff);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(
+    initialData === undefined && initialError === null && canReadStaff,
+  );
+  const [error, setError] = useState<string | null>(initialError);
   const [banner, setBanner] = useState<{ kind: 'success' | 'warn'; text: string } | null>(null);
 
   const [page, setPage] = useState(initialData?.pagination.page ?? 1);
@@ -418,6 +428,21 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
               <span className="t-skel-bar" style={{ width: '42%' }} />
               <span className="t-skel-bar" style={{ width: '58%', height: '0.75rem' }} />
             </div>
+          </div>
+        ) : error && items.length === 0 ? (
+          <div className="empty-state">
+            <p className="empty-state-title">Could not load staff records.</p>
+            <p className="empty-state-desc">
+              Review the error above and try loading the staff directory again.
+            </p>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm t-press t-focus-ring"
+              onClick={() => void loadStaff()}
+              disabled={loading}
+            >
+              Retry
+            </button>
           </div>
         ) : items.length === 0 ? (
           <div className="empty-state">

@@ -1,5 +1,6 @@
 import {
   ADMIN_ROLE_SLUG,
+  type AuthMeResponse,
   type KnownPermission,
   type PermissionCatalogItem,
   type RoleSummary,
@@ -15,11 +16,35 @@ import { formatAuthError } from '../auth/errors.js';
 
 export type RoleFormDialogProps = {
   open: boolean;
+  me: AuthMeResponse;
   role: RoleSummary | null;
   permissionCatalog: readonly PermissionCatalogItem[];
   onSaved: (saved: RoleSummary, terminatedSessions: number) => void;
   onCancel: () => void;
+  /** Optional initial require_mfa override (used by render tests). */
+  initialRequireMfa?: boolean;
+  /** Optional initial self-sign-out confirmation step state (used by render tests). */
+  initialConfirmSelfSignOut?: boolean;
 };
+
+/**
+ * Determines whether turning on `require_mfa` on `role` will immediately terminate
+ * the currently signed-in Admin's own session (`mfa_verified_at IS NULL`).
+ */
+export function willTurningOnRequireMfaSignOutCurrentUser(
+  me: AuthMeResponse,
+  role: RoleSummary | null,
+  nextRequireMfa: boolean,
+): boolean {
+  if (!role || role.requireMfa || !nextRequireMfa) {
+    return false;
+  }
+  const holdsRole = me.assignments.some((assignment) => assignment.roleId === role.id);
+  if (!holdsRole) {
+    return false;
+  }
+  return me.mfa.sessionMfaVerified !== true;
+}
 
 const MODULE_LABELS: Record<PermissionCatalogItem['module'], string> = {
   platform: 'Branches & platform',
@@ -43,10 +68,13 @@ const MODULE_ORDER: readonly PermissionCatalogItem['module'][] = [
  */
 export function RoleFormDialog({
   open,
+  me,
   role,
   permissionCatalog,
   onSaved,
   onCancel,
+  initialRequireMfa,
+  initialConfirmSelfSignOut = false,
 }: RoleFormDialogProps) {
   const isEdit = role !== null;
   const isAdminRole = role?.slug === ADMIN_ROLE_SLUG;
@@ -59,26 +87,37 @@ export function RoleFormDialog({
   const mfaLabelId = useId();
   const mfaHintId = useId();
 
-  const [slug, setSlug] = useState('');
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [requireMfa, setRequireMfa] = useState(false);
+  const [slug, setSlug] = useState(role?.slug ?? '');
+  const [name, setName] = useState(role?.name ?? '');
+  const [description, setDescription] = useState(role?.description ?? '');
+  const [requireMfa, setRequireMfa] = useState(initialRequireMfa ?? role?.requireMfa ?? false);
+  const [confirmSelfSignOut, setConfirmSelfSignOut] = useState(initialConfirmSelfSignOut);
   const [selectedPermissions, setSelectedPermissions] = useState<Set<KnownPermission>>(
-    () => new Set(),
+    () => new Set(role?.permissions ?? []),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const willSignOutSelf = willTurningOnRequireMfaSignOutCurrentUser(me, role, requireMfa);
+  const hasEnrolledMfa = me.mfa.totpEnabled || me.mfa.passkeyCount > 0;
 
   useEffect(() => {
     if (!open) return;
     setSlug(role?.slug ?? '');
     setName(role?.name ?? '');
     setDescription(role?.description ?? '');
-    setRequireMfa(role?.requireMfa ?? false);
+    setRequireMfa(initialRequireMfa ?? role?.requireMfa ?? false);
+    setConfirmSelfSignOut(initialConfirmSelfSignOut);
     setSelectedPermissions(new Set(role?.permissions ?? []));
     setError(null);
     setBusy(false);
-  }, [open, role]);
+  }, [open, role, initialRequireMfa, initialConfirmSelfSignOut]);
+
+  useEffect(() => {
+    if (!willSignOutSelf && confirmSelfSignOut) {
+      setConfirmSelfSignOut(false);
+    }
+  }, [willSignOutSelf, confirmSelfSignOut]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -152,6 +191,11 @@ export function RoleFormDialog({
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+
+    if (willSignOutSelf && !confirmSelfSignOut) {
+      setConfirmSelfSignOut(true);
+      return;
+    }
 
     if (isAdminRole && role) {
       setBusy(true);
@@ -311,12 +355,23 @@ export function RoleFormDialog({
             </div>
             <ToggleSwitch
               checked={requireMfa}
-              onChange={setRequireMfa}
+              onChange={(next) => {
+                setRequireMfa(next);
+                setConfirmSelfSignOut(false);
+              }}
               ariaLabelledBy={mfaLabelId}
               ariaDescribedBy={mfaHintId}
               disabled={busy}
             />
           </div>
+
+          {willSignOutSelf ? (
+            <AlertBanner kind="warn">
+              {hasEnrolledMfa
+                ? 'Warning: Saving this change will sign you out immediately because you hold this role and this session has not verified MFA. You will need to sign in again with your second factor.'
+                : 'Warning: Saving this change will sign you out immediately because you hold this role and have not set up MFA yet. You will be prompted to enrol an authenticator app or passkey on your next sign-in.'}
+            </AlertBanner>
+          ) : null}
 
           <div className="perm-picker-section">
             <div className="perm-picker-header">
@@ -357,17 +412,28 @@ export function RoleFormDialog({
           </div>
 
           <div className="app-dialog-actions">
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm t-press t-focus-ring"
-              onClick={onCancel}
-              disabled={busy}
-            >
-              Cancel
-            </button>
+            {confirmSelfSignOut ? (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm t-press t-focus-ring"
+                onClick={() => setConfirmSelfSignOut(false)}
+                disabled={busy}
+              >
+                Go back
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm t-press t-focus-ring"
+                onClick={onCancel}
+                disabled={busy}
+              >
+                Cancel
+              </button>
+            )}
             <button
               type="submit"
-              className="btn btn--primary btn--sm t-press t-focus-ring"
+              className={`btn ${confirmSelfSignOut ? 'btn--danger' : 'btn--primary'} btn--sm t-press t-focus-ring`}
               disabled={busy}
               aria-busy={busy || undefined}
             >
@@ -376,6 +442,8 @@ export function RoleFormDialog({
                   <Spinner size={15} decorative />
                   <span>Saving…</span>
                 </>
+              ) : confirmSelfSignOut ? (
+                'Save and sign me out'
               ) : isEdit ? (
                 'Save changes'
               ) : (
