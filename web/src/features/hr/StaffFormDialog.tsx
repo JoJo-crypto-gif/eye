@@ -2,6 +2,7 @@ import {
   PLATFORM_PERMISSIONS,
   type AuthMeResponse,
   type BranchSummary,
+  type CreateStaffResponse,
   type StaffSummary,
 } from '@eye-clinic/shared';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -21,7 +22,7 @@ export type StaffFormDialogProps = {
   me: AuthMeResponse;
   staff: StaffSummary | null;
   writableBranches: readonly StaffBranchOption[];
-  onSaved: (staff: StaffSummary) => void;
+  onSaved: (staff: CreateStaffResponse) => void;
   onCancel: () => void;
 };
 

@@ -448,6 +448,8 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
     const inviteResponse = {
       staff: invitedStaff,
       inviteExpiresAt: '2027-01-02T10:00:00.000Z',
+      inviteEmailSent: true,
+      warning: null,
       message: 'Login created and 72-hour invite email sent.',
     };
 
@@ -457,13 +459,24 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
       { fetchImpl: makeFetch(inviteResponse) },
     );
     expect(createdLogin.staff.loginStatus.state).toBe('invited');
+    expect(createdLogin.inviteEmailSent).toBe(true);
+    expect(createdLogin.warning).toBeNull();
     expect(calls.at(-1)?.method).toBe('POST');
     expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/login`);
     expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
     expect(JSON.parse(calls.at(-1)?.body ?? '{}')).toEqual({ email: 'ada@clinic.example' });
 
-    const resent = await resendStaffInvite(staffId, { fetchImpl: makeFetch(inviteResponse) });
+    const failedResendResponse = {
+      staff: invitedStaff,
+      inviteExpiresAt: '2027-01-02T10:00:00.000Z',
+      inviteEmailSent: false,
+      warning: 'Invite email was not sent — use Resend invite to try again.',
+      message: 'Invite email was not sent — use Resend invite to try again.',
+    };
+    const resent = await resendStaffInvite(staffId, { fetchImpl: makeFetch(failedResendResponse) });
     expect(resent.inviteExpiresAt).toBe('2027-01-02T10:00:00.000Z');
+    expect(resent.inviteEmailSent).toBe(false);
+    expect(resent.warning).toContain('Resend');
     expect(calls.at(-1)?.method).toBe('POST');
     expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/login/resend-invite`);
     expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');

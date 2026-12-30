@@ -24,6 +24,8 @@ export type StaffDetailPageProps = {
   initialStaff?: StaffSummary;
   /** Optional initial writable branches (used by render tests). */
   initialBranches?: readonly StaffBranchOption[];
+  /** Optional initial banner notice (used by render tests). */
+  initialBanner?: { kind: 'success' | 'warn'; text: string } | null;
 };
 
 function formatDateTime(iso: string | null): string {
@@ -39,6 +41,7 @@ export function StaffDetailPage({
   onNavigate,
   initialStaff,
   initialBranches,
+  initialBanner = null,
 }: StaffDetailPageProps) {
   const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
@@ -50,7 +53,9 @@ export function StaffDetailPage({
   );
   const [loading, setLoading] = useState(initialStaff === undefined && canReadStaff);
   const [error, setError] = useState<string | null>(null);
-  const [banner, setBanner] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ kind: 'success' | 'warn'; text: string } | null>(
+    initialBanner,
+  );
   const [editOpen, setEditOpen] = useState(false);
   const [inviteEmailInput, setInviteEmailInput] = useState('');
   const [inviteBusy, setInviteBusy] = useState(false);
@@ -166,9 +171,17 @@ export function StaffDetailPage({
       );
       setRecord(res.staff);
       setInviteEmailInput('');
-      setBanner(
-        `${res.message} Setup link sent to ${res.staff.loginStatus.loginEmail ?? emailToUse} (valid until ${formatDateTime(res.inviteExpiresAt)}).`,
-      );
+      if (res.inviteEmailSent) {
+        setBanner({
+          kind: 'success',
+          text: `${res.message} Setup link sent to ${res.staff.loginStatus.loginEmail ?? emailToUse} (valid until ${formatDateTime(res.inviteExpiresAt)}).`,
+        });
+      } else {
+        setBanner({
+          kind: 'warn',
+          text: res.warning ?? res.message,
+        });
+      }
     } catch (err: unknown) {
       setError(formatAuthError(err, 'Could not create login and send invite.'));
     } finally {
@@ -184,9 +197,17 @@ export function StaffDetailPage({
     try {
       const res = await resendStaffInvite(record.id);
       setRecord(res.staff);
-      setBanner(
-        `${res.message} Sent to ${res.staff.loginStatus.loginEmail ?? 'staff email'} (valid until ${formatDateTime(res.inviteExpiresAt)}).`,
-      );
+      if (res.inviteEmailSent) {
+        setBanner({
+          kind: 'success',
+          text: `${res.message} Sent to ${res.staff.loginStatus.loginEmail ?? 'staff email'} (valid until ${formatDateTime(res.inviteExpiresAt)}).`,
+        });
+      } else {
+        setBanner({
+          kind: 'warn',
+          text: res.warning ?? res.message,
+        });
+      }
     } catch (err: unknown) {
       setError(formatAuthError(err, 'Could not resend invite email.'));
     } finally {
@@ -207,8 +228,8 @@ export function StaffDetailPage({
       </div>
 
       {banner ? (
-        <AlertBanner kind="success" onDismiss={() => setBanner(null)}>
-          {banner}
+        <AlertBanner kind={banner.kind} onDismiss={() => setBanner(null)}>
+          {banner.text}
         </AlertBanner>
       ) : null}
 
@@ -413,11 +434,12 @@ export function StaffDetailPage({
                   record.loginStatus.state === 'invited' && saved.email !== record.email;
                 setEditOpen(false);
                 setRecord(saved);
-                setBanner(
-                  invitedEmailChanged
-                    ? `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. The previous invite link was voided — click Resend invite to email a fresh link.`
+                setBanner({
+                  kind: 'success',
+                  text: invitedEmailChanged
+                    ? `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — click Resend invite to email a fresh link.`
                     : `Updated staff record for ${saved.firstName} ${saved.lastName}.`,
-                );
+                });
               }}
               onCancel={() => setEditOpen(false)}
             />

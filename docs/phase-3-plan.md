@@ -171,8 +171,9 @@ All core tables already exist with UUIDv7 keys, indexes, and `eye_clinic_app` gr
 ### Step 7: Read-Only, Paginated Audit Log
 - **API (`server/src/platform/audit/routes.ts`):**
   - `GET /api/v1/audit-logs` (`audit.logs.read`, paginated max 100, filters: `branchId`, `globalOnly`, `action`, `outcome`, `targetType`, `actorUserId`, `from`, `to`). Non-Admin gets `403` for unauthorized `branchId` or `globalOnly=true`, and default results strictly exclude `branch_id IS NULL` (even for non-Admin with all-branches `audit.logs.read`). Single joined query (no N+1).
+  - **Branch transfer visibility:** A staff branch transfer must appear in **both** the source branch's and the destination branch's audit logs (matching `audit_logs.branch_id` as well as transfer source/destination branch references in `metadata` — `fromBranchId` / `toBranchId` — while staying hidden from unrelated third branches).
 - **Frontend:** `web/src/features/audit/` read-only table, filters, metadata viewer, pagination.
-- **Tests:** Wrong role (`branch_manager`, `staff`) refused `403`; branch isolation; global entries strictly Admin-only; pagination & filter tests.
+- **Tests:** Wrong role (`branch_manager`, `staff`) refused `403`; branch isolation; branch transfers visible in both source and destination branch audit logs (and not in an unrelated third branch); global entries strictly Admin-only; pagination & filter tests.
 
 ### Step 8: Phase 3 Verification Pass
 - Security & architecture review across every Phase 3 endpoint (deny-by-default, DB-derived branch checks, CSRF, Zod schemas, pagination, no N+1, append-only audits, module boundaries).

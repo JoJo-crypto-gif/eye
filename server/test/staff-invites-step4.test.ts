@@ -7,7 +7,12 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { staff } from '../src/modules/hr/schema.js';
-import { CSRF_HEADER_NAME, hashPassword, INVITE_TOKEN_TTL_MS } from '../src/platform/auth/index.js';
+import {
+  CSRF_HEADER_NAME,
+  hashPassword,
+  INVITE_TOKEN_TTL_MS,
+  issueAuthToken,
+} from '../src/platform/auth/index.js';
 import { parseConfig } from '../src/platform/config/index.js';
 import {
   assertTestDatabaseUrl,
@@ -27,6 +32,7 @@ import * as platformSchema from '../src/platform/db/schema/index.js';
 import {
   createDevCaptureEmailService,
   type DevCaptureEmailService,
+  type EmailService,
 } from '../src/platform/email/index.js';
 
 const TEST_APP_DATABASE_URL = assertTestDatabaseUrl(
@@ -99,7 +105,7 @@ describe('Phase 3 Step 4: optional staff logins, 72h emailed invites, resend, an
   let passwordHash: string;
   let clockMs: number;
 
-  async function setupApp(): Promise<FastifyInstance> {
+  async function setupApp(customEmailService?: EmailService): Promise<FastifyInstance> {
     const config = makeConfig();
     emailService = createDevCaptureEmailService({
       nodeEnv: 'test',
@@ -109,7 +115,7 @@ describe('Phase 3 Step 4: optional staff logins, 72h emailed invites, resend, an
       config,
       checkDatabaseHealth: async () => true,
       db: appDb.db,
-      emailService,
+      emailService: customEmailService ?? emailService,
       now: () => new Date(clockMs),
     });
     appToClose = app;
@@ -782,7 +788,22 @@ describe('Phase 3 Step 4: optional staff logins, 72h emailed invites, resend, an
     });
     expect(collisionEdit.statusCode).toBe(409);
 
-    // 5. Pre-password: HR WITH auth.users.write fixes email -> updates BOTH staff.email & users.email, voids old invite
+    // 5. Pre-password: seed extra pending password_reset & email_change tokens alongside the
+    //    existing set_password invite, then fix email -> ALL THREE token types must be voided!
+    const resetIssued = await issueAuthToken(appDb.db, {
+      userId: staffRecord.userId,
+      purpose: 'password_reset',
+      ttlMs: 60 * 60 * 1000,
+      now: new Date(clockMs),
+    });
+    const emailChangeIssued = await issueAuthToken(appDb.db, {
+      userId: staffRecord.userId,
+      purpose: 'email_change',
+      pendingEmail: 'old-pending@clinic.example',
+      ttlMs: 60 * 60 * 1000,
+      now: new Date(clockMs),
+    });
+
     const syncedEdit = await app.inject({
       method: 'PATCH',
       url: `/api/v1/staff/${staffRecord.id}`,
@@ -797,16 +818,34 @@ describe('Phase 3 Step 4: optional staff logins, 72h emailed invites, resend, an
       loginEmail: 'tessa.cole@clinic.example',
     });
 
-    // Old invite token was voided
-    const voidedOldAttempt = await app.inject({
-      method: 'POST',
-      url: '/api/v1/auth/password-reset/confirm',
-      headers: { origin: TEST_ORIGIN },
-      payload: { token: initialToken, newPassword: 'Should-Not-Work-2026!' },
-    });
-    expect(voidedOldAttempt.statusCode).toBe(400);
+    // All three pending token types (set_password, password_reset, email_change) are voided
+    const remainingTokens = await appDb.db
+      .select()
+      .from(authTokens)
+      .where(eq(authTokens.userId, staffRecord.userId));
+    expect(remainingTokens).toHaveLength(3);
+    expect(remainingTokens.every((t) => t.usedAt !== null)).toBe(true);
 
-    // Audit recorded the invited email update
+    // Old set_password, password_reset, and email_change tokens are all rejected (400)
+    for (const token of [initialToken, resetIssued.rawToken]) {
+      const attempt = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/password-reset/confirm',
+        headers: { origin: TEST_ORIGIN },
+        payload: { token, newPassword: 'Should-Not-Work-2026!' },
+      });
+      expect(attempt.statusCode).toBe(400);
+    }
+
+    const oldEmailChangeAttempt = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/email/change/confirm',
+      headers: { origin: TEST_ORIGIN },
+      payload: { token: emailChangeIssued.rawToken },
+    });
+    expect(oldEmailChangeAttempt.statusCode).toBe(400);
+
+    // Audit recorded the invited email update with all 3 voided tokens
     const [syncAudit] = await appDb.db
       .select()
       .from(auditLogs)
@@ -821,7 +860,8 @@ describe('Phase 3 Step 4: optional staff logins, 72h emailed invites, resend, an
     expect(syncAudit?.metadata).toMatchObject({
       previousEmail: 'typo.tessa@clinic.example',
       newEmail: 'tessa.cole@clinic.example',
-      voidedInviteCount: 1,
+      voidedInviteCount: 3,
+      voidedPurposes: ['set_password', 'password_reset', 'email_change'],
     });
 
     // 6. Resend goes to the UPDATED email; staff sets password -> active
@@ -872,5 +912,324 @@ describe('Phase 3 Step 4: optional staff logins, 72h emailed invites, resend, an
     expect(postPasswordClear.statusCode).toBe(200);
     expect(postPasswordClear.json().email).toBeNull();
     expect(postPasswordClear.json().loginStatus.loginEmail).toBe('tessa.cole@clinic.example');
+  });
+
+  it('requires a global Admin to change an unactivated user email when the user holds any role the caller cannot revoke', async () => {
+    const app = await setupApp();
+
+    const [branchA] = await appDb.db
+      .insert(branches)
+      .values({ code: 'MAIN', name: 'Main Clinic', isActive: true })
+      .returning();
+    const [branchB] = await appDb.db
+      .insert(branches)
+      .values({ code: 'NORTH', name: 'North Clinic', isActive: true })
+      .returning();
+
+    const allRoles = await appDb.db.select().from(roles);
+    const roleBySlug = new Map(allRoles.map((r) => [r.slug, r]));
+
+    // Custom role at Branch A holding a permission HR does NOT hold (platform.branches.manage)
+    const [branchOpsRole] = await appDb.db
+      .insert(roles)
+      .values({
+        slug: 'branch_ops',
+        name: 'Branch Ops',
+        isSystem: false,
+        requireMfa: false,
+      })
+      .returning();
+    await appDb.db.insert(rolePermissions).values({
+      roleId: branchOpsRole!.id,
+      permission: PLATFORM_PERMISSIONS.BRANCHES_MANAGE,
+    });
+
+    const hrA = await createAndSignIn(app, 'hr-a@clinic.example', [
+      { roleSlug: 'hr', branchId: branchA!.id },
+    ]);
+    const admin = await createAndSignIn(app, 'admin@clinic.example', [
+      { roleSlug: 'admin', branchId: null },
+    ]);
+
+    const createInvitedStaffWithRole = async (
+      code: string,
+      email: string,
+      roleId: string,
+      roleBranchId: string | null,
+    ) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/staff',
+        headers: admin.writeHeaders,
+        payload: {
+          branchId: branchA!.id,
+          employeeCode: code,
+          firstName: 'Target',
+          lastName: code,
+          email,
+          jobTitle: 'Specialist',
+          createLogin: true,
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      const created = res.json();
+      await appDb.db.insert(userRoles).values({
+        userId: created.userId,
+        roleId,
+        branchId: roleBranchId,
+      });
+      return created as { id: string; userId: string };
+    };
+
+    // Unrevocable cases for Branch A HR Manager:
+    // 1. Target holds `hr` at Branch A (contains auth.roles.manage)
+    const targetHr = await createInvitedStaffWithRole(
+      'R-HR',
+      'target-hr@clinic.example',
+      roleBySlug.get('hr')!.id,
+      branchA!.id,
+    );
+    // 2. Target holds global `admin`
+    const targetAdmin = await createInvitedStaffWithRole(
+      'R-ADM',
+      'target-admin@clinic.example',
+      roleBySlug.get('admin')!.id,
+      null,
+    );
+    // 3. Target holds `branch_manager` at Branch B (another branch)
+    const targetOtherBranch = await createInvitedStaffWithRole(
+      'R-BRB',
+      'target-brb@clinic.example',
+      roleBySlug.get('branch_manager')!.id,
+      branchB!.id,
+    );
+    // 4. Target holds `staff` at all branches (branchId = null)
+    const targetAllBranches = await createInvitedStaffWithRole(
+      'R-ALL',
+      'target-all@clinic.example',
+      roleBySlug.get('staff')!.id,
+      null,
+    );
+    // 5. Target holds custom role with permission HR doesn't hold (platform.branches.manage)
+    const targetHigherPerm = await createInvitedStaffWithRole(
+      'R-OPS',
+      'target-ops@clinic.example',
+      branchOpsRole!.id,
+      branchA!.id,
+    );
+
+    for (const [idx, target] of [
+      targetHr,
+      targetAdmin,
+      targetOtherBranch,
+      targetAllBranches,
+      targetHigherPerm,
+    ].entries()) {
+      const refused = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/staff/${target.id}`,
+        headers: hrA.writeHeaders,
+        payload: { email: `hijack-${idx}@clinic.example` },
+      });
+      expect(refused.statusCode).toBe(403);
+      expect(refused.json().error.message).toMatch(/global Admin/i);
+    }
+
+    // Global Admin CAN update email for an unactivated user holding privileged/unrevocable roles
+    const adminEdit = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/staff/${targetHr.id}`,
+      headers: admin.writeHeaders,
+      payload: { email: 'admin-updated-hr@clinic.example' },
+    });
+    expect(adminEdit.statusCode).toBe(200);
+    expect(adminEdit.json().loginStatus.loginEmail).toBe('admin-updated-hr@clinic.example');
+
+    // Positive check: Branch A HR Manager CAN still update email when target holds ONLY roles
+    // HR can revoke (e.g. branch_manager at Branch A)
+    const targetRevocable = await createInvitedStaffWithRole(
+      'R-BM',
+      'target-bm@clinic.example',
+      roleBySlug.get('branch_manager')!.id,
+      branchA!.id,
+    );
+    const hrAllowed = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/staff/${targetRevocable.id}`,
+      headers: hrA.writeHeaders,
+      payload: { email: 'fixed-bm@clinic.example' },
+    });
+    expect(hrAllowed.statusCode).toBe(200);
+    expect(hrAllowed.json().loginStatus.loginEmail).toBe('fixed-bm@clinic.example');
+  });
+
+  it('keeps the record, returns success with an invite-not-sent warning, and audits failure when invite or resend email sending fails', async () => {
+    let shouldFailEmail = true;
+    const deliveredMessages: Array<{ to: string; text: string }> = [];
+
+    const flakyEmailService: EmailService = {
+      async send(message) {
+        if (shouldFailEmail) {
+          // Include a fake token query param in the error to verify audit redaction too.
+          throw new Error('SMTP 554 relay failed for /set-password?token=raw-secret-leak-check');
+        }
+        deliveredMessages.push({ to: message.to, text: message.text });
+      },
+    };
+
+    const app = await setupApp(flakyEmailService);
+
+    const [branchA] = await appDb.db
+      .insert(branches)
+      .values({ code: 'MAIN', name: 'Main Clinic', isActive: true })
+      .returning();
+
+    const hrA = await createAndSignIn(app, 'hr-a@clinic.example', [
+      { roleSlug: 'hr', branchId: branchA!.id },
+    ]);
+
+    // 1. POST /api/v1/staff with createLogin=true when email fails -> 201, record kept, warning returned, audited
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/staff',
+      headers: hrA.writeHeaders,
+      payload: {
+        branchId: branchA!.id,
+        employeeCode: 'FAIL-01',
+        firstName: 'Faye',
+        lastName: 'Fallback',
+        email: 'faye@clinic.example',
+        jobTitle: 'Optometrist',
+        createLogin: true,
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const created = createRes.json();
+    expect(created.userId).toEqual(expect.any(String));
+    expect(created.loginStatus).toEqual({
+      state: 'invited',
+      userId: created.userId,
+      loginEmail: 'faye@clinic.example',
+    });
+    expect(created.inviteEmailSent).toBe(false);
+    expect(created.warning).toMatch(/not sent/i);
+    expect(created.warning).toMatch(/Resend/i);
+
+    // Staff & user rows both persist in DB
+    const [persistedStaff] = await appDb.db.select().from(staff).where(eq(staff.id, created.id));
+    expect(persistedStaff?.userId).toBe(created.userId);
+
+    const [createFailAudit] = await appDb.db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.action, 'auth.user.invite_email_failed'),
+          eq(auditLogs.targetId, created.userId),
+        ),
+      )
+      .limit(1);
+    expect(createFailAudit).toBeDefined();
+    expect(createFailAudit?.outcome).toBe('failure');
+    expect(createFailAudit?.branchId).toBe(branchA!.id);
+    expect(createFailAudit?.metadata).toMatchObject({
+      staffId: created.id,
+      email: 'faye@clinic.example',
+      isResend: false,
+    });
+    expect(JSON.stringify(createFailAudit?.metadata)).not.toContain('raw-secret-leak-check');
+
+    // 2. POST /api/v1/staff/:staffId/login when email fails -> 201, login kept, warning returned, audited
+    const [existingStaff] = await appDb.db
+      .insert(staff)
+      .values({
+        branchId: branchA!.id,
+        employeeCode: 'FAIL-02',
+        firstName: 'Owen',
+        lastName: 'Outage',
+        email: 'owen@clinic.example',
+        jobTitle: 'Optician',
+        isActive: true,
+      })
+      .returning();
+
+    const addLoginRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/${existingStaff!.id}/login`,
+      headers: hrA.writeHeaders,
+      payload: {},
+    });
+    expect(addLoginRes.statusCode).toBe(201);
+    expect(addLoginRes.json()).toMatchObject({
+      inviteEmailSent: false,
+      warning: expect.stringMatching(/Resend/i),
+      staff: {
+        id: existingStaff!.id,
+        loginStatus: { state: 'invited', loginEmail: 'owen@clinic.example' },
+      },
+    });
+    const owenUserId = addLoginRes.json().staff.userId as string;
+
+    const [loginFailAudit] = await appDb.db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.action, 'auth.user.invite_email_failed'),
+          eq(auditLogs.targetId, owenUserId),
+        ),
+      )
+      .limit(1);
+    expect(loginFailAudit?.outcome).toBe('failure');
+    expect(loginFailAudit?.metadata).toMatchObject({ isResend: false });
+
+    // 3. POST /api/v1/staff/:staffId/login/resend-invite when email STILL fails -> 200, warning returned, audited
+    const resendFailRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/${existingStaff!.id}/login/resend-invite`,
+      headers: hrA.writeHeaders,
+    });
+    expect(resendFailRes.statusCode).toBe(200);
+    expect(resendFailRes.json()).toMatchObject({
+      inviteEmailSent: false,
+      warning: expect.stringMatching(/Resend/i),
+    });
+
+    const [resendFailAudit] = await appDb.db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.action, 'auth.user.invite_email_failed'),
+          eq(auditLogs.targetId, owenUserId),
+        ),
+      )
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(1);
+    expect(resendFailAudit?.outcome).toBe('failure');
+    expect(resendFailAudit?.metadata).toMatchObject({ isResend: true });
+
+    // 4. Once SMTP recovers, Resend succeeds (inviteEmailSent: true, warning: null) and link works!
+    shouldFailEmail = false;
+    const resendOkRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/${existingStaff!.id}/login/resend-invite`,
+      headers: hrA.writeHeaders,
+    });
+    expect(resendOkRes.statusCode).toBe(200);
+    expect(resendOkRes.json()).toMatchObject({
+      inviteEmailSent: true,
+      warning: null,
+    });
+    expect(deliveredMessages).toHaveLength(1);
+    const recoveredToken = extractInviteTokenFromText(deliveredMessages[0]!.text);
+
+    const setPwdRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/password-reset/confirm',
+      headers: { origin: TEST_ORIGIN },
+      payload: { token: recoveredToken, newPassword: 'Recovered-Staff-Password-2026!' },
+    });
+    expect(setPwdRes.statusCode).toBe(200);
   });
 });

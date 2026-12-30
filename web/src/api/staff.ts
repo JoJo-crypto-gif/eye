@@ -1,9 +1,11 @@
 import {
+  createStaffResponseSchema,
   staffListResponseSchema,
   staffLoginInviteResponseSchema,
   staffSchema,
   type CreateStaffLoginRequest,
   type CreateStaffRequest,
+  type CreateStaffResponse,
   type StaffListQuery,
   type StaffListResponse,
   type StaffLoginInviteResponse,
@@ -62,11 +64,11 @@ export function fetchStaffById(
 export function createStaff(
   input: CreateStaffRequest,
   options?: RequestOpts,
-): Promise<StaffSummary> {
+): Promise<CreateStaffResponse> {
   return apiRequest('/staff', {
     method: 'POST',
     body: input,
-    schema: staffSchema,
+    schema: createStaffResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
   });

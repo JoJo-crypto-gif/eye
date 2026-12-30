@@ -2,6 +2,7 @@ import {
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
   type AuthMeResponse,
+  type CreateStaffResponse,
   type StaffListResponse,
   type StaffLoginState,
   type StaffSummary,
@@ -78,7 +79,7 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
   );
   const [loading, setLoading] = useState(initialData === undefined && canReadStaff);
   const [error, setError] = useState<string | null>(null);
-  const [banner, setBanner] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ kind: 'success' | 'warn'; text: string } | null>(null);
 
   const [page, setPage] = useState(initialData?.pagination.page ?? 1);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -195,17 +196,31 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
     setDialogOpen(true);
   }
 
-  async function handleSaved(saved: StaffSummary) {
+  async function handleSaved(saved: CreateStaffResponse) {
     const wasEdit = editingStaff !== null;
     setDialogOpen(false);
     setEditingStaff(null);
-    setBanner(
-      wasEdit
-        ? `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`
-        : saved.loginStatus.state === 'invited' && saved.loginStatus.loginEmail
-          ? `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`
-          : `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
-    );
+    if (wasEdit) {
+      setBanner({
+        kind: 'success',
+        text: `Updated staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
+      });
+    } else if (saved.inviteEmailSent === false) {
+      setBanner({
+        kind: 'warn',
+        text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}), but ${saved.warning ?? 'the invite email was not sent — open their profile and use Resend invite.'}`,
+      });
+    } else if (saved.loginStatus.state === 'invited' && saved.loginStatus.loginEmail) {
+      setBanner({
+        kind: 'success',
+        text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`,
+      });
+    } else {
+      setBanner({
+        kind: 'success',
+        text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
+      });
+    }
     await loadStaff();
   }
 
@@ -270,8 +285,8 @@ export function StaffPage({ me, onNavigate, initialData, initialBranches }: Staf
       />
 
       {banner ? (
-        <AlertBanner kind="success" onDismiss={() => setBanner(null)}>
-          {banner}
+        <AlertBanner kind={banner.kind} onDismiss={() => setBanner(null)}>
+          {banner.text}
         </AlertBanner>
       ) : null}
 

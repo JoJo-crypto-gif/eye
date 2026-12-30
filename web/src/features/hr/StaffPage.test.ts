@@ -263,10 +263,16 @@ describe('Staff directory and detail UI', () => {
         onNavigate: () => {},
         initialStaff: invitedStaffRecord,
         initialBranches: sampleBranches,
+        initialBanner: {
+          kind: 'warn',
+          text: 'Invite email was not sent — use Resend invite to try again.',
+        },
       }),
     );
     expect(hrInvitedHtml).toContain('Invite sent');
     expect(hrInvitedHtml).toContain('Resend invite');
+    expect(hrInvitedHtml).toContain('alert--warn');
+    expect(hrInvitedHtml).toContain('Invite email was not sent');
     expect(hrInvitedHtml).not.toContain('Create login &amp; send invite');
 
     const clerkActiveHtml = renderToStaticMarkup(
