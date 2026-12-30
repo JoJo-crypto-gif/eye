@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import loginHeroUrl from '../../../assets/login-hero.jpg';
 import { BrandMark } from '../../../components/BrandMark.js';
 
 export type AuthLayoutProps = {
@@ -8,41 +9,22 @@ export type AuthLayoutProps = {
   children: ReactNode;
 };
 
-const CAPABILITIES = ['Branches', 'Account security', 'Authenticator app', 'Passkeys'] as const;
-
 /**
- * Split-screen executive authentication layout:
- * - Desktop (>= 56rem): deep near-black brand & capability panel on the left,
- *   clean borderless form surface on the right.
+ * Split-screen authentication layout:
+ * - Desktop (>= 56rem): clean full-bleed Third Eyecare & Vision Centre brand photo on the left
+ *   (no text overlay) and borderless form surface on the right.
  * - Mobile (< 56rem): compact brand header directly above the form.
  */
 export function AuthLayout({ labelledBy, wide = false, busy = false, children }: AuthLayoutProps) {
   return (
     <div className="auth-split">
-      <aside className="auth-brand-panel" aria-label="Eye Clinic ERP overview">
-        <div className="auth-brand-header">
-          <BrandMark large />
-          <span className="auth-brand-wordmark">Eye Clinic</span>
-        </div>
-
-        <div className="auth-brand-hero">
-          <h2 className="auth-brand-headline">
-            Central workspace for your clinic branches and account access.
-          </h2>
-          <p className="auth-brand-lead">
-            View and manage clinic branches, sign-in credentials, authenticator apps, and passkeys
-            from one secure workspace.
-          </p>
-          <ul className="auth-capability-grid" aria-label="Available workspace features">
-            {CAPABILITIES.map((item) => (
-              <li key={item} className="auth-capability-item">
-                {item}
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <p className="auth-brand-copyright">&copy; 2026 Eye Clinic ERP</p>
+      <aside className="auth-brand-panel" aria-label="Third Eyecare & Vision Centre">
+        <img
+          src={loginHeroUrl}
+          alt="Third Eyecare & Vision Centre"
+          className="auth-brand-photo"
+          fetchPriority="high"
+        />
       </aside>
 
       <main className="auth-form-panel">
@@ -53,7 +35,7 @@ export function AuthLayout({ labelledBy, wide = false, busy = false, children }:
         >
           <div className="auth-mobile-brand">
             <BrandMark />
-            <span className="auth-brand-wordmark">Eye Clinic ERP</span>
+            <span className="auth-brand-wordmark">Third Eyecare &amp; Vision Centre</span>
           </div>
           {children}
         </section>

@@ -2,6 +2,7 @@ import type { BranchSummary } from '@eye-clinic/shared';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createBranch, updateBranch } from '../../api/branches.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
+import { FloatingField } from '../../components/FloatingField.js';
 import { Spinner } from '../../components/Spinner.js';
 import { isReducedMotionActive, readMotionTokenMs } from '../../styles/motion-utils.js';
 import { formatAuthError } from '../auth/errors.js';
@@ -167,79 +168,58 @@ export function BranchFormDialog({
         {error ? <AlertBanner kind="error">{error}</AlertBanner> : null}
 
         <form onSubmit={handleSubmit} aria-labelledby={titleId}>
-          <div className="field">
-            <label htmlFor={codeId}>
-              Branch code <span aria-hidden="true">*</span>
-            </label>
-            <input
-              id={codeId}
-              name="code"
-              type="text"
-              className="input-control input-control--code t-focus-ring"
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-              placeholder="MAIN"
-              minLength={2}
-              maxLength={24}
-              pattern="[A-Za-z0-9_-]+"
-              autoComplete="off"
-              autoCorrect="off"
-              spellCheck={false}
-              required
-              autoFocus
-            />
-            <p className="field-hint">
-              2–24 characters using letters, numbers, hyphens, or underscores (saved in uppercase).
-            </p>
-          </div>
+          <FloatingField
+            id={codeId}
+            name="code"
+            type="text"
+            label="Branch code"
+            code
+            value={code}
+            onChange={(val) => setCode(val)}
+            hint="2–24 characters using letters, numbers, hyphens, or underscores (saved in uppercase)."
+            minLength={2}
+            maxLength={24}
+            pattern="[A-Za-z0-9_-]+"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            required
+            autoFocus
+          />
 
-          <div className="field">
-            <label htmlFor={nameId}>
-              Branch name <span aria-hidden="true">*</span>
-            </label>
-            <input
-              id={nameId}
-              name="name"
-              type="text"
-              className="input-control t-focus-ring"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="Main Eye Clinic"
-              minLength={2}
-              maxLength={120}
-              required
-            />
-          </div>
+          <FloatingField
+            id={nameId}
+            name="name"
+            type="text"
+            label="Branch name"
+            value={name}
+            onChange={(val) => setName(val)}
+            minLength={2}
+            maxLength={120}
+            required
+          />
 
-          <div className="field">
-            <label htmlFor={addressId}>Address (optional)</label>
-            <input
-              id={addressId}
-              name="address"
-              type="text"
-              className="input-control t-focus-ring"
-              value={address}
-              onChange={(event) => setAddress(event.target.value)}
-              placeholder="120 Vision Way, Suite 200"
-              maxLength={300}
-              autoComplete="street-address"
-            />
-          </div>
+          <FloatingField
+            id={addressId}
+            name="address"
+            type="text"
+            label="Address (optional)"
+            value={address}
+            onChange={(val) => setAddress(val)}
+            maxLength={300}
+            autoComplete="street-address"
+          />
 
-          <div className="field">
-            <label htmlFor={phoneId}>Phone (optional)</label>
-            <input
-              id={phoneId}
-              name="phone"
-              type="tel"
-              className="input-control t-focus-ring"
-              value={phone}
-              onChange={(event) => setPhone(event.target.value)}
-              placeholder="+1 (555) 010-2000"
-              maxLength={40}
-              autoComplete="tel"
-            />
-          </div>
+          <FloatingField
+            id={phoneId}
+            name="phone"
+            type="tel"
+            label="Phone (optional)"
+            value={phone}
+            onChange={(val) => setPhone(val)}
+            maxLength={40}
+            autoComplete="tel"
+          />
 
           {isEdit ? (
             <div className="field">

@@ -2,6 +2,7 @@ import type { BranchSummary, StaffSummary } from '@eye-clinic/shared';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createStaff, updateStaff } from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
+import { FloatingField, FloatingSelectField } from '../../components/FloatingField.js';
 import { Spinner } from '../../components/Spinner.js';
 import { isReducedMotionActive, readMotionTokenMs } from '../../styles/motion-utils.js';
 import { formatAuthError } from '../auth/errors.js';
@@ -215,176 +216,133 @@ export function StaffFormDialog({
 
         <form onSubmit={handleSubmit} aria-labelledby={titleId}>
           <div className="form-row-2">
-            <div className="field">
-              <label htmlFor={branchIdField}>
-                Home branch <span aria-hidden="true">*</span>
-              </label>
-              <select
-                id={branchIdField}
-                name="branchId"
-                className="input-control t-focus-ring"
-                value={branchId}
-                onChange={(event) => setBranchId(event.target.value)}
-                required
-                autoFocus
-              >
-                {selectableBranches.length === 0 ? (
-                  <option value="">No active branches available</option>
-                ) : null}
-                {selectableBranches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.name} ({branch.code})
-                  </option>
-                ))}
-              </select>
-              {isEdit ? (
-                <p className="field-hint">
-                  Moving a staff member requires staff write access at both branches.
-                </p>
+            <FloatingSelectField
+              id={branchIdField}
+              name="branchId"
+              label="Home branch"
+              value={branchId}
+              onChange={(val) => setBranchId(val)}
+              required
+              autoFocus
+              hint={
+                isEdit
+                  ? 'Moving a staff member requires staff write access at both branches.'
+                  : undefined
+              }
+            >
+              {selectableBranches.length === 0 ? (
+                <option value="">No active branches available</option>
               ) : null}
-            </div>
+              {selectableBranches.map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name} ({branch.code})
+                </option>
+              ))}
+            </FloatingSelectField>
 
-            <div className="field">
-              <label htmlFor={codeId}>
-                Employee code <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id={codeId}
-                name="employeeCode"
-                type="text"
-                className="input-control input-control--code t-focus-ring"
-                value={employeeCode}
-                onChange={(event) => setEmployeeCode(event.target.value)}
-                placeholder="EMP-001"
-                minLength={2}
-                maxLength={32}
-                pattern="[A-Za-z0-9_-]+"
-                autoComplete="off"
-                autoCorrect="off"
-                spellCheck={false}
-                required
-              />
-            </div>
-          </div>
-
-          <div className="form-row-2">
-            <div className="field">
-              <label htmlFor={firstNameId}>
-                First name <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id={firstNameId}
-                name="firstName"
-                type="text"
-                className="input-control t-focus-ring"
-                value={firstName}
-                onChange={(event) => setFirstName(event.target.value)}
-                placeholder="Ada"
-                maxLength={100}
-                autoComplete="given-name"
-                required
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor={lastNameId}>
-                Last name <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id={lastNameId}
-                name="lastName"
-                type="text"
-                className="input-control t-focus-ring"
-                value={lastName}
-                onChange={(event) => setLastName(event.target.value)}
-                placeholder="Lovelace"
-                maxLength={100}
-                autoComplete="family-name"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="form-row-2">
-            <div className="field">
-              <label htmlFor={jobTitleId}>
-                Job title <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id={jobTitleId}
-                name="jobTitle"
-                type="text"
-                className="input-control t-focus-ring"
-                value={jobTitle}
-                onChange={(event) => setJobTitle(event.target.value)}
-                placeholder="Optometrist"
-                maxLength={120}
-                autoComplete="organization-title"
-                required
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor={departmentId}>Department (optional)</label>
-              <input
-                id={departmentId}
-                name="department"
-                type="text"
-                className="input-control t-focus-ring"
-                value={department}
-                onChange={(event) => setDepartment(event.target.value)}
-                placeholder="Clinical Optometry"
-                maxLength={120}
-              />
-            </div>
-          </div>
-
-          <div className="form-row-2">
-            <div className="field">
-              <label htmlFor={emailId}>Work email (optional)</label>
-              <input
-                id={emailId}
-                name="email"
-                type="email"
-                className="input-control t-focus-ring"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="ada@clinic.example"
-                maxLength={254}
-                autoComplete="email"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor={phoneId}>Phone (optional)</label>
-              <input
-                id={phoneId}
-                name="phone"
-                type="tel"
-                className="input-control t-focus-ring"
-                value={phone}
-                onChange={(event) => setPhone(event.target.value)}
-                placeholder="+1 (555) 010-2000"
-                maxLength={40}
-                autoComplete="tel"
-              />
-            </div>
-          </div>
-
-          <div className="field">
-            <label htmlFor={hireDateId}>Hire date (optional)</label>
-            <input
-              id={hireDateId}
-              name="hireDate"
-              type="date"
-              className="input-control t-focus-ring"
-              value={hireDate}
-              onChange={(event) => setHireDate(event.target.value)}
+            <FloatingField
+              id={codeId}
+              name="employeeCode"
+              type="text"
+              label="Employee code"
+              code
+              value={employeeCode}
+              onChange={(val) => setEmployeeCode(val)}
+              minLength={2}
+              maxLength={32}
+              pattern="[A-Za-z0-9_-]+"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              required
             />
           </div>
+
+          <div className="form-row-2">
+            <FloatingField
+              id={firstNameId}
+              name="firstName"
+              type="text"
+              label="First name"
+              value={firstName}
+              onChange={(val) => setFirstName(val)}
+              maxLength={100}
+              autoComplete="given-name"
+              required
+            />
+
+            <FloatingField
+              id={lastNameId}
+              name="lastName"
+              type="text"
+              label="Last name"
+              value={lastName}
+              onChange={(val) => setLastName(val)}
+              maxLength={100}
+              autoComplete="family-name"
+              required
+            />
+          </div>
+
+          <div className="form-row-2">
+            <FloatingField
+              id={jobTitleId}
+              name="jobTitle"
+              type="text"
+              label="Job title"
+              value={jobTitle}
+              onChange={(val) => setJobTitle(val)}
+              maxLength={120}
+              autoComplete="organization-title"
+              required
+            />
+
+            <FloatingField
+              id={departmentId}
+              name="department"
+              type="text"
+              label="Department (optional)"
+              value={department}
+              onChange={(val) => setDepartment(val)}
+              maxLength={120}
+            />
+          </div>
+
+          <div className="form-row-2">
+            <FloatingField
+              id={emailId}
+              name="email"
+              type="email"
+              label="Work email (optional)"
+              value={email}
+              onChange={(val) => setEmail(val)}
+              maxLength={254}
+              autoComplete="email"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+
+            <FloatingField
+              id={phoneId}
+              name="phone"
+              type="tel"
+              label="Phone (optional)"
+              value={phone}
+              onChange={(val) => setPhone(val)}
+              maxLength={40}
+              autoComplete="tel"
+            />
+          </div>
+
+          <FloatingField
+            id={hireDateId}
+            name="hireDate"
+            type="date"
+            label="Hire date (optional)"
+            value={hireDate}
+            onChange={(val) => setHireDate(val)}
+          />
 
           <div className="app-dialog-actions">
             <button

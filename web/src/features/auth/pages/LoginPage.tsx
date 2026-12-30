@@ -6,6 +6,7 @@ import {
 } from '../../../api/auth.js';
 import { ApiClientError } from '../../../api/client.js';
 import { AlertBanner } from '../../../components/AlertBanner.js';
+import { FloatingField } from '../../../components/FloatingField.js';
 import { Spinner } from '../../../components/Spinner.js';
 import { readMotionTokenMs } from '../../../styles/motion-utils.js';
 import { AuthLayout } from '../components/AuthLayout.js';
@@ -121,49 +122,40 @@ export function LoginPage({
 
       <div ref={formBoxRef} className={`t-input${error ? ' is-error' : ''}`}>
         <form onSubmit={handleSubmit} aria-labelledby="login-title">
-          <div className="field">
-            <label htmlFor="login-email">
-              Work email <span aria-hidden="true">*</span>
-            </label>
-            <div className="input-icon-wrap">
-              <span className="input-leading-icon" aria-hidden="true">
-                <svg
-                  width="15"
-                  height="15"
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.65"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <rect x="2.5" y="4.5" width="15" height="11" rx="1.5" />
-                  <path d="m3.25 5.5 6.75 5 6.75-5" />
-                </svg>
-              </span>
-              <input
-                id="login-email"
-                name="email"
-                type="email"
-                className="input-control input-control--with-icon t-focus-ring"
-                value={email}
-                onChange={(event) => {
-                  setEmail(event.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder="admin@clinic.example"
-                autoComplete="username webauthn"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                autoFocus
-                enterKeyHint="next"
-                aria-describedby="login-subtitle"
-                aria-invalid={error ? 'true' : undefined}
-              />
-            </div>
-          </div>
+          <FloatingField
+            id="login-email"
+            name="email"
+            type="email"
+            label="Work email"
+            value={email}
+            onChange={(val) => {
+              setEmail(val);
+              if (error) setError(null);
+            }}
+            leadingIcon={
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.65"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="2.5" y="4.5" width="15" height="11" rx="1.5" />
+                <path d="m3.25 5.5 6.75 5 6.75-5" />
+              </svg>
+            }
+            autoComplete="username webauthn"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+            autoFocus
+            enterKeyHint="next"
+            describedByExtra="login-subtitle"
+          />
 
           <PasswordField
             id="login-password"
@@ -174,7 +166,6 @@ export function LoginPage({
               setPassword(val);
               if (error) setError(null);
             }}
-            placeholder="••••••••"
             autoComplete="current-password"
             enterKeyHint="done"
             showLeadingIcon

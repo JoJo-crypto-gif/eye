@@ -1,6 +1,7 @@
 import type { AuthMeResponse } from '@eye-clinic/shared';
 import { useId, useRef, useState } from 'react';
 import { AlertBanner } from '../../components/AlertBanner.js';
+import { FloatingField } from '../../components/FloatingField.js';
 import { PageHeader } from '../../components/PageHeader.js';
 import { ToggleSwitch } from '../../components/ToggleSwitch.js';
 import {
@@ -247,14 +248,14 @@ export function SettingsPage({
           </button>
         </div>
 
-        <div className="field" style={{ marginBlockEnd: 0, maxWidth: '24rem' }}>
-          <label htmlFor={previewInputId}>Sample input</label>
-          <input
+        <div style={{ maxWidth: '24rem' }}>
+          <FloatingField
             id={previewInputId}
+            name="previewSample"
             type="text"
-            className="input-control input-control--sm t-focus-ring"
+            label="Sample input"
             value={previewSampleInput}
-            onChange={(event) => setPreviewSampleInput(event.target.value)}
+            onChange={(val) => setPreviewSampleInput(val)}
           />
         </div>
 

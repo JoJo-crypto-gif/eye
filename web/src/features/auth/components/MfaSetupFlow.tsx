@@ -7,6 +7,7 @@ import {
   verifyPasskeyRegister,
 } from '../../../api/auth.js';
 import { AlertBanner } from '../../../components/AlertBanner.js';
+import { FloatingField } from '../../../components/FloatingField.js';
 import { Spinner } from '../../../components/Spinner.js';
 import { formatAuthError } from '../errors.js';
 import {
@@ -250,31 +251,28 @@ export function MfaSetupFlow({
         totpSetup ? (
           <form onSubmit={handleConfirmTotp}>
             <TotpQrCode otpauthUri={totpSetup.otpauthUri} secret={totpSetup.secret} />
-            <div className="field">
-              <label htmlFor="totp-confirm-code">
-                Enter the 6-digit code from your authenticator app <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id="totp-confirm-code"
-                name="code"
-                type="text"
-                className="input-control input-control--code t-focus-ring"
-                value={totpCode}
-                onChange={(event) => {
-                  setTotpCode(event.target.value);
-                  if (error) setError(null);
-                }}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                pattern="[0-9\s\-]{6,12}"
-                required
-                enterKeyHint="done"
-                autoFocus
-              />
-            </div>
+            <FloatingField
+              id="totp-confirm-code"
+              name="code"
+              type="text"
+              label="6-digit authenticator code"
+              code
+              value={totpCode}
+              onChange={(val) => {
+                setTotpCode(val);
+                if (error) setError(null);
+              }}
+              hint="Enter the current 6-digit code from your authenticator app."
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              pattern="[0-9\s\-]{6,12}"
+              required
+              enterKeyHint="done"
+              autoFocus
+            />
             <div className="btn-row">
               <button
                 type="submit"
@@ -334,26 +332,21 @@ export function MfaSetupFlow({
               Register a hardware security key or device passkey (Touch ID, Windows Hello, Face ID).
               User verification is required and supports both MFA and passwordless sign-in.
             </p>
-            <div className="field">
-              <label htmlFor="passkey-label">
-                Passkey label <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id="passkey-label"
-                name="label"
-                type="text"
-                className="input-control t-focus-ring"
-                value={passkeyLabel}
-                onChange={(event) => {
-                  setPasskeyLabel(event.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder="e.g. Reception Laptop or YubiKey"
-                maxLength={80}
-                required
-                enterKeyHint="done"
-              />
-            </div>
+            <FloatingField
+              id="passkey-label"
+              name="label"
+              type="text"
+              label="Passkey label"
+              value={passkeyLabel}
+              onChange={(val) => {
+                setPasskeyLabel(val);
+                if (error) setError(null);
+              }}
+              hint="e.g. Reception Laptop or YubiKey"
+              maxLength={80}
+              required
+              enterKeyHint="done"
+            />
             <button
               type="submit"
               className="btn btn--primary btn--sm t-press t-focus-ring"

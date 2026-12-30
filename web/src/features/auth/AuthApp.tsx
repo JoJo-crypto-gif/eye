@@ -151,7 +151,7 @@ export function renderAuthenticatedSession(params: {
           ? 'Branch-scoped clinic staff directory and profiles'
           : activeRoute === '/settings'
             ? 'Appearance, contrast, reduced motion, and layout sizing.'
-            : 'Eye Clinic ERP workspace overview';
+            : 'Third Eyecare & Vision Centre workspace overview';
 
   return (
     <AppShell
@@ -286,7 +286,7 @@ export function AuthApp() {
         <h1>Checking your session</h1>
         <div className="auth-loading-row" role="status" aria-live="polite">
           <Spinner size={20} decorative />
-          <span>Connecting to Eye Clinic ERP…</span>
+          <span>Connecting to Third Eyecare &amp; Vision Centre…</span>
         </div>
       </AuthLayout>
     );

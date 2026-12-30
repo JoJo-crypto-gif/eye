@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { confirmEmailChange } from '../../../api/auth.js';
 import { AlertBanner } from '../../../components/AlertBanner.js';
+import { FloatingField } from '../../../components/FloatingField.js';
 import { Spinner } from '../../../components/Spinner.js';
 import { AuthLayout } from '../components/AuthLayout.js';
 import { SuccessCheck } from '../components/SuccessCheck.js';
@@ -77,28 +78,24 @@ export function ConfirmEmailPage({
       ) : (
         <form onSubmit={handleConfirm} aria-labelledby="confirm-email-title">
           {!initialToken ? (
-            <div className="field">
-              <label htmlFor="confirm-email-token">
-                Verification token <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id="confirm-email-token"
-                name="token"
-                type="text"
-                className="input-control input-control--code t-focus-ring"
-                value={token}
-                onChange={(event) => {
-                  setToken(event.target.value);
-                  if (error) setError(null);
-                }}
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                autoFocus
-              />
-            </div>
+            <FloatingField
+              id="confirm-email-token"
+              name="token"
+              type="text"
+              label="Verification token"
+              code
+              value={token}
+              onChange={(val) => {
+                setToken(val);
+                if (error) setError(null);
+              }}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              autoFocus
+            />
           ) : null}
 
           <button

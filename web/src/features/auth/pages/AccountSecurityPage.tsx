@@ -13,6 +13,7 @@ import {
   requestEmailChange,
 } from '../../../api/auth.js';
 import { AlertBanner } from '../../../components/AlertBanner.js';
+import { FloatingField } from '../../../components/FloatingField.js';
 import { PageHeader } from '../../../components/PageHeader.js';
 import { Spinner } from '../../../components/Spinner.js';
 import { formatAssignmentBranch, isGlobalAdminUser } from '../access.js';
@@ -383,7 +384,7 @@ export function AccountSecurityPage({
       ) : (
         <header className="workspace-header">
           <div className="workspace-header-left">
-            <h1 className="workspace-header-title">Eye Clinic ERP — Account &amp; Security</h1>
+            <h1 className="workspace-header-title">Third Eyecare &amp; Vision Centre — Account &amp; Security</h1>
             <div className="workspace-header-meta">
               <span>
                 Signed in as <strong>{me.user.email}</strong>
@@ -704,25 +705,22 @@ export function AccountSecurityPage({
             <strong>{me.user.email}</strong> immediately.
           </p>
           <form onSubmit={handleEmailChangeSubmit} aria-labelledby="change-email-heading">
-            <div className="field">
-              <label htmlFor="account-new-email">
-                New work email <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id="account-new-email"
-                name="newEmail"
-                type="email"
-                className="input-control t-focus-ring"
-                value={newEmail}
-                onChange={(event) => setNewEmail(event.target.value)}
-                autoComplete="email"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                enterKeyHint="done"
-              />
-            </div>
+            <FloatingField
+              id="account-new-email"
+              name="newEmail"
+              type="email"
+              label="New work email"
+              value={newEmail}
+              onChange={(val) => setNewEmail(val)}
+              hint="We will send a confirmation link to this address."
+              validHint="Valid email address"
+              autoComplete="email"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              enterKeyHint="done"
+            />
             <button
               type="submit"
               className="btn btn--primary btn--sm t-press t-focus-ring"
@@ -764,38 +762,31 @@ export function AccountSecurityPage({
             </p>
             <form onSubmit={handleAdminResetMfaSubmit} aria-labelledby="admin-mfa-reset-heading">
               <div className="security-grid" style={{ marginBlockEnd: '0.25rem' }}>
-                <div className="field" style={{ marginBlockEnd: '0.75rem' }}>
-                  <label htmlFor="admin-reset-email">
-                    Target user email <span aria-hidden="true">*</span>
-                  </label>
-                  <input
-                    id="admin-reset-email"
-                    name="email"
-                    type="email"
-                    className="input-control t-focus-ring"
-                    value={adminTargetEmail}
-                    onChange={(event) => setAdminTargetEmail(event.target.value)}
-                    placeholder="staff@clinic.example"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    required
-                  />
-                </div>
-                <div className="field" style={{ marginBlockEnd: '0.75rem' }}>
-                  <label htmlFor="admin-reset-reason">Reason (recorded in audit log)</label>
-                  <input
-                    id="admin-reset-reason"
-                    name="reason"
-                    type="text"
-                    className="input-control t-focus-ring"
-                    value={adminReason}
-                    onChange={(event) => setAdminReason(event.target.value)}
-                    placeholder="e.g. Lost phone verified in person at main clinic"
-                    maxLength={500}
-                  />
-                </div>
+                <FloatingField
+                  id="admin-reset-email"
+                  name="email"
+                  type="email"
+                  label="Target user email"
+                  value={adminTargetEmail}
+                  onChange={(val) => setAdminTargetEmail(val)}
+                  hint="Enter the user’s sign-in email address."
+                  validHint="Valid email address"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                />
+                <FloatingField
+                  id="admin-reset-reason"
+                  name="reason"
+                  type="text"
+                  label="Reason (recorded in audit log)"
+                  value={adminReason}
+                  onChange={(val) => setAdminReason(val)}
+                  hint="e.g. Lost phone verified in person at main clinic"
+                  maxLength={500}
+                />
               </div>
               <button
                 type="submit"

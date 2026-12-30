@@ -6,6 +6,7 @@ import {
   verifyPasskeyReauth,
 } from '../../../api/auth.js';
 import { AlertBanner } from '../../../components/AlertBanner.js';
+import { FloatingField } from '../../../components/FloatingField.js';
 import { Spinner } from '../../../components/Spinner.js';
 import { isReducedMotionActive, readMotionTokenMs } from '../../../styles/motion-utils.js';
 import { formatAuthError } from '../errors.js';
@@ -272,32 +273,29 @@ export function ReauthDialog({
                   </div>
                 ) : null}
 
-                <div className="field">
-                  <label htmlFor="reauth-second-factor">
-                    {secondFactorKind === 'totp'
+                <FloatingField
+                  id="reauth-second-factor"
+                  name={secondFactorKind === 'totp' ? 'totpCode' : 'recoveryCode'}
+                  type="text"
+                  label={
+                    secondFactorKind === 'totp'
                       ? '6-digit authenticator code'
-                      : 'One-time recovery code'}
-                    <span aria-hidden="true"> *</span>
-                  </label>
-                  <input
-                    id="reauth-second-factor"
-                    name={secondFactorKind === 'totp' ? 'totpCode' : 'recoveryCode'}
-                    type="text"
-                    className="input-control input-control--code t-focus-ring"
-                    value={secondFactorCode}
-                    onChange={(event) => {
-                      setSecondFactorCode(event.target.value);
-                      if (error) setError(null);
-                    }}
-                    inputMode={secondFactorKind === 'totp' ? 'numeric' : 'text'}
-                    autoComplete={secondFactorKind === 'totp' ? 'one-time-code' : 'off'}
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    required
-                    enterKeyHint="done"
-                  />
-                </div>
+                      : 'One-time recovery code'
+                  }
+                  code
+                  value={secondFactorCode}
+                  onChange={(val) => {
+                    setSecondFactorCode(val);
+                    if (error) setError(null);
+                  }}
+                  inputMode={secondFactorKind === 'totp' ? 'numeric' : 'text'}
+                  autoComplete={secondFactorKind === 'totp' ? 'one-time-code' : 'off'}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  enterKeyHint="done"
+                />
               </>
             ) : null}
 

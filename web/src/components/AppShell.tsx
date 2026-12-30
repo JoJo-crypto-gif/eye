@@ -563,8 +563,8 @@ export function AppShell({
             <div className="sidebar-brand">
               <BrandMark />
               <div>
-                <div className="sidebar-brand-title">EYE CLINIC</div>
-                <div className="sidebar-brand-sub">HR · Access</div>
+                <div className="sidebar-brand-title">THIRD EYECARE</div>
+                <div className="sidebar-brand-sub">Vision Centre</div>
               </div>
             </div>
           ) : null}

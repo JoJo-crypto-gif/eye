@@ -8,12 +8,12 @@ All frontend work in `web/` follows this guide. Readability, speed, keyboard nav
 
 All colours are defined in one place: [`web/src/styles/tokens.css`](../web/src/styles/tokens.css). Never hardcode hex colours inside components or page stylesheets.
 
-> **Clinic logo orange swap:** `--brand-orange` currently uses `#F97316` as a placeholder. When the clinic logo hex is finalized, update `--brand-orange` (and its hover/active shades) in `web/src/styles/tokens.css` only.
+> **Clinic brand orange:** `--brand-orange` uses the exact orange from the Third Eyecare & Vision Centre logo (`#FA6700`, with hover `#E55C00` and active `#D15200`), defined in one place in `web/src/styles/tokens.css`.
 
 ### Usage rules
 - **Surfaces stay mostly white and neutral.** Use `--surface` (`#FFFFFF`), `--surface-canvas` (`#FAFAFA`), and `--surface-subtle` (`#F4F4F5`) in light mode, and neutral charcoal layers (`#111214`, `#18191C`, `#202226`) in dark mode.
 - **Orange is reserved for focus and action:** primary buttons, the active sidebar navigation item accent, active step/toggle accents, and brand marks. Never use orange as a full-page or large card background.
-- **Text on bright orange is always near-black (`--on-brand-orange: #111315`)** — `6.64:1` contrast on `#F97316` (`5.49:1` on hover `#E6640E`). Never put white text on `#F97316`.
+- **Text & icons on brand orange use bold white (`--on-brand-orange: #FFFFFF`, `font-weight: 700`)** with matching border colour (`border-color: var(--brand-orange)`). In High Contrast light mode (`data-contrast="high"`), `--brand-orange` deepens to `#B83B0B` (`5.72:1` with `#FFFFFF`).
 - **Orange text on light surfaces uses `--brand-orange-ink` (`#B83B0B`, `5.72:1`) or `--brand-orange-ink-strong` (`#9A3412`, `7.31:1`)** — always ≥ 4.5:1. In dark mode, `--brand-orange-ink` shifts to `#FDBA74` (`10.42:1`).
 - **Semantic states stay visually distinct from brand orange** and always pair colour with an icon and/or clear text label:
   - **Error (cool crimson):** `--danger-ink` (`#991B1B` / dark `#FCA5A5`), paired with an error circle-X icon and `role="alert"`.
@@ -25,8 +25,8 @@ All colours are defined in one place: [`web/src/styles/tokens.css`](../web/src/s
 
 | Category | Tokens | Light default | Dark default |
 | :--- | :--- | :--- | :--- |
-| **Brand** | `--brand-orange`, `--brand-orange-hover`, `--brand-orange-active` | `#F97316`, `#E6640E`, `#D95A0B` | `#F97316`, `#FB923C`, `#EA580C` |
-| **On Brand** | `--on-brand-orange` | `#111315` | `#111315` |
+| **Brand** | `--brand-orange`, `--brand-orange-hover`, `--brand-orange-active` | `#FA6700`, `#E55C00`, `#D15200` | `#FA6700`, `#FF7E26`, `#E05A00` |
+| **On Brand** | `--on-brand-orange` | `#FFFFFF` | `#FFFFFF` |
 | **Brand Ink** | `--brand-orange-ink`, `--brand-orange-ink-strong` | `#B83B0B`, `#9A3412` | `#FDBA74`, `#FED7AA` |
 | **Brand Tint** | `--brand-orange-soft`, `--brand-orange-subtle` | `#FFF7ED`, `#FFEDD5` | `#2C1A0E`, `#3B2110` |
 | **Surfaces** | `--surface-canvas`, `--surface`, `--surface-subtle` | `#FAFAFA`, `#FFFFFF`, `#F4F4F5` | `#111214`, `#18191C`, `#202226` |
@@ -54,7 +54,7 @@ All colours are defined in one place: [`web/src/styles/tokens.css`](../web/src/s
 ## 3. Buttons
 
 - **Hierarchy:**
-  - `.btn--primary`: `--brand-orange` background with `--on-brand-orange` near-black bold text. Use for the single primary action in a section or form.
+  - `.btn--primary`: `--brand-orange` background and matching border with `--on-brand-orange` bold white text (`font-weight: 700`). Use for the single primary action in a section or form.
   - `.btn--secondary`: `--surface` background with `--border-control` border and `--ink` text.
   - `.btn--danger`: `--danger-bg` background with `--danger-border` and `--danger-ink` text for destructive actions (disable, remove, sign out all devices).
   - `.btn--ghost` / `.btn--link`: transparent background for low-emphasis navigation or secondary cancellations.
@@ -68,11 +68,12 @@ All colours are defined in one place: [`web/src/styles/tokens.css`](../web/src/s
 
 ## 4. Forms & Inputs
 
-- **Labels & hints:** Always pair inputs with visible `<label htmlFor="...">` elements above the control. Required marks use `<span aria-hidden="true">*</span>` alongside native `required`. Associate hints and errors via `aria-describedby`.
-- **Control sizing:** Inputs use `min-height: 44px` (48px on auth pages) and `font-size: max(1rem, 1em)` to prevent mobile Safari zoom.
+- **Floating labels (Transitions.dev `42-floating-label`):** All labeled form inputs use `FloatingField` / `FloatingSelectField` (`web/src/components/FloatingField.tsx`) and `PasswordField` wired to `.t-float-field`, `.t-float-input`, and `.t-float-label` (`placeholder=" "` so CSS `:placeholder-shown`, `:focus-within`, and `:autofill` drive the `200ms` lift cleanly without JS). Native `<select>` and `type="date"` controls keep the label lifted via `.t-float-field--always-lifted`. Required marks use `<span aria-hidden="true">*</span>` alongside native `required`; hints and errors connect via `aria-describedby`.
+- **Control sizing:** Floating-label inputs use `min-height: 50px` (`52px` on auth forms, `46px` in compact density) with `20px` top padding for the lifted label and `font-size: max(1rem, 1em)` on phones to prevent mobile Safari zoom.
 - **Focus & validation:**
-  - Focus border switches instantly (`0ms`, never tweened) and pairs with `.t-focus-ring` on `:focus-visible`.
-  - Invalid inputs display crimson borders (`aria-invalid="true"`), a `.field-error` message with an error icon (`role="alert"`), and replay `.t-input.is-shaking` on failed submit only (never while typing).
+  - Focus border switches instantly (`0ms`, never tweened) while the floating label lifts and pairs with `.t-focus-ring` on `:focus-visible`.
+  - Optional valid-state confirmation uses `.t-float-help` / `data-valid` (`150ms` cross-blur swap; cross-fade only under reduced motion).
+  - Invalid inputs display crimson borders (`aria-invalid="true"`), a `.field-error` message (`role="alert"`), and replay `.t-input.is-shaking` on failed submit only (never while typing).
 - **Specialized controls:**
   - **Password visibility:** Uses `PasswordField` with Transitions.dev `.t-icon-swap` eye icon, `aria-pressed`, and a visually hidden screen-reader warning.
   - **Switches:** Use Transitions.dev `.t-toggle` (`role="switch"`, `aria-checked`, `data-on="true|false"`, `.is-init` set on first interaction so mount never animates).

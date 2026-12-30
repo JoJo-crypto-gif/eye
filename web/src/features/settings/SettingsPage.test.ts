@@ -2,6 +2,7 @@ import type { AuthMeResponse } from '@eye-clinic/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
+import { FloatingField } from '../../components/FloatingField.js';
 import { cssDurationToMs } from '../../styles/motion-utils.js';
 import {
   DEFAULT_UI_PREFERENCES,
@@ -156,5 +157,42 @@ describe('UI display settings, preference sanitization, and motion duration pars
     expect(cssDurationToMs('.15s', 200)).toBe(150);
     expect(cssDurationToMs('0.25s', 200)).toBe(250);
     expect(cssDurationToMs('', 150)).toBe(150);
+  });
+
+  it('renders Transitions.dev floating-label hooks, placeholder=" ", and data-valid confirmation', () => {
+    const emptyHtml = renderToStaticMarkup(
+      createElement(FloatingField, {
+        id: 'test-email',
+        name: 'email',
+        type: 'email',
+        label: 'Work email',
+        value: '',
+        onChange: () => {},
+        hint: 'Enter your work email',
+        validHint: 'Looks good',
+        required: true,
+      }),
+    );
+    expect(emptyHtml).toContain('t-float-field');
+    expect(emptyHtml).toContain('t-float-input');
+    expect(emptyHtml).toContain('t-float-label');
+    expect(emptyHtml).toContain('placeholder=" "');
+    expect(emptyHtml).toContain('t-float-help');
+    expect(emptyHtml).not.toContain('data-valid=');
+
+    const validHtml = renderToStaticMarkup(
+      createElement(FloatingField, {
+        id: 'test-email',
+        name: 'email',
+        type: 'email',
+        label: 'Work email',
+        value: 'doctor@clinic.example',
+        onChange: () => {},
+        hint: 'Enter your work email',
+        validHint: 'Looks good',
+        required: true,
+      }),
+    );
+    expect(validHtml).toContain('data-valid=""');
   });
 });

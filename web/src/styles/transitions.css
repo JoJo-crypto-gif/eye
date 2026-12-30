@@ -114,6 +114,15 @@
   --revert-hold: 3000ms;
   --revert-dur: 280ms;
 
+  /* Floating label (42-floating-label) */
+  --float-dur: 200ms;
+  --float-lift: -9px;
+  --float-scale: 0.78;
+  --float-help-dur: var(--motion-swap);
+  --float-help-distance: var(--motion-distance-enter);
+  --float-help-blur: var(--motion-blur-swap);
+  --float-ease: var(--motion-ease);
+
   /* Panel reveal */
   --panel-open-dur: var(--duration-slow);
   --panel-close-dur: var(--duration-medium);
@@ -322,6 +331,103 @@
 .t-focus-ring:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
+}
+
+/* ── Floating label (42-floating-label) ───────────────────────────────────── */
+.t-float-field {
+  position: relative;
+}
+.t-float-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.t-float-label {
+  position: absolute;
+  inset-inline-start: 0.875rem;
+  top: 0.9375rem;
+  z-index: 1;
+  max-width: calc(100% - 1.75rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-base);
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--ink-muted);
+  pointer-events: none;
+  transform-origin: left top;
+  transition:
+    translate var(--float-dur) var(--float-ease),
+    scale var(--float-dur) var(--float-ease),
+    color var(--float-dur) var(--float-ease);
+}
+.t-float-field--with-icon .t-float-label {
+  inset-inline-start: 2.375rem;
+  max-width: calc(100% - 3.25rem);
+}
+.t-float-field--with-trailing .t-float-label {
+  max-width: calc(100% - 5.5rem);
+}
+.t-float-field--with-icon.t-float-field--with-trailing .t-float-label {
+  max-width: calc(100% - 7rem);
+}
+.t-float-field:focus-within .t-float-label,
+.t-float-input:not(:placeholder-shown) + .t-float-label,
+.t-float-input:autofill + .t-float-label,
+.t-float-input:-webkit-autofill + .t-float-label,
+.t-float-field--always-lifted .t-float-label {
+  translate: 0 var(--float-lift);
+  scale: var(--float-scale);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.t-float-field:focus-within .t-float-label {
+  color: var(--brand-orange-ink);
+}
+.t-float-field.is-error .t-float-label {
+  color: var(--danger-text);
+}
+
+.t-float-help {
+  position: relative;
+  min-height: 1.125rem;
+  margin-block-start: 0.25rem;
+}
+.t-float-help > span {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    opacity var(--float-help-dur) ease-in-out,
+    translate var(--float-help-dur) ease-in-out,
+    filter var(--float-help-dur) ease-in-out;
+}
+.t-float-hint {
+  color: var(--ink-muted);
+}
+.t-float-ok {
+  color: var(--success-ink);
+  font-weight: 500;
+  opacity: 0;
+  translate: 0 var(--float-help-distance);
+  filter: blur(var(--float-help-blur));
+}
+.t-float-field[data-valid] .t-float-hint {
+  opacity: 0;
+  translate: 0 calc(var(--float-help-distance) * -1);
+  filter: blur(var(--float-help-blur));
+}
+.t-float-field[data-valid] .t-float-ok {
+  opacity: 1;
+  translate: 0 0;
+  filter: blur(0);
 }
 
 /* ── Icon swap (09-icon-swap) ─────────────────────────────────────────────── */
@@ -658,7 +764,7 @@ dialog.t-modal.is-closing::backdrop {
 }
 .t-toggle[data-on='true'] {
   background: var(--toggle-track-on);
-  border-color: var(--brand-orange-active);
+  border-color: var(--brand-orange);
 }
 .t-toggle:disabled {
   opacity: 0.55;
@@ -731,7 +837,7 @@ dialog.t-modal.is-closing::backdrop {
 }
 .t-check[aria-checked='true'] {
   background: var(--brand-orange);
-  border-color: var(--brand-orange-active);
+  border-color: var(--brand-orange);
 }
 .t-check svg {
   width: 12px;
@@ -1084,6 +1190,14 @@ dialog.t-modal.is-closing::backdrop {
   :root:not([data-motion='full']) .t-tabs-pill {
     transition: none !important;
   }
+  /* Floating label reduced motion: label snaps into place; helper cross-fades without slide/blur */
+  :root:not([data-motion='full']) .t-float-label {
+    transition-property: color;
+  }
+  :root:not([data-motion='full']) .t-float-help > span {
+    translate: 0 0 !important;
+    filter: none !important;
+  }
   :root:not([data-motion='full']) .t-toggle-thumb,
   :root:not([data-motion='full']) .t-skel-skeleton.is-pulsing .t-skel-bar,
   :root:not([data-motion='full']) .t-row[data-new] .t-row-inner {
@@ -1154,6 +1268,14 @@ dialog.t-modal.is-closing::backdrop {
 /* Keep .t-tabs-pill transform intact so active tab highlight stays positioned under reduced motion */
 :root[data-motion='reduced'] .t-tabs-pill {
   transition: none !important;
+}
+/* Floating label reduced motion: label snaps into place; helper cross-fades without slide/blur */
+:root[data-motion='reduced'] .t-float-label {
+  transition-property: color;
+}
+:root[data-motion='reduced'] .t-float-help > span {
+  translate: 0 0 !important;
+  filter: none !important;
 }
 :root[data-motion='reduced'] .t-toggle-thumb,
 :root[data-motion='reduced'] .t-skel-skeleton.is-pulsing .t-skel-bar,

@@ -20,8 +20,8 @@ export type PasswordFieldProps = {
 };
 
 /**
- * Accessible password field with optional leading lock icon, inline label action,
- * and Transitions.dev `.t-icon-swap` eye visibility toggle inside the input edge.
+ * Accessible password field using Transitions.dev `.t-float-field` floating label,
+ * optional leading lock icon, and `.t-icon-swap` eye visibility toggle inside the input edge.
  */
 export function PasswordField({
   id,
@@ -35,7 +35,6 @@ export function PasswordField({
   maxLength = 128,
   hint,
   error,
-  placeholder,
   enterKeyHint = 'done',
   autoFocus,
   showLeadingIcon = false,
@@ -49,16 +48,20 @@ export function PasswordField({
   const describedBy =
     [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined;
 
+  const fieldClasses = [
+    'field',
+    't-input-wrap',
+    't-float-field',
+    't-float-field--with-trailing',
+    showLeadingIcon ? 't-float-field--with-icon' : '',
+    error ? 'is-error' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <div className={`field t-input-wrap${error ? ' is-error' : ''}`}>
-      <div className="field-label-row">
-        <label htmlFor={id}>
-          {label}
-          {required ? <span aria-hidden="true"> *</span> : null}
-        </label>
-        {labelExtra}
-      </div>
-      <div className="password-row">
+    <div className={fieldClasses}>
+      <div className="password-row t-float-control">
         {showLeadingIcon ? (
           <span className="input-leading-icon" aria-hidden="true">
             <svg
@@ -80,10 +83,10 @@ export function PasswordField({
           id={id}
           name={name}
           type={visible ? 'text' : 'password'}
-          className={`input-control input-control--with-trailing t-focus-ring t-input${showLeadingIcon ? ' input-control--with-icon' : ''}${error ? ' is-error' : ''}`}
+          className={`input-control t-float-input input-control--with-trailing t-focus-ring t-input${showLeadingIcon ? ' input-control--with-icon' : ''}${error ? ' is-error' : ''}`}
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          placeholder={placeholder}
+          placeholder=" "
           autoComplete={autoComplete}
           required={required}
           minLength={minLength}
@@ -93,6 +96,10 @@ export function PasswordField({
           aria-invalid={error ? 'true' : undefined}
           aria-describedby={describedBy}
         />
+        <label htmlFor={id} className="t-float-label">
+          {label}
+          {required ? <span aria-hidden="true"> *</span> : null}
+        </label>
         <button
           type="button"
           className="password-toggle-inline t-press t-focus-ring"
@@ -137,6 +144,7 @@ export function PasswordField({
           <span>{visible ? 'Hide' : 'Show'}</span>
         </button>
       </div>
+      {labelExtra ? <div className="field-action-row">{labelExtra}</div> : null}
       <span id={warningId} className="visually-hidden">
         Showing your password displays the characters on screen.
       </span>

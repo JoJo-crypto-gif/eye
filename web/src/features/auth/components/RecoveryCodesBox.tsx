@@ -15,7 +15,7 @@ export function RecoveryCodesBox({
 
   function handleDownload() {
     const content = [
-      'Eye Clinic ERP — One-Time MFA Recovery Codes',
+      'Third Eyecare & Vision Centre — One-Time MFA Recovery Codes',
       'Store these codes in a safe place. Each code can only be used once.',
       '',
       ...codes,

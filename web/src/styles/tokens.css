@@ -1,6 +1,6 @@
-/* Eye Clinic ERP — Single Source of Truth Design Tokens
+/* Third Eyecare & Vision Centre — Single Source of Truth Design Tokens
    Executive sharp architectural aesthetic inspired by Swiss-grid enterprise UI.
-   Brand: Orange (#F97316 placeholder — replace with clinic logo hex here), White, Near-Black.
+   Brand: Clinic Logo Orange (#FA6700), White, Near-Black.
    Typography: Self-hosted Outfit variable font (weights 400–700, zero external CDN dependency).
    All colour combinations verified >= 4.5:1 for normal text and >= 3:1 for UI controls. */
 
@@ -25,11 +25,11 @@
 :root {
   color-scheme: light;
 
-  /* ── Brand Palette (Swap --brand-orange when clinic logo hex is provided) ── */
-  --brand-orange: #f97316;
-  --brand-orange-hover: #e6640e;
-  --brand-orange-active: #d95a0b;
-  --on-brand-orange: #111315; /* 6.64:1 on #F97316; 5.49:1 on hover */
+  /* ── Brand Palette (Third Eyecare & Vision Centre logo orange) ──────────── */
+  --brand-orange: #fa6700;
+  --brand-orange-hover: #e55c00;
+  --brand-orange-active: #d15200;
+  --on-brand-orange: #ffffff;
   --brand-orange-ink: #b83b0b; /* 5.72:1 on #FFFFFF */
   --brand-orange-ink-strong: #9a3412; /* 7.31:1 on #FFFFFF */
   --brand-orange-soft: #fff7ed;
@@ -112,11 +112,11 @@
   --toggle-track-off: #d1d5db;
   --toggle-track-on: var(--brand-orange);
   --toggle-thumb-bg: #ffffff;
-  --toggle-thumb-on-bg: #111315;
+  --toggle-thumb-on-bg: #ffffff;
 
   /* Skeleton & row flash */
   --skel-base: #e5e7eb;
-  --rows-flash: rgba(249, 115, 22, 0.14);
+  --rows-flash: rgba(250, 103, 0, 0.14);
 
   /* ── Elevation (Border-first; soft shadow reserved for floating overlays) ─ */
   --shadow-card: none;
@@ -197,10 +197,10 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --brand-orange: #f97316;
-  --brand-orange-hover: #fb923c;
-  --brand-orange-active: #ea580c;
-  --on-brand-orange: #111315;
+  --brand-orange: #fa6700;
+  --brand-orange-hover: #ff7e26;
+  --brand-orange-active: #e05a00;
+  --on-brand-orange: #ffffff;
   --brand-orange-ink: #fdba74;
   --brand-orange-ink-strong: #fed7aa;
   --brand-orange-soft: #2a180d;
@@ -261,10 +261,10 @@
 
   --toggle-track-off: #3b4250;
   --toggle-thumb-bg: #f3f4f6;
-  --toggle-thumb-on-bg: #111315;
+  --toggle-thumb-on-bg: #ffffff;
 
   --skel-base: #262b34;
-  --rows-flash: rgba(249, 115, 22, 0.22);
+  --rows-flash: rgba(250, 103, 0, 0.22);
 
   --shadow-dropdown: 0 14px 32px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-dialog: 0 24px 60px rgba(0, 0, 0, 0.68);
@@ -274,10 +274,10 @@
   :root[data-theme='system'] {
     color-scheme: dark;
 
-    --brand-orange: #f97316;
-    --brand-orange-hover: #fb923c;
-    --brand-orange-active: #ea580c;
-    --on-brand-orange: #111315;
+    --brand-orange: #fa6700;
+    --brand-orange-hover: #ff7e26;
+    --brand-orange-active: #e05a00;
+    --on-brand-orange: #ffffff;
     --brand-orange-ink: #fdba74;
     --brand-orange-ink-strong: #fed7aa;
     --brand-orange-soft: #2a180d;
@@ -338,10 +338,10 @@
 
     --toggle-track-off: #3b4250;
     --toggle-thumb-bg: #f3f4f6;
-    --toggle-thumb-on-bg: #111315;
+    --toggle-thumb-on-bg: #ffffff;
 
     --skel-base: #262b34;
-    --rows-flash: rgba(249, 115, 22, 0.22);
+    --rows-flash: rgba(250, 103, 0, 0.22);
 
     --shadow-dropdown: 0 14px 32px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
     --shadow-dialog: 0 24px 60px rgba(0, 0, 0, 0.68);
@@ -359,7 +359,10 @@
   --border: #4b5563;
   --border-control: #111315;
   --border-strong: #000000;
-  --on-brand-orange: #000000;
+  --brand-orange: #b83b0b;
+  --brand-orange-hover: #9a3412;
+  --brand-orange-active: #7c2d12;
+  --on-brand-orange: #ffffff;
   --brand-orange-ink: #9a3412;
   --brand-orange-ink-strong: #7c2d12;
   --brand-orange-border: #9a3412;

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { requestPasswordReset } from '../../../api/auth.js';
 import { AlertBanner } from '../../../components/AlertBanner.js';
+import { FloatingField } from '../../../components/FloatingField.js';
 import { Spinner } from '../../../components/Spinner.js';
 import { AuthLayout } from '../components/AuthLayout.js';
 import { SuccessCheck } from '../components/SuccessCheck.js';
@@ -64,30 +65,26 @@ export function ForgotPasswordPage({ onNavigate }: ForgotPasswordPageProps) {
         </div>
       ) : (
         <form onSubmit={handleSubmit} aria-labelledby="forgot-title">
-          <div className="field">
-            <label htmlFor="forgot-email">
-              Work email <span aria-hidden="true">*</span>
-            </label>
-            <input
-              id="forgot-email"
-              name="email"
-              type="email"
-              className="input-control t-focus-ring"
-              value={email}
-              onChange={(event) => {
-                setEmail(event.target.value);
-                if (error) setError(null);
-              }}
-              placeholder="name@clinic.example"
-              autoComplete="username"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              required
-              autoFocus
-              enterKeyHint="done"
-            />
-          </div>
+          <FloatingField
+            id="forgot-email"
+            name="email"
+            type="email"
+            label="Work email"
+            value={email}
+            onChange={(val) => {
+              setEmail(val);
+              if (error) setError(null);
+            }}
+            hint="Use the work email assigned to your account."
+            validHint="Ready to send reset link"
+            autoComplete="username"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+            autoFocus
+            enterKeyHint="done"
+          />
 
           <button
             type="submit"

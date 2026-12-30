@@ -6,6 +6,7 @@ import {
   verifyPasskeyMfa,
 } from '../../../api/auth.js';
 import { AlertBanner } from '../../../components/AlertBanner.js';
+import { FloatingField } from '../../../components/FloatingField.js';
 import { Spinner } from '../../../components/Spinner.js';
 import { readMotionTokenMs } from '../../../styles/motion-utils.js';
 import { AuthLayout } from '../components/AuthLayout.js';
@@ -188,37 +189,31 @@ export function MfaChallengePage({
       ) : (
         <div ref={inputBoxRef} className={`t-input${error ? ' is-error' : ''}`}>
           <form onSubmit={handleCodeSubmit} aria-labelledby="mfa-challenge-title">
-            <div className="field">
-              <label htmlFor="mfa-challenge-code">
-                {method === 'totp' ? '6-digit authenticator code' : 'One-time recovery code'}{' '}
-                <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id="mfa-challenge-code"
-                name="code"
-                type="text"
-                className="input-control input-control--code t-focus-ring"
-                value={code}
-                onChange={(event) => {
-                  setCode(event.target.value);
-                  if (error) setError(null);
-                }}
-                inputMode={method === 'totp' ? 'numeric' : 'text'}
-                autoComplete={method === 'totp' ? 'one-time-code' : 'off'}
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                autoFocus
-                enterKeyHint="done"
-                aria-invalid={error ? 'true' : undefined}
-              />
-              <p className="field-hint">
-                {method === 'totp'
+            <FloatingField
+              id="mfa-challenge-code"
+              name="code"
+              type="text"
+              label={method === 'totp' ? '6-digit authenticator code' : 'One-time recovery code'}
+              code
+              value={code}
+              onChange={(val) => {
+                setCode(val);
+                if (error) setError(null);
+              }}
+              inputMode={method === 'totp' ? 'numeric' : 'text'}
+              autoComplete={method === 'totp' ? 'one-time-code' : 'off'}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              autoFocus
+              enterKeyHint="done"
+              hint={
+                method === 'totp'
                   ? 'Enter the current 6-digit code from your authenticator app.'
-                  : 'Enter one of your unused 16-character recovery codes (hyphens optional).'}
-              </p>
-            </div>
+                  : 'Enter one of your unused 16-character recovery codes (hyphens optional).'
+              }
+            />
 
             <button
               type="submit"

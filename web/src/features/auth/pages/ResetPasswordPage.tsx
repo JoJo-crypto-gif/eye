@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { confirmPasswordReset } from '../../../api/auth.js';
 import { AlertBanner } from '../../../components/AlertBanner.js';
+import { FloatingField } from '../../../components/FloatingField.js';
 import { Spinner } from '../../../components/Spinner.js';
 import { AuthLayout } from '../components/AuthLayout.js';
 import { PasswordField } from '../components/PasswordField.js';
@@ -86,29 +87,25 @@ export function ResetPasswordPage({
       ) : (
         <form onSubmit={handleSubmit} aria-labelledby="reset-title">
           {!initialToken ? (
-            <div className="field">
-              <label htmlFor="reset-token">
-                One-time reset token <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id="reset-token"
-                name="token"
-                type="text"
-                className="input-control input-control--code t-focus-ring"
-                value={token}
-                onChange={(event) => {
-                  setToken(event.target.value);
-                  if (error) setError(null);
-                }}
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                autoFocus
-                enterKeyHint="next"
-              />
-            </div>
+            <FloatingField
+              id="reset-token"
+              name="token"
+              type="text"
+              label="One-time reset token"
+              code
+              value={token}
+              onChange={(val) => {
+                setToken(val);
+                if (error) setError(null);
+              }}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              autoFocus
+              enterKeyHint="next"
+            />
           ) : null}
 
           <PasswordField

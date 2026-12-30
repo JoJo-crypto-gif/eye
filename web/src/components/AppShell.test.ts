@@ -167,14 +167,15 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     const hrNavPaths = APP_NAV_ITEMS.filter((item) => item.group === 'hr').map((item) => item.path);
     expect(hrNavPaths).not.toContain('/account');
 
-    // Login screen only claims shipped capabilities
+    // Login screen renders the clean Third Eyecare & Vision Centre photo without unshipped claims
     const loginHtml = renderToStaticMarkup(
       createElement(LoginPage, {
         onAuthenticated: async () => {},
         onNavigate: () => {},
       }),
     );
-    expect(loginHtml).toContain('Branches');
+    expect(loginHtml).toContain('Third Eyecare &amp; Vision Centre');
+    expect(loginHtml).toContain('auth-brand-photo');
     expect(loginHtml).not.toContain('audit trails today');
     expect(loginHtml).not.toContain('>Staff<');
     expect(loginHtml).not.toContain('>Roles<');
