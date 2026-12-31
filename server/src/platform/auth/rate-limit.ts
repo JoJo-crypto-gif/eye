@@ -47,6 +47,12 @@ export const RATE_LIMIT_POLICIES = {
     ipMaxHits: 30,
     accountMaxHits: 5,
   },
+  staffPhotoUpload: {
+    name: 'staff_photo_upload',
+    windowMs: 15 * 60 * 1000,
+    ipMaxHits: 120,
+    accountMaxHits: 30,
+  },
 } as const satisfies Record<string, RateLimitPolicy>;
 
 export type RateLimitResult = {

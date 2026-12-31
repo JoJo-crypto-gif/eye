@@ -8,6 +8,7 @@ import {
   type CreateStaffResponse,
   type DeactivateStaffRequest,
   type DeactivateStaffResponse,
+  type DeleteStaffPhotoResponse,
   type EmploymentType,
   type ReactivateStaffRequest,
   type ReactivateStaffResponse,
@@ -20,6 +21,7 @@ import {
   type StaffLoginInviteResponse,
   type StaffLoginStatus,
   type StaffManagerSummary,
+  type StaffPhotoMetadata,
   type StaffSummary,
   type UpdateStaffRequest,
 } from '@eye-clinic/shared';
@@ -40,7 +42,13 @@ import {
 import type { BranchLookupInfo, BranchService } from '../../platform/branches/index.js';
 import type { DbExecutor, PlatformDb } from '../../platform/db/index.js';
 import { AppError } from '../../platform/http/errors.js';
-import { staff, type StaffRow } from './schema.js';
+import { processStaffPhoto } from './photo-processor.js';
+import {
+  createPostgresStaffPhotoStore,
+  type StaffPhotoStore,
+  type StoredStaffPhoto,
+} from './photo-store.js';
+import { staff, staffPhotos, type StaffRow } from './schema.js';
 
 const managerStaff = alias(staff, 'manager_staff');
 
@@ -103,6 +111,21 @@ export interface StaffService {
     input: ResetStaffLoginRequest,
     meta?: StaffRequestMeta,
   ): Promise<ResetStaffLoginResponse>;
+  getStaffPhoto(
+    principal: AuthenticatedPrincipal,
+    staffId: string,
+  ): Promise<StoredStaffPhoto>;
+  uploadStaffPhoto(
+    principal: AuthenticatedPrincipal,
+    staffId: string,
+    rawBuffer: Buffer,
+    meta?: StaffRequestMeta,
+  ): Promise<StaffPhotoMetadata>;
+  deleteStaffPhoto(
+    principal: AuthenticatedPrincipal,
+    staffId: string,
+    meta?: StaffRequestMeta,
+  ): Promise<DeleteStaffPhotoResponse>;
 }
 
 function escapeLikePattern(value: string): string {
@@ -228,11 +251,17 @@ function validateStaffDatesAndEmergencyContact(values: {
   }
 }
 
+function toPhotoVersion(sha256: string | null | undefined): string | null {
+  if (!sha256 || sha256.length === 0) return null;
+  return sha256.slice(0, 16);
+}
+
 function toStaffSummary(
   row: StaffRow,
   branchMap: Map<string, BranchLookupInfo>,
   loginMap: Map<string, PlatformUserLoginStatus>,
   manager: StaffManagerSummary | null,
+  photoVersion: string | null,
 ): StaffSummary {
   const branch = branchMap.get(row.branchId);
   return {
@@ -257,6 +286,7 @@ function toStaffSummary(
     emergencyContactName: row.emergencyContactName,
     emergencyContactRelationship: row.emergencyContactRelationship,
     emergencyContactPhone: row.emergencyContactPhone,
+    photoVersion,
     isActive: row.isActive,
     deactivatedAt: row.deactivatedAt ? row.deactivatedAt.toISOString() : null,
     loginStatus: mapLoginStatus(row.userId, loginMap),
@@ -270,10 +300,11 @@ function toStaffDetail(
   branchMap: Map<string, BranchLookupInfo>,
   loginMap: Map<string, PlatformUserLoginStatus>,
   manager: StaffManagerSummary | null,
+  photoVersion: string | null,
   canReadSensitive: boolean,
 ): StaffDetail {
   return {
-    ...toStaffSummary(row, branchMap, loginMap, manager),
+    ...toStaffSummary(row, branchMap, loginMap, manager, photoVersion),
     canReadSensitive,
     dateOfBirth: canReadSensitive ? row.dateOfBirth : null,
     gender: canReadSensitive ? ((row.gender as StaffGender | null) ?? null) : null,
@@ -320,6 +351,7 @@ function toStaffAuditSnapshot(row: StaffRow): Record<string, unknown> {
 type StaffRowWithManager = {
   staff: StaffRow;
   manager: StaffManagerSummary | null;
+  photoVersion: string | null;
 };
 
 async function assertNoManagerCycle(
@@ -359,11 +391,13 @@ export type CreateStaffServiceDeps = {
   branchService: BranchService;
   platformUserService: PlatformUserService;
   rateLimiter: RateLimiter;
+  photoStore?: StaffPhotoStore;
   now?: () => Date;
 };
 
 export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
   const { db, auditService, branchService, platformUserService, rateLimiter } = deps;
+  const photoStore = deps.photoStore ?? createPostgresStaffPhotoStore(db);
   const now = deps.now ?? (() => new Date());
 
   async function hydrateStaffListRows(rows: StaffRowWithManager[]): Promise<StaffSummary[]> {
@@ -379,7 +413,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
     ]);
 
     return rows.map((entry) =>
-      toStaffSummary(entry.staff, branchMap, loginMap, entry.manager),
+      toStaffSummary(entry.staff, branchMap, loginMap, entry.manager, entry.photoVersion),
     );
   }
 
@@ -387,6 +421,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
     principal: AuthenticatedPrincipal,
     row: StaffRow,
     knownManager?: StaffManagerSummary | null,
+    knownPhotoVersion?: string | null,
   ): Promise<StaffDetail> {
     let manager: StaffManagerSummary | null = knownManager ?? null;
     if (knownManager === undefined && row.managerStaffId !== null) {
@@ -405,17 +440,23 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
       manager = toManagerSummary(managerRow);
     }
 
-    const [branchMap, loginMap] = await Promise.all([
+    const [branchMap, loginMap, photoSha256] = await Promise.all([
       branchService.getBranchesByIds([row.branchId]),
       platformUserService.getLoginStatusesByUserIds(row.userId ? [row.userId] : []),
+      knownPhotoVersion === undefined
+        ? photoStore.getPhotoSha256(row.id)
+        : Promise.resolve(knownPhotoVersion),
     ]);
+
+    const photoVersion =
+      knownPhotoVersion === undefined ? toPhotoVersion(photoSha256) : knownPhotoVersion;
 
     const canReadSensitive = hasPermission(
       principal,
       HR_PERMISSIONS.STAFF_SENSITIVE_READ,
       row.branchId,
     );
-    return toStaffDetail(row, branchMap, loginMap, manager, canReadSensitive);
+    return toStaffDetail(row, branchMap, loginMap, manager, photoVersion, canReadSensitive);
   }
 
   function assertManagerSelectableByCaller(
@@ -502,9 +543,11 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
                   jobTitle: managerStaff.jobTitle,
                   isActive: managerStaff.isActive,
                 },
+                photoSha256: staffPhotos.sha256,
               })
               .from(staff)
               .leftJoin(managerStaff, eq(staff.managerStaffId, managerStaff.id))
+              .leftJoin(staffPhotos, eq(staff.id, staffPhotos.staffId))
               .where(whereClause)
               .orderBy(asc(staff.lastName), asc(staff.firstName), asc(staff.id))
               .limit(query.pageSize)
@@ -514,6 +557,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         rows.map((entry) => ({
           staff: entry.staff,
           manager: toManagerSummary(entry.manager),
+          photoVersion: toPhotoVersion(entry.photoSha256),
         })),
       );
 
@@ -539,9 +583,11 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
             jobTitle: managerStaff.jobTitle,
             isActive: managerStaff.isActive,
           },
+          photoSha256: staffPhotos.sha256,
         })
         .from(staff)
         .leftJoin(managerStaff, eq(staff.managerStaffId, managerStaff.id))
+        .leftJoin(staffPhotos, eq(staff.id, staffPhotos.staffId))
         .where(eq(staff.id, staffId))
         .limit(1);
       if (!row) {
@@ -553,7 +599,12 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         throw AppError.forbidden();
       }
 
-      return hydrateSingleStaffDetail(principal, row.staff, toManagerSummary(row.manager));
+      return hydrateSingleStaffDetail(
+        principal,
+        row.staff,
+        toManagerSummary(row.manager),
+        toPhotoVersion(row.photoSha256),
+      );
     },
 
     async createStaff(principal, input, meta) {
@@ -754,6 +805,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
           branchMap,
           loginMap,
           managerSummary,
+          null,
           canReadSensitive,
         );
         return invited ? { ...detail, inviteEmailSent, warning } : detail;
@@ -1641,6 +1693,208 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         }
         throw error;
       }
+    },
+
+    async getStaffPhoto(principal, staffId) {
+      const [row] = await db
+        .select({
+          id: staff.id,
+          branchId: staff.branchId,
+          userId: staff.userId,
+        })
+        .from(staff)
+        .where(eq(staff.id, staffId))
+        .limit(1);
+
+      if (!row) {
+        // Deny callers without any staff read permission before disclosing existence.
+        if (!hasPermission(principal, HR_PERMISSIONS.STAFF_READ, 'any')) {
+          throw AppError.forbidden();
+        }
+        throw AppError.notFound('Staff member not found');
+      }
+
+      const isOwnRecord = row.userId !== null && row.userId === principal.userId;
+      const canReadBranch = hasPermission(principal, HR_PERMISSIONS.STAFF_READ, row.branchId);
+      if (!isOwnRecord && !canReadBranch) {
+        throw AppError.forbidden();
+      }
+
+      const photo = await photoStore.getPhoto(row.id);
+      if (!photo) {
+        throw AppError.notFound('Staff profile photo not found');
+      }
+      return photo;
+    },
+
+    async uploadStaffPhoto(principal, staffId, rawBuffer, meta) {
+      if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, 'any')) {
+        throw AppError.forbidden();
+      }
+
+      // Preflight authorization and active check BEFORE consuming upload quota or CPU on sharp.
+      const [preflight] = await db
+        .select({
+          id: staff.id,
+          branchId: staff.branchId,
+          isActive: staff.isActive,
+        })
+        .from(staff)
+        .where(eq(staff.id, staffId))
+        .limit(1);
+
+      if (!preflight) {
+        throw AppError.notFound('Staff member not found');
+      }
+      if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, preflight.branchId)) {
+        throw AppError.forbidden();
+      }
+      if (!preflight.isActive) {
+        throw AppError.conflict('Cannot upload a profile photo for a deactivated staff member');
+      }
+
+      const currentTime = now();
+      await rateLimiter.consume(
+        RATE_LIMIT_POLICIES.staffPhotoUpload,
+        { ip: meta?.ipAddress ?? 'unknown', accountKey: principal.userId },
+        currentTime,
+      );
+
+      // Validate magic bytes, decode, strip EXIF/GPS, crop/resize 512x512, re-encode WebP.
+      const processed = await processStaffPhoto(rawBuffer);
+
+      return db.transaction(async (tx) => {
+        const [locked] = await tx
+          .select({
+            id: staff.id,
+            branchId: staff.branchId,
+            isActive: staff.isActive,
+          })
+          .from(staff)
+          .where(eq(staff.id, staffId))
+          .for('update');
+
+        if (!locked) {
+          throw AppError.notFound('Staff member not found');
+        }
+        if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, locked.branchId)) {
+          throw AppError.forbidden();
+        }
+        if (!locked.isActive) {
+          throw AppError.conflict('Cannot upload a profile photo for a deactivated staff member');
+        }
+
+        const { previousSha256 } = await photoStore.upsertPhoto(
+          {
+            staffId: locked.id,
+            contentType: processed.contentType,
+            byteSize: processed.byteSize,
+            sha256: processed.sha256,
+            data: processed.data,
+            now: currentTime,
+          },
+          tx,
+        );
+
+        await tx
+          .update(staff)
+          .set({ updatedAt: currentTime })
+          .where(eq(staff.id, locked.id));
+
+        await auditService.record(
+          {
+            actorUserId: principal.userId,
+            branchId: locked.branchId,
+            action: 'hr.staff.photo_updated',
+            targetType: 'staff',
+            targetId: locked.id,
+            outcome: 'success',
+            metadata: {
+              contentType: processed.contentType,
+              byteSize: processed.byteSize,
+              sha256: processed.sha256,
+              previousSha256,
+              replaced: previousSha256 !== null,
+            },
+            ipAddress: meta?.ipAddress ?? null,
+            userAgent: meta?.userAgent ?? null,
+            requestId: meta?.requestId ?? null,
+          },
+          tx,
+        );
+
+        return {
+          staffId: locked.id,
+          photoVersion: processed.photoVersion,
+          contentType: processed.contentType,
+          byteSize: processed.byteSize,
+          updatedAt: currentTime.toISOString(),
+        };
+      });
+    },
+
+    async deleteStaffPhoto(principal, staffId, meta) {
+      if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, 'any')) {
+        throw AppError.forbidden();
+      }
+
+      const currentTime = now();
+
+      return db.transaction(async (tx) => {
+        const [locked] = await tx
+          .select({
+            id: staff.id,
+            branchId: staff.branchId,
+            isActive: staff.isActive,
+          })
+          .from(staff)
+          .where(eq(staff.id, staffId))
+          .for('update');
+
+        if (!locked) {
+          throw AppError.notFound('Staff member not found');
+        }
+        if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, locked.branchId)) {
+          throw AppError.forbidden();
+        }
+        if (!locked.isActive) {
+          throw AppError.conflict('Cannot remove a profile photo for a deactivated staff member');
+        }
+
+        const { previousSha256 } = await photoStore.deletePhoto(locked.id, tx);
+        if (previousSha256 === null) {
+          throw AppError.notFound('Staff profile photo not found');
+        }
+
+        await tx
+          .update(staff)
+          .set({ updatedAt: currentTime })
+          .where(eq(staff.id, locked.id));
+
+        await auditService.record(
+          {
+            actorUserId: principal.userId,
+            branchId: locked.branchId,
+            action: 'hr.staff.photo_removed',
+            targetType: 'staff',
+            targetId: locked.id,
+            outcome: 'success',
+            metadata: {
+              previousSha256,
+            },
+            ipAddress: meta?.ipAddress ?? null,
+            userAgent: meta?.userAgent ?? null,
+            requestId: meta?.requestId ?? null,
+          },
+          tx,
+        );
+
+        return {
+          staffId: locked.id,
+          photoVersion: null,
+          deleted: true,
+        };
+      });
     },
   };
 }

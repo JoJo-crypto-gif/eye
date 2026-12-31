@@ -23,7 +23,14 @@ import {
   hasPermissionForBranch,
 } from '../auth/access.js';
 import { formatAuthError } from '../auth/errors.js';
-import { StaffFormDialog, type StaffBranchOption } from './StaffFormDialog.js';
+import { getStaffInitials, StaffAvatar } from './StaffAvatar.js';
+import {
+  StaffFormDialog,
+  type StaffBranchOption,
+  type StaffSaveMeta,
+} from './StaffFormDialog.js';
+
+export { getStaffInitials };
 
 type StatusFilter = 'all' | 'active' | 'inactive';
 
@@ -75,12 +82,6 @@ export function resolveStaffEditFeedback(
 }
 
 const PAGE_SIZE = 20;
-
-export function getStaffInitials(firstName: string, lastName: string): string {
-  const first = firstName.trim().charAt(0);
-  const last = lastName.trim().charAt(0);
-  return `${first}${last}`.toUpperCase() || 'ST';
-}
 
 export function formatLoginStatusBadge(state: StaffLoginState): {
   label: string;
@@ -266,11 +267,13 @@ export function StaffPage({
     }
   }
 
-  async function handleSaved(saved: CreateStaffResponse) {
+  async function handleSaved(saved: CreateStaffResponse, saveMeta?: StaffSaveMeta) {
     const previousStaff = editingStaff;
     setDialogOpen(false);
     setEditingStaff(null);
-    if (previousStaff !== null) {
+    if (saveMeta?.photoWarning) {
+      setWarnBanner(saveMeta.photoWarning);
+    } else if (previousStaff !== null) {
       const feedback = resolveStaffEditFeedback(previousStaff, saved);
       if (feedback.kind === 'warn') {
         setWarnBanner(feedback.text);
@@ -587,12 +590,21 @@ export function StaffPage({
                       <tr key={record.id}>
                         <th scope="row">
                           <div className="staff-identity">
-                            <span
-                              className={`staff-avatar${!record.isActive ? ' staff-avatar--inactive' : record.loginStatus.state === 'active' ? ' staff-avatar--brand' : ''}`}
-                              aria-hidden="true"
-                            >
-                              {getStaffInitials(record.firstName, record.lastName)}
-                            </span>
+                            <StaffAvatar
+                              staffId={record.id}
+                              photoVersion={record.photoVersion}
+                              firstName={record.firstName}
+                              lastName={record.lastName}
+                              size="sm"
+                              tone={
+                                !record.isActive
+                                  ? 'inactive'
+                                  : record.loginStatus.state === 'active'
+                                    ? 'brand'
+                                    : 'default'
+                              }
+                              decorative
+                            />
                             <div className="staff-name-cell">
                               <a
                                 href={`/staff/${record.id}`}
@@ -710,7 +722,7 @@ export function StaffPage({
           me={me}
           staff={editingStaff}
           writableBranches={writableBranches}
-          onSaved={(saved) => void handleSaved(saved)}
+          onSaved={(saved, saveMeta) => void handleSaved(saved, saveMeta)}
           onCancel={() => {
             setDialogOpen(false);
             setEditingStaff(null);

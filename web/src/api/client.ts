@@ -126,6 +126,9 @@ export function onUnauthorized(listener: UnauthorizedListener): () => void {
 export type ApiRequestOptions<TResponse> = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
+  /** Optional raw binary body (e.g. image uploads) paired with `contentType`. */
+  rawBody?: Blob | ArrayBuffer | Uint8Array;
+  contentType?: string;
   schema: ResponseParser<TResponse>;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
@@ -157,8 +160,18 @@ export async function apiRequest<TResponse>(
     headers[CSRF_HEADER_NAME] = inMemoryCsrfToken;
   }
 
-  let serializedBody: string | undefined;
-  if (options.body !== undefined) {
+  let serializedBody: BodyInit | undefined;
+  if (options.rawBody !== undefined) {
+    if (options.contentType) {
+      headers['Content-Type'] = options.contentType;
+    }
+    serializedBody =
+      options.rawBody instanceof Uint8Array
+        ? new Blob([options.rawBody.buffer as ArrayBuffer], {
+            type: options.contentType ?? 'application/octet-stream',
+          })
+        : options.rawBody;
+  } else if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
     serializedBody = JSON.stringify(options.body);
   }

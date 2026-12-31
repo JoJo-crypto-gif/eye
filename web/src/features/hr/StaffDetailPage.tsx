@@ -3,6 +3,7 @@ import {
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
   STAFF_GENDER_LABELS,
+  STAFF_PHOTO_ALLOWED_MIME_TYPES,
   type AuthMeResponse,
   type ResetStaffLoginResponse,
   type StaffDetail,
@@ -12,9 +13,11 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { fetchBranches } from '../../api/branches.js';
 import {
   createStaffLogin,
+  deleteStaffPhoto,
   fetchStaffById,
   resendStaffInvite,
   resetStaffLogin,
+  uploadStaffPhoto,
 } from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { FloatingField } from '../../components/FloatingField.js';
@@ -25,6 +28,7 @@ import { hasAnyPermission, hasPermissionForBranch, isGlobalAdminUser } from '../
 import { ReauthDialog } from '../auth/components/ReauthDialog.js';
 import { formatAuthError, isReauthRequiredError } from '../auth/errors.js';
 import { StaffRolesCard } from '../roles/StaffRolesCard.js';
+import { StaffAvatar } from './StaffAvatar.js';
 import { StaffFormDialog, type StaffBranchOption } from './StaffFormDialog.js';
 import {
   DeactivateStaffDialog,
@@ -32,6 +36,7 @@ import {
   ResetStaffLoginDialog,
 } from './StaffLifecycleDialogs.js';
 import { formatLoginStatusBadge } from './StaffPage.js';
+import { validateStaffPhotoFile } from './StaffPhotoPicker.js';
 
 export type StaffDetailPageProps = {
   me: AuthMeResponse;
@@ -140,6 +145,9 @@ export function StaffDetailPage({
   const [rolesRefreshKey, setRolesRefreshKey] = useState(0);
   const [inviteEmailInput, setInviteEmailInput] = useState('');
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputId = useId();
 
   useEffect(() => {
     setReauthenticatedUntil(me.reauthenticatedUntil);
@@ -373,6 +381,47 @@ export function StaffDetailPage({
     }
   }
 
+  async function handleDirectPhotoSelect(file: File | undefined) {
+    if (!record || !file) return;
+    const validationError = validateStaffPhotoFile(file);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setError(null);
+    setBanner(null);
+    setPhotoBusy(true);
+    try {
+      const saved = await uploadStaffPhoto(record.id, file);
+      setRecord((prev) =>
+        prev
+          ? { ...prev, photoVersion: saved.photoVersion, updatedAt: saved.updatedAt }
+          : prev,
+      );
+      toast.success('Profile photo updated.');
+    } catch (err: unknown) {
+      setError(formatAuthError(err, 'Could not upload profile photo.'));
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  async function handleDirectPhotoRemove() {
+    if (!record || !record.photoVersion) return;
+    setError(null);
+    setBanner(null);
+    setPhotoBusy(true);
+    try {
+      await deleteStaffPhoto(record.id);
+      setRecord((prev) => (prev ? { ...prev, photoVersion: null } : prev));
+      toast.success('Profile photo removed.');
+    } catch (err: unknown) {
+      setError(formatAuthError(err, 'Could not remove profile photo.'));
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
   return (
     <div className="dashboard-stack">
       <div className="detail-breadcrumb">
@@ -450,6 +499,79 @@ export function StaffDetailPage({
               </>
             }
           />
+
+          <section className="security-card staff-detail-photo-card" aria-label="Profile photo">
+            <div className="staff-detail-identity">
+              <StaffAvatar
+                staffId={record.id}
+                photoVersion={record.photoVersion}
+                firstName={record.firstName}
+                lastName={record.lastName}
+                size="lg"
+                tone={
+                  !record.isActive
+                    ? 'inactive'
+                    : record.loginStatus.state === 'active'
+                      ? 'brand'
+                      : 'default'
+                }
+              />
+              <div className="staff-detail-identity-meta">
+                <p className="staff-detail-identity-label">
+                  {record.photoVersion ? 'Profile photo on file' : 'No profile photo uploaded'}
+                </p>
+                <p className="field-hint">
+                  {canEditRecord
+                    ? 'JPEG, PNG, or WebP up to 2 MB. Automatically cropped to 512×512 WebP with metadata stripped.'
+                    : 'Staff profile photo (managed by authorized HR staff).'}
+                </p>
+                {canEditRecord ? (
+                  <div className="btn-row" style={{ marginBlockStart: '0.5rem' }}>
+                    <input
+                      ref={photoInputRef}
+                      id={photoInputId}
+                      type="file"
+                      accept={STAFF_PHOTO_ALLOWED_MIME_TYPES.join(',')}
+                      className="visually-hidden"
+                      disabled={photoBusy}
+                      onChange={(event) => {
+                        void handleDirectPhotoSelect(event.target.files?.[0]);
+                        event.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm t-press t-focus-ring"
+                      disabled={photoBusy}
+                      aria-busy={photoBusy || undefined}
+                      onClick={() => photoInputRef.current?.click()}
+                    >
+                      {photoBusy ? (
+                        <>
+                          <Spinner size={14} decorative />
+                          <span>Updating…</span>
+                        </>
+                      ) : record.photoVersion ? (
+                        'Change photo'
+                      ) : (
+                        'Upload photo'
+                      )}
+                    </button>
+                    {record.photoVersion ? (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm t-press t-focus-ring"
+                        disabled={photoBusy}
+                        onClick={() => void handleDirectPhotoRemove()}
+                      >
+                        Remove photo
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </section>
 
           <div className="security-grid">
             <section className="security-card" aria-labelledby="staff-profile-heading">
@@ -783,11 +905,13 @@ export function StaffDetailPage({
               me={me}
               staff={record}
               writableBranches={writableBranches}
-              onSaved={(saved) => {
+              onSaved={(saved, saveMeta) => {
                 const feedback = resolveStaffDetailEditFeedback(record, saved);
                 setEditOpen(false);
                 setRecord(saved);
-                if (feedback.kind === 'warn') {
+                if (saveMeta?.photoWarning) {
+                  setBanner({ kind: 'warn', text: saveMeta.photoWarning });
+                } else if (feedback.kind === 'warn') {
                   setBanner({ kind: 'warn', text: feedback.text });
                 } else {
                   setBanner(null);

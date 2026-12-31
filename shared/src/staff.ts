@@ -164,6 +164,31 @@ export const staffManagerSummarySchema = z.object({
 });
 export type StaffManagerSummary = z.infer<typeof staffManagerSummarySchema>;
 
+export const STAFF_PHOTO_MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+export const STAFF_PHOTO_MAX_STORED_BYTES = 512 * 1024;
+export const STAFF_PHOTO_ALLOWED_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+] as const;
+export type StaffPhotoAllowedMimeType = (typeof STAFF_PHOTO_ALLOWED_MIME_TYPES)[number];
+
+export const staffPhotoMetadataSchema = z.object({
+  staffId: z.string().uuid(),
+  photoVersion: z.string().min(1),
+  contentType: z.literal('image/webp'),
+  byteSize: z.number().int().positive(),
+  updatedAt: z.iso.datetime(),
+});
+export type StaffPhotoMetadata = z.infer<typeof staffPhotoMetadataSchema>;
+
+export const deleteStaffPhotoResponseSchema = z.object({
+  staffId: z.string().uuid(),
+  photoVersion: z.null(),
+  deleted: z.boolean(),
+});
+export type DeleteStaffPhotoResponse = z.infer<typeof deleteStaffPhotoResponseSchema>;
+
 export const staffLoginStateSchema = z.enum(['none', 'invited', 'active', 'disabled']);
 export type StaffLoginState = z.infer<typeof staffLoginStateSchema>;
 
@@ -196,6 +221,7 @@ export const staffSchema = z.object({
   emergencyContactName: z.string().nullable(),
   emergencyContactRelationship: z.string().nullable(),
   emergencyContactPhone: z.string().nullable(),
+  photoVersion: z.string().nullable(),
   isActive: z.boolean(),
   deactivatedAt: z.iso.datetime().nullable(),
   loginStatus: staffLoginStatusSchema,

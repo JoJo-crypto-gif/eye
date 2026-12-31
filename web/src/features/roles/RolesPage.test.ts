@@ -172,6 +172,7 @@ const staffWithLogin: StaffSummary = {
   emergencyContactName: null,
   emergencyContactRelationship: null,
   emergencyContactPhone: null,
+  photoVersion: null,
   isActive: true,
   deactivatedAt: null,
   loginStatus: {

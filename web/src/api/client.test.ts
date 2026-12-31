@@ -25,12 +25,15 @@ import {
   createStaff,
   createStaffLogin,
   deactivateStaff,
+  deleteStaffPhoto,
   fetchStaffById,
   fetchStaffList,
+  getStaffPhotoUrl,
   reactivateStaff,
   resendStaffInvite,
   resetStaffLogin,
   updateStaff,
+  uploadStaffPhoto,
 } from './staff.js';
 import {
   ApiClientError,
@@ -395,6 +398,7 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
       emergencyContactName: null,
       emergencyContactRelationship: null,
       emergencyContactPhone: null,
+      photoVersion: null,
       isActive: true,
       deactivatedAt: null,
       loginStatus: { state: 'none' as const, userId: null, loginEmail: null },
@@ -530,6 +534,43 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
     expect(deactRes.disabledLogin).toBe(true);
     expect(calls.at(-1)?.method).toBe('POST');
     expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/deactivate`);
+    expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
+
+    // Photo URL + binary upload/delete send CSRF token and proper Content-Type
+    expect(getStaffPhotoUrl(staffId, 'abc123')).toBe(`/api/v1/staff/${staffId}/photo?v=abc123`);
+    let photoUploadContentType: string | undefined;
+    let photoUploadCsrf: string | undefined;
+    let photoUploadMethod: string | undefined;
+    const uploadedMeta = await uploadStaffPhoto(
+      staffId,
+      new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }),
+      {
+        fetchImpl: async (_input, init) => {
+          const headers = (init?.headers ?? {}) as Record<string, string>;
+          photoUploadContentType = headers['Content-Type'];
+          photoUploadCsrf = headers[CSRF_HEADER_NAME];
+          photoUploadMethod = init?.method;
+          return jsonResponse({
+            staffId,
+            photoVersion: 'deadbeef01234567',
+            contentType: 'image/webp',
+            byteSize: 4096,
+            updatedAt: '2026-12-30T11:00:00.000Z',
+          });
+        },
+      },
+    );
+    expect(photoUploadMethod).toBe('PUT');
+    expect(photoUploadContentType).toBe('image/png');
+    expect(photoUploadCsrf).toBe('staff-csrf-token');
+    expect(uploadedMeta.photoVersion).toBe('deadbeef01234567');
+
+    const deletedMeta = await deleteStaffPhoto(staffId, {
+      fetchImpl: makeFetch({ staffId, photoVersion: null, deleted: true }),
+    });
+    expect(deletedMeta.deleted).toBe(true);
+    expect(calls.at(-1)?.method).toBe('DELETE');
+    expect(calls.at(-1)?.url).toBe(`/api/v1/staff/${staffId}/photo`);
     expect(calls.at(-1)?.csrf).toBe('staff-csrf-token');
 
     const reactRes = await reactivateStaff(

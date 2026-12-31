@@ -26,6 +26,7 @@ import {
   ResetStaffLoginDialog,
 } from './StaffLifecycleDialogs.js';
 import { getStaffInitials, resolveStaffEditFeedback, StaffPage } from './StaffPage.js';
+import { validateStaffPhotoFile } from './StaffPhotoPicker.js';
 
 const BRANCH_A = '01950000-0000-7000-8000-000000000101';
 const BRANCH_B = '01950000-0000-7000-8000-000000000102';
@@ -52,6 +53,7 @@ const activeStaffRecord: StaffSummary = {
   emergencyContactName: 'Charles Babbage',
   emergencyContactRelationship: 'Colleague',
   emergencyContactPhone: '+1 (555) 010-9999',
+  photoVersion: 'a1b2c3d4e5f60718',
   isActive: true,
   deactivatedAt: null,
   loginStatus: { state: 'none', userId: null, loginEmail: null },
@@ -101,6 +103,7 @@ const inactiveStaffRecord: StaffSummary = {
   emergencyContactName: null,
   emergencyContactRelationship: null,
   emergencyContactPhone: null,
+  photoVersion: null,
   isActive: false,
   deactivatedAt: '2026-12-28T12:00:00.000Z',
   loginStatus: {
@@ -275,6 +278,9 @@ describe('Staff directory and detail UI', () => {
     expect(html).toContain('<th scope="col">Staff member</th>');
     expect(html).toContain('Ada Lovelace');
     expect(html).toContain('staff-avatar');
+    expect(html).toContain('/api/v1/staff/01950000-0000-7000-8000-000000000201/photo?v=a1b2c3d4e5f60718');
+    expect(html).toContain('Profile photo (optional)');
+    expect(html).toContain('t-dropzone');
     expect(html).toContain('directory-toolbar');
     expect(html).toContain('row-actions-trigger');
     expect(html).toContain('aria-haspopup="menu"');
@@ -369,6 +375,9 @@ describe('Staff directory and detail UI', () => {
       }),
     );
     expect(hrActiveHtml).toContain('Ada Augusta Lovelace');
+    expect(hrActiveHtml).toContain('Profile photo on file');
+    expect(hrActiveHtml).toContain('Change photo');
+    expect(hrActiveHtml).toContain('Remove photo');
     expect(hrActiveHtml).toContain('EMP-001');
     expect(hrActiveHtml).toContain('Main Eye Clinic');
     expect(hrActiveHtml).toContain('Full-time');
@@ -428,6 +437,9 @@ describe('Staff directory and detail UI', () => {
       }),
     );
     expect(bmActiveHtml).toContain('Ada Augusta Lovelace');
+    expect(bmActiveHtml).toContain('Profile photo on file');
+    expect(bmActiveHtml).not.toContain('Change photo');
+    expect(bmActiveHtml).not.toContain('Remove photo');
     expect(bmActiveHtml).toContain('Charles Babbage');
     expect(bmActiveHtml).toContain('hr.staff.sensitive.read');
     expect(bmActiveHtml).not.toContain('GHA-123456789-0');
@@ -627,5 +639,15 @@ describe('Staff directory and detail UI', () => {
       text: 'Invite email was not sent — click Resend invite to try again.',
     });
     expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('validates staff photo file MIME type and size client-side', () => {
+    expect(validateStaffPhotoFile({ type: 'image/jpeg', size: 1024 })).toBeNull();
+    expect(validateStaffPhotoFile({ type: 'image/png', size: 2 * 1024 * 1024 })).toBeNull();
+    expect(validateStaffPhotoFile({ type: 'image/webp', size: 50_000 })).toBeNull();
+    expect(validateStaffPhotoFile({ type: 'image/svg+xml', size: 500 })).toMatch(/JPEG, PNG, or WebP/i);
+    expect(validateStaffPhotoFile({ type: 'application/pdf', size: 500 })).toMatch(/JPEG, PNG, or WebP/i);
+    expect(validateStaffPhotoFile({ type: 'image/png', size: 0 })).toMatch(/empty/i);
+    expect(validateStaffPhotoFile({ type: 'image/jpeg', size: 2 * 1024 * 1024 + 1 })).toMatch(/2 MB/i);
   });
 });

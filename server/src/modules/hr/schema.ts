@@ -2,8 +2,10 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  customType,
   date,
   index,
+  integer,
   pgTable,
   text,
   timestamp,
@@ -11,6 +13,12 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+});
 import { branches, users } from '../../platform/db/schema/index.js';
 
 /**
@@ -91,3 +99,32 @@ export const staff = pgTable(
 
 export type StaffRow = typeof staff.$inferSelect;
 export type NewStaffRow = typeof staff.$inferInsert;
+
+/**
+ * Stateless PostgreSQL storage for sanitized, resized staff profile avatars (`512x512` WebP).
+ * Stored in a separate table from `staff` so directory queries never load binary image bytes.
+ */
+export const staffPhotos = pgTable(
+  'staff_photos',
+  {
+    staffId: uuid('staff_id')
+      .primaryKey()
+      .references(() => staff.id, { onDelete: 'cascade' }),
+    contentType: text('content_type').notNull(),
+    byteSize: integer('byte_size').notNull(),
+    sha256: text('sha256').notNull(),
+    data: bytea('data').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check('staff_photos_content_type_chk', sql`${table.contentType} = 'image/webp'`),
+    check(
+      'staff_photos_byte_size_chk',
+      sql`${table.byteSize} > 0 AND ${table.byteSize} <= 524288`,
+    ),
+  ],
+);
+
+export type StaffPhotoRow = typeof staffPhotos.$inferSelect;
+export type NewStaffPhotoRow = typeof staffPhotos.$inferInsert;

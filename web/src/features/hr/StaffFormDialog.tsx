@@ -15,7 +15,13 @@ import {
   type StaffSummary,
 } from '@eye-clinic/shared';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { createStaff, fetchStaffList, updateStaff } from '../../api/staff.js';
+import {
+  createStaff,
+  deleteStaffPhoto,
+  fetchStaffList,
+  updateStaff,
+  uploadStaffPhoto,
+} from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import {
   FloatingField,
@@ -27,15 +33,20 @@ import { ToggleSwitch } from '../../components/ToggleSwitch.js';
 import { isReducedMotionActive, readMotionTokenMs } from '../../styles/motion-utils.js';
 import { hasAnyPermission, hasPermissionForBranch } from '../auth/access.js';
 import { formatAuthError } from '../auth/errors.js';
+import { StaffPhotoPicker } from './StaffPhotoPicker.js';
 
 export type StaffBranchOption = Pick<BranchSummary, 'id' | 'code' | 'name' | 'isActive'>;
+
+export type StaffSaveMeta = {
+  photoWarning?: string | null;
+};
 
 export type StaffFormDialogProps = {
   open: boolean;
   me: AuthMeResponse;
   staff: StaffDetail | null;
   writableBranches: readonly StaffBranchOption[];
-  onSaved: (staff: CreateStaffResponse) => void;
+  onSaved: (staff: CreateStaffResponse, meta?: StaffSaveMeta) => void;
   onCancel: () => void;
   /** Optional initial branch selection override (used by render tests). */
   initialBranchId?: string;
@@ -159,6 +170,9 @@ export function StaffFormDialog({
   const [nationalIdNumber, setNationalIdNumber] = useState(staff?.nationalIdNumber ?? '');
   const [residentialAddress, setResidentialAddress] = useState(staff?.residentialAddress ?? '');
   const [createLogin, setCreateLogin] = useState(false);
+  const [pendingPhotoFile, setPendingPhotoFile] = useState<File | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [removeExistingPhoto, setRemoveExistingPhoto] = useState(false);
 
   const [managerOptions, setManagerOptions] = useState<StaffManagerSummary[]>(() =>
     initialManagerOptions ? [...initialManagerOptions] : [],
@@ -212,9 +226,23 @@ export function StaffFormDialog({
     setNationalIdNumber(staff?.nationalIdNumber ?? '');
     setResidentialAddress(staff?.residentialAddress ?? '');
     setCreateLogin(false);
+    setPendingPhotoFile(null);
+    setRemoveExistingPhoto(false);
     setError(null);
     setBusy(false);
   }, [open, staff, selectableBranches, initialBranchId]);
+
+  useEffect(() => {
+    if (!pendingPhotoFile) {
+      setPhotoPreviewUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(pendingPhotoFile);
+    setPhotoPreviewUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [pendingPhotoFile]);
 
   useEffect(() => {
     if (!open || !canReadStaffList || initialManagerOptions !== undefined) return;
@@ -408,14 +436,39 @@ export function StaffFormDialog({
           }
         : {};
 
-      const saved = isEdit
+      let saved: CreateStaffResponse = isEdit
         ? await updateStaff(staff.id, { ...operationalPayload, ...sensitivePayload })
         : await createStaff({
             ...operationalPayload,
             ...sensitivePayload,
             createLogin: shouldCreateLogin,
           });
-      onSaved(saved);
+
+      let photoWarning: string | null = null;
+      if (pendingPhotoFile) {
+        try {
+          const uploaded = await uploadStaffPhoto(saved.id, pendingPhotoFile);
+          saved = {
+            ...saved,
+            photoVersion: uploaded.photoVersion,
+            updatedAt: uploaded.updatedAt,
+          };
+        } catch (photoErr: unknown) {
+          photoWarning = `Staff record was saved, but the profile photo could not be uploaded (${formatAuthError(photoErr, 'upload failed')}). You can retry on their profile.`;
+        }
+      } else if (isEdit && removeExistingPhoto && staff.photoVersion) {
+        try {
+          await deleteStaffPhoto(saved.id);
+          saved = {
+            ...saved,
+            photoVersion: null,
+          };
+        } catch (photoErr: unknown) {
+          photoWarning = `Staff details were saved, but the existing profile photo could not be removed (${formatAuthError(photoErr, 'removal failed')}).`;
+        }
+      }
+
+      onSaved(saved, photoWarning ? { photoWarning } : undefined);
     } catch (err: unknown) {
       setError(formatAuthError(err, 'Could not save staff record.'));
     } finally {
@@ -458,6 +511,31 @@ export function StaffFormDialog({
         {error ? <AlertBanner kind="error">{error}</AlertBanner> : null}
 
         <form onSubmit={handleSubmit} aria-labelledby={titleId}>
+          <fieldset className="form-section">
+            <legend className="form-section-legend">Profile photo (optional)</legend>
+            <StaffPhotoPicker
+              staffId={staff?.id}
+              currentPhotoVersion={staff?.photoVersion ?? null}
+              previewUrl={photoPreviewUrl}
+              selectedFileName={pendingPhotoFile?.name ?? null}
+              removedExisting={removeExistingPhoto}
+              firstName={firstName || staff?.firstName || ''}
+              lastName={lastName || staff?.lastName || ''}
+              disabled={busy}
+              onSelectFile={(file) => {
+                setPendingPhotoFile(file);
+                setRemoveExistingPhoto(false);
+              }}
+              onClearOrRemove={() => {
+                if (pendingPhotoFile) {
+                  setPendingPhotoFile(null);
+                } else if (staff?.photoVersion) {
+                  setRemoveExistingPhoto(true);
+                }
+              }}
+            />
+          </fieldset>
+
           <fieldset className="form-section">
             <legend className="form-section-legend">Identity &amp; branch</legend>
 

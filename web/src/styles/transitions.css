@@ -152,6 +152,12 @@
   --dropdown-closing-scale: var(--scale-tiny);
   --dropdown-ease: var(--motion-ease);
 
+  /* File dropzone (51-file-dropzone) */
+  --dropzone-dur: var(--duration-quick);
+  --dropzone-scale: 1.01;
+  --dropzone-lift: 3px;
+  --dropzone-ease: var(--motion-ease);
+
   /* Learn more hover (24-learn-more-hover) */
   --learn-shift: 2px;
   --learn-spread: 8deg;
@@ -1311,4 +1317,45 @@ dialog.t-modal.is-closing::backdrop {
 :root[data-motion='reduced'] .sidebar-group-trigger {
   transition: none !important;
   transform: none !important;
+}
+
+/* ── File dropzone (51-file-dropzone) ─────────────────────────────────────── */
+.t-dropzone {
+  transition:
+    border-color var(--dropzone-dur) ease,
+    background-color var(--dropzone-dur) ease,
+    scale var(--dropzone-dur) var(--dropzone-ease);
+}
+.t-dropzone[data-drag-over] {
+  scale: var(--dropzone-scale);
+}
+.t-dropzone-icon {
+  transition: translate var(--dropzone-dur) var(--dropzone-ease);
+}
+.t-dropzone[data-drag-over] .t-dropzone-icon {
+  translate: 0 calc(var(--dropzone-lift) * -1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .t-dropzone,
+  :root:not([data-motion='full']) .t-dropzone-icon {
+    transition-property: opacity, border-color, background-color !important;
+  }
+  :root:not([data-motion='full']) .t-dropzone[data-drag-over] {
+    scale: 1;
+  }
+  :root:not([data-motion='full']) .t-dropzone[data-drag-over] .t-dropzone-icon {
+    translate: none;
+  }
+}
+
+:root[data-motion='reduced'] .t-dropzone,
+:root[data-motion='reduced'] .t-dropzone-icon {
+  transition-property: opacity, border-color, background-color !important;
+}
+:root[data-motion='reduced'] .t-dropzone[data-drag-over] {
+  scale: 1;
+}
+:root[data-motion='reduced'] .t-dropzone[data-drag-over] .t-dropzone-icon {
+  translate: none;
 }
