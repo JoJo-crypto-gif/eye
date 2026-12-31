@@ -964,8 +964,8 @@ describe('Staff directory and detail UI', () => {
     expect(crossTabError?.message).toMatch(/future/i);
   });
 
-  it('renders Create mode guided stepper with animated progress bar (4 vs 3 steps) and Edit mode clickable section tabs', () => {
-    // Create mode WITH sensitive read: 4 steps, progressbar max=4, Next on step 1
+  it('renders Create mode guided stepper (4 vs 3 steps) and Edit mode clickable section tabs', () => {
+    // Create mode WITH sensitive read: 4 steps, animated connectors, Next on step 1
     const createStep1Html = renderToStaticMarkup(
       createElement(StaffFormDialog, {
         open: true,
@@ -977,9 +977,9 @@ describe('Staff directory and detail UI', () => {
       }),
     );
     expect(createStep1Html).toContain('staff-stepper t-stepper');
-    expect(createStep1Html).toContain('role="progressbar"');
-    expect(createStep1Html).toContain('aria-valuemax="4"');
-    expect(createStep1Html).toContain('aria-valuenow="1"');
+    expect(createStep1Html).toContain('t-stepper-connector-fill');
+    expect(createStep1Html).not.toContain('role="progressbar"');
+    expect((createStep1Html.match(/class="staff-stepper-item t-stepper-item"/g) ?? []).length).toBe(4);
     expect(createStep1Html).toContain('Step 1 of 4');
     expect(createStep1Html).toContain('aria-current="step"');
     expect(createStep1Html).toContain('Personal');
@@ -1019,7 +1019,7 @@ describe('Staff directory and detail UI', () => {
         onCancel: () => {},
       }),
     );
-    expect(createClerkStep3Html).toContain('aria-valuemax="3"');
+    expect((createClerkStep3Html.match(/class="staff-stepper-item t-stepper-item"/g) ?? []).length).toBe(3);
     expect(createClerkStep3Html).toContain('Step 3 of 3');
     expect(createClerkStep3Html).toContain('>Back<');
     expect(createClerkStep3Html).toContain('>Create staff<');

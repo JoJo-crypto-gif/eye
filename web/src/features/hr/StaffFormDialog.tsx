@@ -20,7 +20,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {
@@ -802,11 +801,6 @@ export function StaffFormDialog({
     }
   }
 
-  const progressFraction = (safeStepIndex + 1) / steps.length;
-  const progressFillStyle = {
-    '--value': String(progressFraction),
-  } as CSSProperties;
-
   const getTabId = (stepId: StaffFormStepId) => `${stepNavPrefix}-tab-${stepId}`;
   const getPanelId = (stepId: StaffFormStepId) => `${stepNavPrefix}-panel-${stepId}`;
 
@@ -928,18 +922,6 @@ export function StaffFormDialog({
                 );
               })}
             </ol>
-
-            <div
-              className="t-progress"
-              role="progressbar"
-              aria-label="Staff setup progress"
-              aria-valuemin={1}
-              aria-valuemax={steps.length}
-              aria-valuenow={safeStepIndex + 1}
-              aria-valuetext={`Step ${safeStepIndex + 1} of ${steps.length}: ${activeStep.label}`}
-            >
-              <div className="t-progress-fill" style={progressFillStyle} />
-            </div>
           </nav>
         )}
 

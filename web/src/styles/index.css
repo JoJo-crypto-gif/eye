@@ -3912,9 +3912,9 @@ dialog.app-dialog::backdrop {
 }
 
 .staff-stepper-item[data-state='complete'] .staff-stepper-dot {
-  background: var(--success-bg);
-  border-color: var(--success-border);
-  color: var(--success-ink);
+  background: var(--brand-orange-btn);
+  border-color: var(--brand-orange-btn);
+  color: var(--on-brand-orange);
 }
 
 .staff-stepper-label {
