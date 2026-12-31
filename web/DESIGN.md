@@ -250,6 +250,8 @@ components:
 
 **Creative North Star: "Floating Strips"**
 
+`web/DESIGN.md` is the canonical source for colours, typography, spacing, shapes, elevation, and component styling across `web/` (implemented in `web/src/styles/tokens.css`). Pair it with `docs/ui-guidelines.md` for screen-building rules (forms, tables, dialogs, loading/error/toast states, accessibility, motion, and responsive checkpoints).
+
 Floating Strips treats every clinical ERP directory like a calibrated optical tray under bright reception daylight: crisp, detached pure-white record strips resting directly on a cool-mist canvas with quiet visual restraint. Instead of boxing rows into dense spreadsheet grids or decorating chrome with competing blocks of orange, the interface lets horizontal breathing room, subtle `1px` hairlines, and clean typographic hierarchy do the scanning work so multi-branch administrators and HR teams move at speed without visual fatigue.
 
 Every interactive control carries soft, purposeful micro-animation grounded in Transitions.dev recipes—tactile press compression, gentle `-1px` row hover elevation with warm perimeter highlighting, smooth origin-aware dropdown menus, and instant keyboard focus borders—while honoring both OS `prefers-reduced-motion` and the explicit in-app reduced-motion toggle. The system deliberately refuses boxy outer table wrappers, drop shadows on resting cards or rows, one-sided decorative accent stripes, giant orange background washes, and external font CDNs.

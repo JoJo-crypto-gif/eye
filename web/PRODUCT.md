@@ -30,8 +30,8 @@ web
 
 ## Brand Commitments
 - **Clinic name:** Third Eyecare & Vision Centre
-- **Brand colours:** Exact clinic logo orange (`#FA6700`), white, and near-black (orange for focus, active state, and key actions—never giant backgrounds; errors, warnings, and success distinct from orange and never colour-only).
-- **Existing assets:** Login hero photo (`web/src/features/auth/assets/login-hero.jpg`), self-hosted Outfit variable font (`web/src/styles/fonts/`), Transitions.dev motion recipes (`web/src/styles/transitions.css`).
+- **Brand colours:** Exact clinic logo orange (`#FA6700`) for logo and accents, accessible action orange (`#C84B00`) with bold white text for primary buttons, white, and near-black (orange for focus, active state, and key actions—never giant backgrounds; errors, warnings, and success distinct from orange and never colour-only). See `web/DESIGN.md` for the full palette.
+- **Existing assets:** Login hero photo (`web/src/features/auth/assets/login-hero.jpg`), self-hosted Outfit and Inter variable fonts (`web/src/styles/fonts/`), Transitions.dev motion recipes (`web/src/styles/transitions.css`).
 
 ## Evidence on Hand
 - Real frontend implementation under `web/src/` covering all shipped auth, branch, staff, role, and settings screens.

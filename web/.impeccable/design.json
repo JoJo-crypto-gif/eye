@@ -937,7 +937,7 @@
   ],
   "narrative": {
     "northStar": "Floating Strips",
-    "overview": "Floating Strips treats every clinical ERP directory like a calibrated optical tray under bright reception daylight: crisp, detached pure-white record strips resting directly on a cool-mist canvas with quiet visual restraint. Instead of boxing rows into dense spreadsheet grids or decorating chrome with competing blocks of orange, the interface lets horizontal breathing room, subtle `1px` hairlines, and clean typographic hierarchy do the scanning work so multi-branch administrators and HR teams move at speed without visual fatigue.\n\nEvery interactive control carries soft, purposeful micro-animation grounded in Transitions.dev recipes—tactile press compression, gentle `-1px` row hover elevation with warm perimeter highlighting, smooth origin-aware dropdown menus, and instant keyboard focus borders—while honoring both OS `prefers-reduced-motion` and the explicit in-app reduced-motion toggle. The system deliberately refuses boxy outer table wrappers, drop shadows on resting cards or rows, one-sided decorative accent stripes, giant orange background washes, and external font CDNs.",
+    "overview": "`web/DESIGN.md` is the canonical source for colours, typography, spacing, shapes, elevation, and component styling across `web/` (implemented in `web/src/styles/tokens.css`). Pair it with `docs/ui-guidelines.md` for screen-building rules (forms, tables, dialogs, loading/error/toast states, accessibility, motion, and responsive checkpoints).\n\nFloating Strips treats every clinical ERP directory like a calibrated optical tray under bright reception daylight: crisp, detached pure-white record strips resting directly on a cool-mist canvas with quiet visual restraint. Instead of boxing rows into dense spreadsheet grids or decorating chrome with competing blocks of orange, the interface lets horizontal breathing room, subtle `1px` hairlines, and clean typographic hierarchy do the scanning work so multi-branch administrators and HR teams move at speed without visual fatigue.\n\nEvery interactive control carries soft, purposeful micro-animation grounded in Transitions.dev recipes—tactile press compression, gentle `-1px` row hover elevation with warm perimeter highlighting, smooth origin-aware dropdown menus, and instant keyboard focus borders—while honoring both OS `prefers-reduced-motion` and the explicit in-app reduced-motion toggle. The system deliberately refuses boxy outer table wrappers, drop shadows on resting cards or rows, one-sided decorative accent stripes, giant orange background washes, and external font CDNs.",
     "keyCharacteristics": [
       "Pure-white detached row strips (`11px` radius, `6px` vertical spacing) resting directly on a cool-mist canvas (`#edf0f4` light, `#0f1116` dark)",
       "Disciplined clinic-orange accent hierarchy separating emblem orange (`#fa6700`), WCAG AA capsule action orange (`#c84b00`), and accessible link ink (`#b83b0b`)",
@@ -988,6 +988,6 @@
   "designMdFingerprint": {
     "algorithm": "sha256",
     "normalization": "lf-v1",
-    "digest": "13601eac88a202ecfbeaba7bbfbae97f67b7b8e5cf5265234281eafdbcf3a979"
+    "digest": "7cf6559adeb40432bef0aed8238884b42fc867d0611b460f31d30ecfc8d31a04"
   }
 }
