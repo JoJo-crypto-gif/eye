@@ -163,10 +163,7 @@
   --dropzone-row-distance: var(--motion-distance-enter);
   --dropzone-ease: var(--motion-ease);
 
-  /* Progress bar (45-progress-bar) & Stepper progress */
-  --progress-dur: var(--duration-slow);
-  --progress-ease: var(--motion-ease);
-  --progress-h: 3px;
+  /* Stepper progress & directional step transitions */
   --stepper-dur: var(--duration-slow);
   --stepper-check-dur: var(--duration-fast);
   --stepper-ease: var(--motion-ease);
@@ -1468,27 +1465,6 @@ dialog.t-modal.is-closing::backdrop {
   filter: blur(var(--motion-blur-swap));
 }
 
-/* ── Progress bar (45-progress-bar) ───────────────────────────────────────── */
-.t-progress {
-  position: relative;
-  height: var(--progress-h);
-  border-radius: var(--radius-pill);
-  background: var(--border);
-  overflow: hidden;
-}
-.t-progress-fill {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--brand-orange);
-  transform-origin: left center;
-  scale: var(--value, 0) 1;
-  transition: scale var(--progress-dur) var(--progress-ease);
-}
-.t-progress-fill.is-reset {
-  transition: none;
-}
-
 /* ── Stepper progress & directional step panel reveal ─────────────────────── */
 .t-stepper-dot {
   transition:
@@ -1578,7 +1554,6 @@ dialog.t-modal.is-closing::backdrop {
     scale: 1;
     filter: none !important;
   }
-  :root:not([data-motion='full']) .t-progress-fill,
   :root:not([data-motion='full']) .t-stepper-connector-fill,
   :root:not([data-motion='full']) .t-stepper-dot,
   :root:not([data-motion='full']) .t-stepper-check path {
@@ -1610,7 +1585,6 @@ dialog.t-modal.is-closing::backdrop {
   scale: 1;
   filter: none !important;
 }
-:root[data-motion='reduced'] .t-progress-fill,
 :root[data-motion='reduced'] .t-stepper-connector-fill,
 :root[data-motion='reduced'] .t-stepper-dot,
 :root[data-motion='reduced'] .t-stepper-check path {

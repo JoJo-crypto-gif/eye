@@ -23,6 +23,7 @@ import {
   StaffFormDialog,
   validateAllStaffFormSteps,
   validateStaffFormStep,
+  validateStaffFormStepsBefore,
   type StaffFormValidationOptions,
   type StaffFormValidationValues,
 } from './StaffFormDialog.js';
@@ -962,6 +963,34 @@ describe('Staff directory and detail UI', () => {
     );
     expect(crossTabError?.stepId).toBe('personal');
     expect(crossTabError?.message).toMatch(/future/i);
+
+    // Forward stepper jump validates every intermediate step 0..targetIndex-1
+    const allSteps = getStaffFormSteps(true);
+    expect(validateStaffFormStepsBefore(allSteps, 3, validValues, createFullOpts)).toBeNull();
+    const intermediateEmploymentFail = validateStaffFormStepsBefore(
+      allSteps,
+      3,
+      { ...validValues, hireDate: '2026-05-01', probationEndDate: '2026-04-01' },
+      createFullOpts,
+    );
+    expect(intermediateEmploymentFail?.stepIndex).toBe(1);
+    expect(intermediateEmploymentFail?.stepId).toBe('employment');
+    expect(intermediateEmploymentFail?.message).toMatch(/Probation end date/i);
+
+    const intermediateContactFail = validateStaffFormStepsBefore(
+      allSteps,
+      3,
+      {
+        ...validValues,
+        emergencyContactName: 'Kwame',
+        emergencyContactRelationship: '',
+        emergencyContactPhone: '',
+      },
+      createFullOpts,
+    );
+    expect(intermediateContactFail?.stepIndex).toBe(2);
+    expect(intermediateContactFail?.stepId).toBe('contact');
+    expect(intermediateContactFail?.message).toMatch(/emergency contact name and phone/i);
   });
 
   it('renders Create mode guided stepper (4 vs 3 steps) and Edit mode clickable section tabs', () => {
@@ -1040,6 +1069,7 @@ describe('Staff directory and detail UI', () => {
     expect(editPermittedHtml).toContain('role="tablist"');
     expect((editPermittedHtml.match(/role="tab"/g) ?? []).length).toBe(4);
     expect((editPermittedHtml.match(/role="tabpanel"/g) ?? []).length).toBe(4);
+    expect((editPermittedHtml.match(/aria-controls="[^"]+-panel-[a-z]+"/g) ?? []).length).toBe(4);
     expect(editPermittedHtml).toContain('aria-selected="true"');
     expect(editPermittedHtml).toContain('>Save changes<');
     expect(editPermittedHtml).not.toContain('>Next<');

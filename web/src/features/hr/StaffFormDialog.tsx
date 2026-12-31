@@ -184,6 +184,23 @@ export function validateStaffFormStep(
   return null;
 }
 
+export function validateStaffFormStepsBefore(
+  steps: ReadonlyArray<StaffFormStepDef>,
+  targetIndex: number,
+  values: StaffFormValidationValues,
+  options: StaffFormValidationOptions,
+): { stepIndex: number; stepId: StaffFormStepId; message: string } | null {
+  const limit = Math.min(targetIndex, steps.length);
+  for (let i = 0; i < limit; i += 1) {
+    const step = steps[i]!;
+    const message = validateStaffFormStep(step.id, values, options);
+    if (message) {
+      return { stepIndex: i, stepId: step.id, message };
+    }
+  }
+  return null;
+}
+
 export function validateAllStaffFormSteps(
   values: StaffFormValidationValues,
   options: StaffFormValidationOptions,
@@ -251,9 +268,9 @@ const GENDER_OPTIONS = [
 
 /**
  * Native modal `<dialog>` for creating or editing a clinic staff record.
- * - Create mode uses a guided 3- or 4-step stepper with an animated progress bar.
+ * - Create mode uses a guided 3- or 4-step stepper with animated connecting lines.
  * - Edit mode uses freely clickable WAI-ARIA section tabs (`tablist` / `tab` / `tabpanel`).
- * Uses Transitions.dev `.t-modal`, `.t-progress`, stepper progress, and `51-file-dropzone`.
+ * Uses Transitions.dev `.t-modal`, stepper progress, and `51-file-dropzone`.
  */
 export function StaffFormDialog({
   open,
@@ -270,6 +287,8 @@ export function StaffFormDialog({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const dialogBodyRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const prevOpenRef = useRef(false);
+  const prevStaffIdRef = useRef<string | null>(staff?.id ?? null);
   const titleId = useId();
   const stepNavPrefix = useId();
   const branchIdField = useId();
@@ -393,6 +412,7 @@ export function StaffFormDialog({
   );
   const [stepDir, setStepDir] = useState<'next' | 'prev'>('next');
   const [hasNavigated, setHasNavigated] = useState(false);
+  const [formSessionKey, setFormSessionKey] = useState(0);
 
   const safeStepIndex = Math.min(activeStepIndex, steps.length - 1);
   const activeStep = steps[safeStepIndex] ?? steps[0]!;
@@ -407,7 +427,20 @@ export function StaffFormDialog({
   }, [activeStepIndex, steps.length]);
 
   useEffect(() => {
-    if (!open) return;
+    const currentStaffId = staff?.id ?? null;
+    if (!open) {
+      prevOpenRef.current = false;
+      prevStaffIdRef.current = currentStaffId;
+      return;
+    }
+    const reopenedOrSwitchedStaff =
+      !prevOpenRef.current || prevStaffIdRef.current !== currentStaffId;
+    prevOpenRef.current = true;
+    prevStaffIdRef.current = currentStaffId;
+    if (reopenedOrSwitchedStaff) {
+      setFormSessionKey((prev) => prev + 1);
+    }
+
     const nextBranch = initialBranchId ?? staff?.branchId ?? selectableBranches[0]?.id ?? '';
     const nextCanSensitive = Boolean(
       nextBranch &&
@@ -599,23 +632,17 @@ export function StaffFormDialog({
       goToStepIndex(targetIndex);
       return;
     }
-    const currentErr = validateStaffFormStep(
-      activeStep.id,
+    const failure = validateStaffFormStepsBefore(
+      steps,
+      targetIndex,
       currentValidationValues,
       currentValidationOptions,
     );
-    if (currentErr) {
-      setError(currentErr);
-      return;
-    }
-    if (safeStepIndex > 0 && !isStep1Valid) {
-      const step1Err = validateStaffFormStep(
-        'identity',
-        currentValidationValues,
-        currentValidationOptions,
-      );
-      setError(step1Err);
-      goToStepIndex(0);
+    if (failure) {
+      if (failure.stepIndex !== safeStepIndex) {
+        goToStepIndex(failure.stepIndex);
+      }
+      setError(failure.message);
       return;
     }
     setError(null);
@@ -850,6 +877,7 @@ export function StaffFormDialog({
                   type="button"
                   role="tab"
                   aria-selected={selected}
+                  aria-controls={getPanelId(step.id)}
                   tabIndex={selected ? 0 : -1}
                   disabled={busy}
                   className="staff-section-tab t-focus-ring"
@@ -927,7 +955,7 @@ export function StaffFormDialog({
 
         {error ? <AlertBanner kind="error">{error}</AlertBanner> : null}
 
-        <form onSubmit={handleSubmit} aria-labelledby={titleId} noValidate>
+        <form key={formSessionKey} onSubmit={handleSubmit} aria-labelledby={titleId} noValidate>
           {/* Step 1: Identity & photo */}
           <div
             id={getPanelId('identity')}
@@ -1348,6 +1376,7 @@ export function StaffFormDialog({
 
               {!isEdit && !isLastStep ? (
                 <button
+                  key="step-next"
                   type="submit"
                   className="btn btn--primary btn--sm t-press t-focus-ring"
                   disabled={busy || selectableBranches.length === 0}
@@ -1356,6 +1385,7 @@ export function StaffFormDialog({
                 </button>
               ) : (
                 <button
+                  key="step-submit"
                   type="submit"
                   className="btn btn--primary btn--sm t-press t-focus-ring"
                   disabled={busy || selectableBranches.length === 0}
