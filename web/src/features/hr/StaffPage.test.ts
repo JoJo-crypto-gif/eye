@@ -18,8 +18,13 @@ import {
 import {
   BRANCH_TRANSFER_ROLES_NOTICE,
   buildUpdateStaffManagerField,
+  getStaffFormSteps,
   isBranchTransferSelection,
   StaffFormDialog,
+  validateAllStaffFormSteps,
+  validateStaffFormStep,
+  type StaffFormValidationOptions,
+  type StaffFormValidationValues,
 } from './StaffFormDialog.js';
 import {
   DeactivateStaffDialog,
@@ -33,7 +38,7 @@ import {
   resolveStaffSaveFeedback,
   StaffPage,
 } from './StaffPage.js';
-import { validateStaffPhotoFile } from './StaffPhotoPicker.js';
+import { StaffPhotoPicker, validateStaffPhotoFile } from './StaffPhotoPicker.js';
 
 const BRANCH_A = '01950000-0000-7000-8000-000000000101';
 const BRANCH_B = '01950000-0000-7000-8000-000000000102';
@@ -814,5 +819,269 @@ describe('Staff directory and detail UI', () => {
     expect(detailVoidedAndPhoto.kind).toBe('warn');
     expect(detailVoidedAndPhoto.text).toContain('Resend invite');
     expect(detailVoidedAndPhoto.text).toContain('Photo could not be removed.');
+  });
+
+  it('builds 4 steps when caller holds hr.staff.sensitive.read and 3 steps otherwise, and validates each step accurately', () => {
+    expect(getStaffFormSteps(true).map((s) => s.id)).toEqual([
+      'identity',
+      'employment',
+      'contact',
+      'personal',
+    ]);
+    expect(getStaffFormSteps(false).map((s) => s.id)).toEqual([
+      'identity',
+      'employment',
+      'contact',
+    ]);
+
+    const validValues: StaffFormValidationValues = {
+      branchId: BRANCH_A,
+      employeeCode: 'EMP-042',
+      firstName: 'Ama',
+      lastName: 'Boateng',
+      jobTitle: 'Optometrist',
+      hireDate: '2026-01-10',
+      probationEndDate: '2026-04-10',
+      email: 'ama@clinic.example',
+      emergencyContactName: 'Kwame Boateng',
+      emergencyContactRelationship: 'Spouse',
+      emergencyContactPhone: '+233 24 555 0101',
+      dateOfBirth: '1992-08-14',
+      personalEmail: 'ama.home@example.org',
+      createLogin: true,
+    };
+    const createFullOpts: StaffFormValidationOptions = {
+      isEdit: false,
+      canCreateLoginForBranch: true,
+      canManageSensitive: true,
+      todayUtc: '2026-12-31',
+    };
+
+    expect(validateAllStaffFormSteps(validValues, createFullOpts)).toBeNull();
+
+    // Step 1: Identity
+    expect(
+      validateStaffFormStep('identity', { ...validValues, branchId: '' }, createFullOpts),
+    ).toMatch(/home branch/i);
+    expect(
+      validateStaffFormStep('identity', { ...validValues, employeeCode: 'A' }, createFullOpts),
+    ).toMatch(/at least 2/i);
+    expect(
+      validateStaffFormStep('identity', { ...validValues, employeeCode: 'EMP 01' }, createFullOpts),
+    ).toMatch(/letters, numbers/i);
+    expect(
+      validateStaffFormStep('identity', { ...validValues, firstName: ' ' }, createFullOpts),
+    ).toMatch(/First name and last name/i);
+    expect(
+      validateStaffFormStep('identity', { ...validValues, jobTitle: '' }, createFullOpts),
+    ).toMatch(/Job title/i);
+
+    // Step 2: Employment
+    expect(
+      validateStaffFormStep(
+        'employment',
+        { ...validValues, hireDate: '2026-05-01', probationEndDate: '2026-04-30' },
+        createFullOpts,
+      ),
+    ).toMatch(/Probation end date/i);
+    expect(
+      validateStaffFormStep(
+        'employment',
+        { ...validValues, hireDate: '2026-05-01', probationEndDate: '2026-05-01' },
+        createFullOpts,
+      ),
+    ).toBeNull();
+
+    // Step 3: Contact & login
+    expect(
+      validateStaffFormStep(
+        'contact',
+        { ...validValues, createLogin: true, email: '' },
+        createFullOpts,
+      ),
+    ).toMatch(/Work email is required/i);
+    expect(
+      validateStaffFormStep(
+        'contact',
+        { ...validValues, createLogin: false, email: 'not-an-email' },
+        createFullOpts,
+      ),
+    ).toMatch(/valid work email/i);
+    expect(
+      validateStaffFormStep(
+        'contact',
+        {
+          ...validValues,
+          emergencyContactName: 'Kwame',
+          emergencyContactRelationship: '',
+          emergencyContactPhone: '',
+        },
+        createFullOpts,
+      ),
+    ).toMatch(/emergency contact name and phone/i);
+    expect(
+      validateStaffFormStep(
+        'contact',
+        {
+          ...validValues,
+          emergencyContactName: '',
+          emergencyContactRelationship: 'Sibling',
+          emergencyContactPhone: '',
+        },
+        createFullOpts,
+      ),
+    ).toMatch(/emergency contact name and phone/i);
+
+    // Step 4: Personal (Restricted)
+    expect(
+      validateStaffFormStep(
+        'personal',
+        { ...validValues, dateOfBirth: '2027-01-01' },
+        createFullOpts,
+      ),
+    ).toMatch(/cannot be in the future/i);
+    expect(
+      validateStaffFormStep(
+        'personal',
+        { ...validValues, dateOfBirth: '2026-12-31' },
+        createFullOpts,
+      ),
+    ).toBeNull();
+    // Sensitive validation is skipped when caller cannot manage sensitive fields
+    expect(
+      validateAllStaffFormSteps(
+        { ...validValues, dateOfBirth: '2099-01-01' },
+        { ...createFullOpts, canManageSensitive: false },
+      ),
+    ).toBeNull();
+
+    // validateAllStaffFormSteps pinpoints failing step for cross-tab jump in Edit mode
+    const crossTabError = validateAllStaffFormSteps(
+      { ...validValues, dateOfBirth: '2027-05-01' },
+      { ...createFullOpts, isEdit: true },
+    );
+    expect(crossTabError?.stepId).toBe('personal');
+    expect(crossTabError?.message).toMatch(/future/i);
+  });
+
+  it('renders Create mode guided stepper with animated progress bar (4 vs 3 steps) and Edit mode clickable section tabs', () => {
+    // Create mode WITH sensitive read: 4 steps, progressbar max=4, Next on step 1
+    const createStep1Html = renderToStaticMarkup(
+      createElement(StaffFormDialog, {
+        open: true,
+        me: adminMe,
+        staff: null,
+        writableBranches: sampleBranches,
+        onSaved: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect(createStep1Html).toContain('staff-stepper t-stepper');
+    expect(createStep1Html).toContain('role="progressbar"');
+    expect(createStep1Html).toContain('aria-valuemax="4"');
+    expect(createStep1Html).toContain('aria-valuenow="1"');
+    expect(createStep1Html).toContain('Step 1 of 4');
+    expect(createStep1Html).toContain('aria-current="step"');
+    expect(createStep1Html).toContain('Personal');
+    expect(createStep1Html).toContain('>Next<');
+    expect(createStep1Html).not.toContain('>Back<');
+    expect(createStep1Html).not.toContain('>Create staff<');
+    expect(createStep1Html).not.toContain('role="tablist"');
+
+    // Create mode final step (Step 4): shows Back + Create staff and completed checkmarks on prior steps
+    const createStep4Html = renderToStaticMarkup(
+      createElement(StaffFormDialog, {
+        open: true,
+        me: adminMe,
+        staff: null,
+        writableBranches: sampleBranches,
+        initialStep: 'personal',
+        onSaved: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect(createStep4Html).toContain('Step 4 of 4');
+    expect(createStep4Html).toContain('data-state="complete"');
+    expect(createStep4Html).toContain('t-stepper-check');
+    expect(createStep4Html).toContain('>Back<');
+    expect(createStep4Html).toContain('>Create staff<');
+    expect(createStep4Html).not.toContain('>Next<');
+
+    // Create mode WITHOUT sensitive read: 3 steps, Step 3 is final (Create staff) and omits Personal panel
+    const createClerkStep3Html = renderToStaticMarkup(
+      createElement(StaffFormDialog, {
+        open: true,
+        me: hrClerkWithoutUsersWriteMe,
+        staff: null,
+        writableBranches: sampleBranches,
+        initialStep: 'contact',
+        onSaved: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect(createClerkStep3Html).toContain('aria-valuemax="3"');
+    expect(createClerkStep3Html).toContain('Step 3 of 3');
+    expect(createClerkStep3Html).toContain('>Back<');
+    expect(createClerkStep3Html).toContain('>Create staff<');
+    expect(createClerkStep3Html).not.toContain('Sensitive personal details (restricted)');
+
+    // Edit mode WITH sensitive read: 4 clickable WAI-ARIA tabs + Save changes always visible
+    const editPermittedHtml = renderToStaticMarkup(
+      createElement(StaffFormDialog, {
+        open: true,
+        me: adminMe,
+        staff: activeStaffDetailPermitted,
+        writableBranches: sampleBranches,
+        initialStep: 'employment',
+        onSaved: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect(editPermittedHtml).toContain('role="tablist"');
+    expect((editPermittedHtml.match(/role="tab"/g) ?? []).length).toBe(4);
+    expect((editPermittedHtml.match(/role="tabpanel"/g) ?? []).length).toBe(4);
+    expect(editPermittedHtml).toContain('aria-selected="true"');
+    expect(editPermittedHtml).toContain('>Save changes<');
+    expect(editPermittedHtml).not.toContain('>Next<');
+    expect(editPermittedHtml).not.toContain('>Back<');
+    expect(editPermittedHtml).not.toContain('role="progressbar"');
+
+    // Edit mode WITHOUT sensitive read: 3 tabs only, omits Personal tab & panel
+    const editRestrictedHtml = renderToStaticMarkup(
+      createElement(StaffFormDialog, {
+        open: true,
+        me: hrClerkWithoutUsersWriteMe,
+        staff: activeStaffDetailRestricted,
+        writableBranches: sampleBranches,
+        onSaved: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect((editRestrictedHtml.match(/role="tab"/g) ?? []).length).toBe(3);
+    expect((editRestrictedHtml.match(/role="tabpanel"/g) ?? []).length).toBe(3);
+    expect(editRestrictedHtml).not.toContain('Sensitive personal details (restricted)');
+
+    // StaffPhotoPicker renders full Transitions.dev 51-file-dropzone row when a file is selected
+    const pickerHtml = renderToStaticMarkup(
+      createElement(StaffPhotoPicker, {
+        previewUrl: 'blob:preview-1',
+        selectedFileName: 'dr-boateng.webp',
+        removedExisting: false,
+        firstName: 'Ama',
+        lastName: 'Boateng',
+        onSelectFile: () => {},
+        onClearOrRemove: () => {},
+      }),
+    );
+    expect(pickerHtml).toContain('t-dropzone');
+    expect(pickerHtml).toContain('t-dropzone-icon');
+    expect(pickerHtml).toContain('t-dropzone-files');
+    expect(pickerHtml).toContain('t-dropzone-file');
+    expect(pickerHtml).toContain('t-dropzone-row');
+    expect(pickerHtml).toContain('t-dropzone-bar');
+    expect(pickerHtml).toContain('t-dropzone-check');
+    expect(pickerHtml).toContain('dr-boateng.webp');
+    expect(pickerHtml).toContain('tabindex="-1"');
+    expect(pickerHtml).toContain('aria-hidden="true"');
   });
 });

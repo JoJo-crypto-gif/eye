@@ -156,7 +156,24 @@
   --dropzone-dur: var(--duration-quick);
   --dropzone-scale: 1.01;
   --dropzone-lift: 3px;
+  --dropzone-upload: 650ms;
+  --dropzone-swap: 200ms;
+  --dropzone-row-in: var(--motion-list-enter);
+  --dropzone-row-out: var(--motion-list-exit);
+  --dropzone-row-distance: var(--motion-distance-enter);
   --dropzone-ease: var(--motion-ease);
+
+  /* Progress bar (45-progress-bar) & Stepper progress */
+  --progress-dur: var(--duration-slow);
+  --progress-ease: var(--motion-ease);
+  --progress-h: 3px;
+  --stepper-dur: var(--duration-slow);
+  --stepper-check-dur: var(--duration-fast);
+  --stepper-ease: var(--motion-ease);
+  --stepper-pop: var(--motion-ease-pop);
+  --step-slide-dur: var(--motion-slide);
+  --step-slide-distance: var(--distance-base);
+  --step-slide-ease: var(--motion-ease);
 
   /* Learn more hover (24-learn-more-hover) */
   --learn-shift: 2px;
@@ -1336,26 +1353,271 @@ dialog.t-modal.is-closing::backdrop {
   translate: 0 calc(var(--dropzone-lift) * -1);
 }
 
+/* Reserved file row slot so entering/replacing rows never jump layout */
+.t-dropzone-files {
+  position: relative;
+  height: 50px;
+  margin: 0.5rem -3px 0;
+}
+.t-dropzone-file {
+  position: absolute;
+  inset: 0;
+  padding: 3px;
+  overflow: hidden;
+}
+.t-dropzone-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  height: 44px;
+  padding: 0 0.875rem;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border-row);
+  color: var(--ink);
+  transition:
+    opacity var(--dropzone-row-in) var(--dropzone-ease),
+    translate var(--dropzone-row-in) var(--dropzone-ease);
+}
+.t-dropzone-file[data-state='closed'] .t-dropzone-row {
+  opacity: 0;
+  translate: 0 calc(var(--dropzone-row-distance) * -1);
+  transition:
+    opacity var(--dropzone-row-out) ease-out,
+    translate var(--dropzone-row-out) ease-out;
+}
+.t-dropzone-file-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--ink-muted);
+}
+.t-dropzone-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.t-dropzone-name {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.t-dropzone-bar {
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+  overflow: hidden;
+  transition:
+    opacity var(--dropzone-swap) ease,
+    height var(--dropzone-swap) var(--dropzone-ease),
+    margin-top var(--dropzone-swap) var(--dropzone-ease);
+}
+.t-dropzone-bar i {
+  display: block;
+  height: 100%;
+  background: var(--brand-orange);
+  transform-origin: left center;
+  scale: 0 1;
+}
+.t-dropzone-file[data-done] .t-dropzone-bar {
+  opacity: 0;
+  height: 0;
+  margin-top: -5px;
+}
+.t-dropzone-status {
+  position: relative;
+  width: 24px;
+  height: 18px;
+  flex: none;
+}
+.t-dropzone-status > * {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transition:
+    opacity var(--dropzone-swap) ease-in-out,
+    scale var(--dropzone-swap) ease-in-out,
+    filter var(--dropzone-swap) ease-in-out;
+}
+.t-dropzone-pct {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.t-dropzone-status .t-dropzone-check {
+  opacity: 0;
+  scale: 0.5;
+  filter: blur(var(--motion-blur-swap));
+  color: var(--success-ink);
+}
+.t-dropzone-file[data-done] .t-dropzone-check {
+  opacity: 1;
+  scale: 1;
+  filter: blur(0);
+}
+.t-dropzone-file[data-done] .t-dropzone-pct {
+  opacity: 0;
+  scale: 0.5;
+  filter: blur(var(--motion-blur-swap));
+}
+
+/* ── Progress bar (45-progress-bar) ───────────────────────────────────────── */
+.t-progress {
+  position: relative;
+  height: var(--progress-h);
+  border-radius: var(--radius-pill);
+  background: var(--border);
+  overflow: hidden;
+}
+.t-progress-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--brand-orange);
+  transform-origin: left center;
+  scale: var(--value, 0) 1;
+  transition: scale var(--progress-dur) var(--progress-ease);
+}
+.t-progress-fill.is-reset {
+  transition: none;
+}
+
+/* ── Stepper progress & directional step panel reveal ─────────────────────── */
+.t-stepper-dot {
+  transition:
+    background-color var(--motion-swap) var(--stepper-ease),
+    border-color var(--motion-swap) var(--stepper-ease),
+    color var(--motion-swap) var(--stepper-ease);
+}
+.t-stepper[data-dir='next'] .t-stepper-item[data-state='complete'] .t-stepper-dot {
+  animation: t-stepper-dot-pop var(--stepper-check-dur) var(--stepper-pop);
+}
+@keyframes t-stepper-dot-pop {
+  0% {
+    scale: 0.9;
+  }
+  100% {
+    scale: 1;
+  }
+}
+.t-stepper-check path {
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+  transition: stroke-dashoffset var(--motion-swap) var(--stepper-ease);
+}
+.t-stepper-item[data-state='complete'] .t-stepper-check path {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset var(--stepper-check-dur) var(--stepper-ease);
+}
+.t-stepper-connector-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--brand-orange);
+  transform-origin: left center;
+  scale: 0 1;
+  transition: scale var(--stepper-dur) var(--stepper-ease);
+}
+.t-stepper-item[data-state='complete'] .t-stepper-connector-fill {
+  scale: 1 1;
+}
+
+/* Subtle directional panel reveal (08-page-side-by-side inspired, zero blur on inputs) */
+.t-step-panel[data-animated='true'][data-dir='next']:not([hidden]) {
+  animation: t-step-enter-next var(--step-slide-dur) var(--step-slide-ease) both;
+}
+.t-step-panel[data-animated='true'][data-dir='prev']:not([hidden]) {
+  animation: t-step-enter-prev var(--step-slide-dur) var(--step-slide-ease) both;
+}
+@keyframes t-step-enter-next {
+  from {
+    opacity: 0;
+    translate: var(--step-slide-distance) 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@keyframes t-step-enter-prev {
+  from {
+    opacity: 0;
+    translate: calc(var(--step-slide-distance) * -1) 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion='full']) .t-dropzone,
-  :root:not([data-motion='full']) .t-dropzone-icon {
+  :root:not([data-motion='full']) .t-dropzone-icon,
+  :root:not([data-motion='full']) .t-dropzone-row,
+  :root:not([data-motion='full']) .t-dropzone-bar,
+  :root:not([data-motion='full']) .t-dropzone-status > * {
     transition-property: opacity, border-color, background-color !important;
   }
   :root:not([data-motion='full']) .t-dropzone[data-drag-over] {
     scale: 1;
   }
-  :root:not([data-motion='full']) .t-dropzone[data-drag-over] .t-dropzone-icon {
+  :root:not([data-motion='full']) .t-dropzone[data-drag-over] .t-dropzone-icon,
+  :root:not([data-motion='full']) .t-dropzone-file[data-state='closed'] .t-dropzone-row {
     translate: none;
+  }
+  :root:not([data-motion='full']) .t-dropzone-status .t-dropzone-check,
+  :root:not([data-motion='full']) .t-dropzone-file[data-done] .t-dropzone-pct {
+    scale: 1;
+    filter: none !important;
+  }
+  :root:not([data-motion='full']) .t-progress-fill,
+  :root:not([data-motion='full']) .t-stepper-connector-fill,
+  :root:not([data-motion='full']) .t-stepper-dot,
+  :root:not([data-motion='full']) .t-stepper-check path {
+    transition: none !important;
+  }
+  :root:not([data-motion='full']) .t-stepper-dot,
+  :root:not([data-motion='full']) .t-step-panel {
+    animation: none !important;
+    translate: none !important;
   }
 }
 
 :root[data-motion='reduced'] .t-dropzone,
-:root[data-motion='reduced'] .t-dropzone-icon {
+:root[data-motion='reduced'] .t-dropzone-icon,
+:root[data-motion='reduced'] .t-dropzone-row,
+:root[data-motion='reduced'] .t-dropzone-bar,
+:root[data-motion='reduced'] .t-dropzone-status > * {
   transition-property: opacity, border-color, background-color !important;
 }
 :root[data-motion='reduced'] .t-dropzone[data-drag-over] {
   scale: 1;
 }
-:root[data-motion='reduced'] .t-dropzone[data-drag-over] .t-dropzone-icon {
+:root[data-motion='reduced'] .t-dropzone[data-drag-over] .t-dropzone-icon,
+:root[data-motion='reduced'] .t-dropzone-file[data-state='closed'] .t-dropzone-row {
   translate: none;
+}
+:root[data-motion='reduced'] .t-dropzone-status .t-dropzone-check,
+:root[data-motion='reduced'] .t-dropzone-file[data-done] .t-dropzone-pct {
+  scale: 1;
+  filter: none !important;
+}
+:root[data-motion='reduced'] .t-progress-fill,
+:root[data-motion='reduced'] .t-stepper-connector-fill,
+:root[data-motion='reduced'] .t-stepper-dot,
+:root[data-motion='reduced'] .t-stepper-check path {
+  transition: none !important;
+}
+:root[data-motion='reduced'] .t-stepper-dot,
+:root[data-motion='reduced'] .t-step-panel {
+  animation: none !important;
+  translate: none !important;
 }
