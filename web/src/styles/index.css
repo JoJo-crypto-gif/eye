@@ -3701,8 +3701,13 @@ dialog.app-dialog::backdrop {
 
 .app-dialog-body {
   padding: 1.375rem 1.5rem;
+  overflow-x: hidden;
   overflow-y: auto;
   min-block-size: 0;
+}
+
+.app-dialog .select-dropdown-menu {
+  max-width: 100%;
 }
 
 .app-dialog-header {
