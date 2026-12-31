@@ -25,7 +25,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   motion: 'system',
   size: 'default',
   density: 'comfortable',
-  radius: 'sharp',
+  radius: 'rounded',
   layoutWidth: 'full',
   underlineLinks: false,
 };

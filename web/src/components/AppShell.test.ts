@@ -500,4 +500,14 @@ describe('ERP AppShell layout with sidebar, mobile drawer, Dashboard, and Accoun
     expect(srcOfl).toContain('SIL OPEN FONT LICENSE Version 1.1');
     expect(publicOfl).toBe(srcOfl);
   });
+
+  it('ships identical Inter SIL OFL 1.1 licence files in both src/styles/fonts and public/fonts for builds', () => {
+    const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const srcOfl = fs.readFileSync(path.join(webRoot, 'src/styles/fonts/INTER-OFL.txt'), 'utf8');
+    const publicOfl = fs.readFileSync(path.join(webRoot, 'public/fonts/INTER-OFL.txt'), 'utf8');
+
+    expect(srcOfl).toContain('The Inter Project Authors');
+    expect(srcOfl).toContain('SIL OPEN FONT LICENSE Version 1.1');
+    expect(publicOfl).toBe(srcOfl);
+  });
 });

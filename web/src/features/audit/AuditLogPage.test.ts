@@ -8,7 +8,11 @@ import {
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { AuditDetailDialog, formatAuditBranchScope } from './AuditDetailDialog.js';
+import {
+  AuditDetailDialog,
+  formatAuditBranchScope,
+  formatAuditTimestamp,
+} from './AuditDetailDialog.js';
 import { AuditLogPage, TARGET_TYPE_OPTIONS } from './AuditLogPage.js';
 
 const BRANCH_A = '01950000-0000-7000-8000-000000000101';
@@ -147,6 +151,8 @@ describe('AuditLogPage and AuditDetailDialog', () => {
     expect(html).toContain('audit-scope-select');
     expect(html).toContain('Global events only');
     expect(html).toContain('hr.staff.updated');
+    expect(html).toContain('2026-12-30 11:30:00 GMT');
+    expect(html).not.toContain('2026-12-30 11:30:00 UTC');
     expect(html).toContain('Ada Lovelace');
     expect(html).toContain('Main Clinic → North Clinic');
     expect(html).toContain('Transfer');
@@ -242,5 +248,12 @@ describe('AuditLogPage and AuditDetailDialog', () => {
     expect(failedHtml).toContain('>Retry<');
     expect(failedHtml).not.toContain('No audit entries recorded yet.');
     expect(failedHtml).not.toContain('No audit entries match your filters.');
+  });
+
+  it('formats audit timestamps in Ghana GMT (Africa/Accra) with 24-hour midnight and invalid-input fallback', () => {
+    expect(formatAuditTimestamp('2026-12-30T11:30:00.000Z')).toBe('2026-12-30 11:30:00 GMT');
+    expect(formatAuditTimestamp('2026-12-30T00:00:00.000Z')).toBe('2026-12-30 00:00:00 GMT');
+    expect(formatAuditTimestamp('2026-07-15T23:59:59.000Z')).toBe('2026-07-15 23:59:59 GMT');
+    expect(formatAuditTimestamp('not-a-timestamp')).toBe('not-a-timestamp');
   });
 });

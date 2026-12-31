@@ -10,6 +10,7 @@ import { fetchAuditLogs } from '../../api/audit.js';
 import { fetchBranches } from '../../api/branches.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
+import { RowActionsMenu } from '../../components/RowActionsMenu.js';
 import { SelectDropdown } from '../../components/SelectDropdown.js';
 import {
   formatAssignmentBranch,
@@ -352,7 +353,7 @@ export function AuditLogPage({
 
       <section className="directory-panel" aria-labelledby="audit-table-caption">
         <form
-          className="directory-search-bar audit-filter-bar"
+          className="directory-search-bar directory-search-bar--full audit-filter-bar"
           onSubmit={handleFilterSubmit}
           role="search"
           aria-label="Filter audit log"
@@ -382,7 +383,7 @@ export function AuditLogPage({
               className="input-control input-control--sm input-control--with-icon t-focus-ring"
               value={actionInput}
               onChange={(event) => setActionInput(event.target.value)}
-              placeholder="Search action (e.g. hr.staff, auth.role)…"
+              placeholder="Search action (e.g. hr.staff)…"
               maxLength={100}
             />
           </div>
@@ -602,13 +603,17 @@ export function AuditLogPage({
                           </span>
                         </td>
                         <td className="col-actions">
-                          <button
-                            type="button"
-                            className="btn btn--secondary btn--sm t-press t-focus-ring"
-                            onClick={() => setSelectedEntry(entry)}
-                          >
-                            Details
-                          </button>
+                          <RowActionsMenu
+                            ariaLabel={`Actions for ${entry.action} entry`}
+                            items={[
+                              {
+                                id: 'details',
+                                label: 'Details',
+                                icon: 'file',
+                                onSelect: () => setSelectedEntry(entry),
+                              },
+                            ]}
+                          />
                         </td>
                       </tr>
                     );

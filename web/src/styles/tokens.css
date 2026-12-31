@@ -1,7 +1,9 @@
 /* Third Eyecare & Vision Centre — Single Source of Truth Design Tokens
-   Executive sharp architectural aesthetic inspired by Swiss-grid enterprise UI.
+   Floating Strips visual system: clean white sidebar, cool-mist daylight canvas,
+   detached pure-white row strips, capsule controls, and calm clinic-orange focus.
    Brand: Clinic Logo Orange (#FA6700), White, Near-Black.
-   Typography: Self-hosted Outfit variable font (weights 400–700, zero external CDN dependency).
+   Typography: Self-hosted Outfit (display/brand/headings) + Inter (UI/tables/forms)
+   variable fonts (weights 400–700, zero external CDN dependency).
    All colour combinations verified >= 4.5:1 for normal text and >= 3:1 for UI controls. */
 
 @font-face {
@@ -22,6 +24,24 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('./fonts/inter-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('./fonts/inter-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   color-scheme: light;
 
@@ -29,11 +49,15 @@
   --brand-orange: #fa6700;
   --brand-orange-hover: #e55c00;
   --brand-orange-active: #d15200;
+  /* Accessible button orange (>= 4.7:1 with #FFFFFF bold white text, WCAG AA) */
+  --brand-orange-btn: #c84b00;
+  --brand-orange-btn-hover: #b24000;
+  --brand-orange-btn-active: #9a3400;
   --on-brand-orange: #ffffff;
-  --brand-orange-ink: #b83b0b; /* 5.72:1 on #FFFFFF */
+  --brand-orange-ink: #b83b0b; /* 5.72:1 on #FFFFFF; 5.21:1 on #FFF2E8 */
   --brand-orange-ink-strong: #9a3412; /* 7.31:1 on #FFFFFF */
-  --brand-orange-soft: #fff7ed;
-  --brand-orange-subtle: #ffedd5;
+  --brand-orange-soft: #fff2e8;
+  --brand-orange-subtle: #ffe4cf;
   --brand-orange-border: #fdba74;
 
   /* ── Auth Split Brand Surface (Deep Obsidian Near-Black) ────────────────── */
@@ -44,23 +68,30 @@
   --auth-panel-border: rgba(255, 255, 255, 0.14);
   --auth-panel-tile-bg: rgba(255, 255, 255, 0.04);
 
-  /* ── Neutral Surfaces & Ink (Cool-Neutral Crisp Light Default) ──────────── */
-  --surface-canvas: #f7f8fa;
+  /* ── Neutral Surfaces & Ink (Cool-Mist Canvas + Crisp Pure-White Strips) ── */
+  --surface-canvas: #edf0f4;
   --surface: #ffffff;
   --surface-elevated: #ffffff;
-  --surface-subtle: #f3f4f6;
-  --surface-hover: #eceef2;
-  --surface-topbar: #ffffff;
+  --surface-subtle: #f3f5f8;
+  --surface-hover: #e6eaf0;
+  --surface-topbar: #edf0f4;
+  --surface-row-hover: #fffcfa;
   --surface-backdrop: rgba(15, 18, 24, 0.5);
 
-  --ink: #111315; /* 18.62:1 on #FFFFFF */
-  --ink-secondary: #374151;
-  --ink-muted: #525866; /* 6.95:1 on #FFFFFF */
+  --ink: #14171c; /* 17.85:1 on #FFFFFF; 15.65:1 on #EDF0F4 */
+  --ink-secondary: #3f4756;
+  --ink-muted: #586173; /* 6.13:1 on #FFFFFF; 5.38:1 on #EDF0F4 */
 
-  --border: #e5e7eb;
-  --border-control: #cbd2d9; /* Clean resting input/button hairline */
-  --border-control-hover: #9aa5b1;
-  --border-strong: #111315;
+  --border: #dfe4ec;
+  --border-row: rgba(20, 23, 28, 0.08);
+  --border-row-hover: rgba(250, 103, 0, 0.36);
+  --border-control: #d3d9e3;
+  --border-control-hover: #9ca6b8;
+  --border-strong: #14171c;
+
+  /* ── Browser Scrollbar Tokens (>= 3:1 thumb vs track contrast) ──────────── */
+  --scrollbar-thumb: #7a8496; /* 3.29:1 on #EDF0F4 */
+  --scrollbar-track: #edf0f4;
 
   /* ── Semantic Status Colours (Distinct from Brand Orange) ───────────────── */
   /* Error: cool crimson */
@@ -72,10 +103,10 @@
   --danger-dot: #dc2626;
 
   /* Success: crisp emerald */
-  --success-ink: #166534;
-  --success-bg: #f0fdf4;
+  --success-ink: #065f46;
+  --success-bg: #ecfdf5;
   --success-border: #bbf7d0;
-  --success-dot: #16a34a;
+  --success-dot: #10b981;
 
   /* Warning: true yellow-ochre (never warm orange) */
   --warn-ink: #713f12;
@@ -90,41 +121,45 @@
   --info-dot: #2563eb;
 
   /* Neutral tag */
-  --neutral-ink: #374151;
-  --neutral-bg: #f3f4f6;
-  --neutral-border: #e5e7eb;
-  --neutral-dot: #6b7280;
+  --neutral-ink: #475162;
+  --neutral-bg: #f1f4f8;
+  --neutral-border: #dce1ea;
+  --neutral-dot: #7a8496;
+
+  /* Standard status pills are borderless soft washes; High Contrast restores 1px */
+  --badge-border-alpha: transparent;
 
   /* ── Interactive, Selection & Focus ─────────────────────────────────────── */
-  --focus-ring-color: #111315;
+  --focus-ring-color: #14171c;
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
-  --selection-bg: #ffedd5;
-  --selection-ink: #111315;
+  --selection-bg: #ffe4cf;
+  --selection-ink: #14171c;
 
   /* Tabs & toggles */
   --tabs-text-muted: var(--ink-muted);
   --tabs-text-active: var(--ink);
   --tabs-bar-bg: var(--surface-subtle);
   --tabs-pill-bg: var(--surface);
-  --tabs-pill-shadow: 0 1px 2px rgba(17, 19, 21, 0.08);
+  --tabs-pill-shadow: 0 1px 2px rgba(20, 23, 28, 0.08);
 
-  --toggle-track-off: #d1d5db;
+  --toggle-track-off: #cfd6e1;
   --toggle-track-on: var(--brand-orange);
   --toggle-thumb-bg: #ffffff;
   --toggle-thumb-on-bg: #ffffff;
 
   /* Skeleton & row flash */
-  --skel-base: #e5e7eb;
+  --skel-base: #e2e6ee;
   --rows-flash: rgba(250, 103, 0, 0.14);
 
-  /* ── Elevation (Border-first; soft shadow reserved for floating overlays) ─ */
+  /* ── Elevation (Single hairline on strips/cards; shadows reserved for overlays) */
   --shadow-card: none;
-  --shadow-dropdown: 0 10px 28px -6px rgba(15, 18, 24, 0.14), 0 2px 6px rgba(15, 18, 24, 0.06);
-  --shadow-dialog: 0 24px 56px -12px rgba(15, 18, 24, 0.28), 0 4px 12px rgba(15, 18, 24, 0.08);
+  --shadow-dropdown: 0 12px 30px -8px rgba(20, 23, 28, 0.14), 0 2px 6px rgba(20, 23, 28, 0.06);
+  --shadow-dialog: 0 24px 56px -12px rgba(20, 23, 28, 0.26), 0 4px 12px rgba(20, 23, 28, 0.08);
 
-  /* ── Typography ─────────────────────────────────────────────────────────── */
-  --font-sans: 'Outfit', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  /* ── Typography (Outfit display/brand + Inter operational UI + monospace) ─ */
+  --font-display: 'Outfit', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   --text-xs: 0.75rem;
@@ -133,20 +168,22 @@
   --text-md: 0.9375rem;
   --text-lg: 1.0625rem;
   --text-xl: 1.25rem;
-  --text-2xl: 1.5rem;
+  --text-2xl: 1.625rem;
 
-  --leading-tight: 1.25;
+  --leading-tight: 1.2;
   --leading-normal: 1.5;
 
-  /* ── Radii (Sharp Architectural Default — Configurable in /settings) ────── */
-  --radius-xs: 2px;
-  --radius-sm: 3px;
-  --radius-md: 4px;
-  --radius-lg: 4px;
-  --radius-xl: 6px;
+  /* ── Radii (Floating Strips Rounded Default — Configurable in /settings) ── */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-row: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 16px;
+  --radius-control: 9999px;
   --radius-pill: 9999px;
 
-  /* ── Spacing & Density ──────────────────────────────────────────────────── */
+  /* ── Spacing & High-Density Rhythm ──────────────────────────────────────── */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -156,41 +193,48 @@
   --space-8: 2rem;
 
   --pad-card: 1.25rem;
-  --pad-cell-y: 0.75rem;
+  --pad-cell-y: 0.625rem;
   --pad-cell-x: 1rem;
-  --gap-stack: 1.25rem;
-  --gap-grid: 1rem;
-  --control-h: 2.375rem; /* 38px crisp enterprise control */
-  --control-h-sm: 2.125rem; /* 34px compact toolbar action */
-  --control-h-lg: 2.75rem; /* 44px auth CTA */
-  --sidebar-w: 15.25rem; /* 244px */
+  --row-gap: 0.375rem;
+  --gap-stack: 1rem;
+  --gap-grid: 0.875rem;
+  --control-h: 2.375rem; /* 38px */
+  --control-h-sm: 2.125rem; /* 34px */
+  --control-h-lg: 2.75rem; /* 44px */
+  --sidebar-w: 15rem; /* 240px */
   --sidebar-w-mini: 4rem; /* 64px */
-  --topbar-h: 3.5rem; /* 56px */
+  --topbar-h: 3.375rem; /* 54px */
 }
 
 /* ── Corner Style Presets (Settings -> Corner style) ──────────────────────── */
 :root[data-radius='sharp'] {
   --radius-xs: 2px;
-  --radius-sm: 2px;
-  --radius-md: 3px;
-  --radius-lg: 4px;
-  --radius-xl: 4px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-row: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-control: 4px;
 }
 
 :root[data-radius='subtle'] {
-  --radius-xs: 3px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 10px;
-}
-
-:root[data-radius='rounded'] {
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 14px;
+  --radius-row: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-control: 8px;
+}
+
+:root[data-radius='rounded'] {
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-row: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 16px;
+  --radius-control: 9999px;
 }
 
 /* ── Dark Appearance (Explicit or OS System when appearance='system') ─────── */
@@ -200,29 +244,38 @@
   --brand-orange: #fa6700;
   --brand-orange-hover: #ff7e26;
   --brand-orange-active: #e05a00;
+  --brand-orange-btn: #c84b00;
+  --brand-orange-btn-hover: #b24000;
+  --brand-orange-btn-active: #9a3400;
   --on-brand-orange: #ffffff;
   --brand-orange-ink: #fdba74;
   --brand-orange-ink-strong: #fed7aa;
-  --brand-orange-soft: #2a180d;
-  --brand-orange-subtle: #3a2110;
+  --brand-orange-soft: rgba(250, 103, 0, 0.16);
+  --brand-orange-subtle: rgba(250, 103, 0, 0.24);
   --brand-orange-border: #9a3412;
 
-  --surface-canvas: #0f1115;
-  --surface: #16191f;
-  --surface-elevated: #1c2028;
-  --surface-subtle: #1d2129;
-  --surface-hover: #252a34;
-  --surface-topbar: #16191f;
+  --surface-canvas: #0f1116;
+  --surface: #171a21;
+  --surface-elevated: #1e222b;
+  --surface-subtle: #202530;
+  --surface-hover: #282e3c;
+  --surface-topbar: #0f1116;
+  --surface-row-hover: #1d212b;
   --surface-backdrop: rgba(0, 0, 0, 0.72);
 
   --ink: #f3f4f6;
   --ink-secondary: #d1d5db;
   --ink-muted: #9ca3af;
 
-  --border: #262b34;
-  --border-control: #3b4250;
-  --border-control-hover: #64748b;
+  --border: #272c38;
+  --border-row: rgba(255, 255, 255, 0.08);
+  --border-row-hover: rgba(250, 103, 0, 0.52);
+  --border-control: #3a4152;
+  --border-control-hover: #647082;
   --border-strong: #e5e7eb;
+
+  --scrollbar-thumb: #647082;
+  --scrollbar-track: #0f1116;
 
   --danger-ink: #fca5a5;
   --danger-text: #fca5a5;
@@ -247,23 +300,23 @@
   --info-dot: #60a5fa;
 
   --neutral-ink: #d1d5db;
-  --neutral-bg: #232730;
-  --neutral-border: #323844;
+  --neutral-bg: #232833;
+  --neutral-border: #323846;
   --neutral-dot: #9ca3af;
 
   --focus-ring-color: #f3f4f6;
   --selection-bg: #7c2d12;
   --selection-ink: #fff7ed;
 
-  --tabs-bar-bg: #0f1115;
+  --tabs-bar-bg: #0f1116;
   --tabs-pill-bg: #252a34;
   --tabs-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.36);
 
-  --toggle-track-off: #3b4250;
+  --toggle-track-off: #3a4152;
   --toggle-thumb-bg: #f3f4f6;
   --toggle-thumb-on-bg: #ffffff;
 
-  --skel-base: #262b34;
+  --skel-base: #262b36;
   --rows-flash: rgba(250, 103, 0, 0.22);
 
   --shadow-dropdown: 0 14px 32px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
@@ -277,29 +330,38 @@
     --brand-orange: #fa6700;
     --brand-orange-hover: #ff7e26;
     --brand-orange-active: #e05a00;
+    --brand-orange-btn: #c84b00;
+    --brand-orange-btn-hover: #b24000;
+    --brand-orange-btn-active: #9a3400;
     --on-brand-orange: #ffffff;
     --brand-orange-ink: #fdba74;
     --brand-orange-ink-strong: #fed7aa;
-    --brand-orange-soft: #2a180d;
-    --brand-orange-subtle: #3a2110;
+    --brand-orange-soft: rgba(250, 103, 0, 0.16);
+    --brand-orange-subtle: rgba(250, 103, 0, 0.24);
     --brand-orange-border: #9a3412;
 
-    --surface-canvas: #0f1115;
-    --surface: #16191f;
-    --surface-elevated: #1c2028;
-    --surface-subtle: #1d2129;
-    --surface-hover: #252a34;
-    --surface-topbar: #16191f;
+    --surface-canvas: #0f1116;
+    --surface: #171a21;
+    --surface-elevated: #1e222b;
+    --surface-subtle: #202530;
+    --surface-hover: #282e3c;
+    --surface-topbar: #0f1116;
+    --surface-row-hover: #1d212b;
     --surface-backdrop: rgba(0, 0, 0, 0.72);
 
     --ink: #f3f4f6;
     --ink-secondary: #d1d5db;
     --ink-muted: #9ca3af;
 
-    --border: #262b34;
-    --border-control: #3b4250;
-    --border-control-hover: #64748b;
+    --border: #272c38;
+    --border-row: rgba(255, 255, 255, 0.08);
+    --border-row-hover: rgba(250, 103, 0, 0.52);
+    --border-control: #3a4152;
+    --border-control-hover: #647082;
     --border-strong: #e5e7eb;
+
+    --scrollbar-thumb: #647082;
+    --scrollbar-track: #0f1116;
 
     --danger-ink: #fca5a5;
     --danger-text: #fca5a5;
@@ -324,23 +386,23 @@
     --info-dot: #60a5fa;
 
     --neutral-ink: #d1d5db;
-    --neutral-bg: #232730;
-    --neutral-border: #323844;
+    --neutral-bg: #232833;
+    --neutral-border: #323846;
     --neutral-dot: #9ca3af;
 
     --focus-ring-color: #f3f4f6;
     --selection-bg: #7c2d12;
     --selection-ink: #fff7ed;
 
-    --tabs-bar-bg: #0f1115;
+    --tabs-bar-bg: #0f1116;
     --tabs-pill-bg: #252a34;
     --tabs-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.36);
 
-    --toggle-track-off: #3b4250;
+    --toggle-track-off: #3a4152;
     --toggle-thumb-bg: #f3f4f6;
     --toggle-thumb-on-bg: #ffffff;
 
-    --skel-base: #262b34;
+    --skel-base: #262b36;
     --rows-flash: rgba(250, 103, 0, 0.22);
 
     --shadow-dropdown: 0 14px 32px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
@@ -350,24 +412,33 @@
 
 /* ── High-Contrast Mode (Light & Dark + OS prefers-contrast: more) ────────── */
 :root[data-contrast='high'] {
-  --surface-canvas: #ffffff;
+  --surface-canvas: #f5f6f8;
   --surface: #ffffff;
-  --surface-subtle: #f3f4f6;
+  --surface-subtle: #eceff4;
+  --surface-topbar: #f5f6f8;
+  --surface-row-hover: #fff7ed;
   --ink: #000000;
   --ink-secondary: #111315;
   --ink-muted: #1f2937;
   --border: #4b5563;
+  --border-row: #1f2937;
+  --border-row-hover: #9a3412;
   --border-control: #111315;
   --border-strong: #000000;
+  --scrollbar-thumb: #1f2937;
+  --scrollbar-track: #f5f6f8;
   --brand-orange: #b83b0b;
   --brand-orange-hover: #9a3412;
   --brand-orange-active: #7c2d12;
+  --brand-orange-btn: #b83b0b;
+  --brand-orange-btn-hover: #9a3412;
+  --brand-orange-btn-active: #7c2d12;
   --on-brand-orange: #ffffff;
   --brand-orange-ink: #9a3412;
   --brand-orange-ink-strong: #7c2d12;
   --brand-orange-border: #9a3412;
   --danger-border: #991b1b;
-  --success-border: #166534;
+  --success-border: #065f46;
   --warn-border: #713f12;
   --info-border: #1e40af;
   --neutral-border: #374151;
@@ -379,15 +450,24 @@
   --surface-canvas: #090a0d;
   --surface: #12141a;
   --surface-elevated: #1a1d24;
-  --surface-subtle: #1a1d24;
+  --surface-subtle: #1e222c;
+  --surface-topbar: #090a0d;
+  --surface-row-hover: #1e222c;
   --ink: #ffffff;
   --ink-secondary: #f3f4f6;
   --ink-muted: #d1d5db;
   --border: #71717a;
+  --border-row: #a1a1aa;
+  --border-row-hover: #fdba74;
   --border-control: #d4d4d8;
   --border-strong: #ffffff;
+  --scrollbar-thumb: #d4d4d8;
+  --scrollbar-track: #090a0d;
   --brand-orange: #fb923c;
   --brand-orange-hover: #fdba74;
+  --brand-orange-btn: #fb923c;
+  --brand-orange-btn-hover: #fdba74;
+  --brand-orange-btn-active: #f97316;
   --on-brand-orange: #000000;
   --brand-orange-ink: #fed7aa;
   --brand-orange-ink-strong: #ffedd5;
@@ -406,15 +486,24 @@
     --surface-canvas: #090a0d;
     --surface: #12141a;
     --surface-elevated: #1a1d24;
-    --surface-subtle: #1a1d24;
+    --surface-subtle: #1e222c;
+    --surface-topbar: #090a0d;
+    --surface-row-hover: #1e222c;
     --ink: #ffffff;
     --ink-secondary: #f3f4f6;
     --ink-muted: #d1d5db;
     --border: #71717a;
+    --border-row: #a1a1aa;
+    --border-row-hover: #fdba74;
     --border-control: #d4d4d8;
     --border-strong: #ffffff;
+    --scrollbar-thumb: #d4d4d8;
+    --scrollbar-track: #090a0d;
     --brand-orange: #fb923c;
     --brand-orange-hover: #fdba74;
+    --brand-orange-btn: #fb923c;
+    --brand-orange-btn-hover: #fdba74;
+    --brand-orange-btn-active: #f97316;
     --on-brand-orange: #000000;
     --brand-orange-ink: #fed7aa;
     --brand-orange-ink-strong: #ffedd5;
@@ -432,6 +521,7 @@
 @media (prefers-contrast: more) {
   :root:not([data-contrast='standard']) {
     --border: #4b5563;
+    --border-row: #1f2937;
     --border-control: #111315;
     --focus-ring-width: 3px;
   }
@@ -453,9 +543,10 @@
 /* ── Spacing Density ──────────────────────────────────────────────────────── */
 :root[data-density='compact'] {
   --pad-card: 0.9375rem;
-  --pad-cell-y: 0.5rem;
+  --pad-cell-y: 0.4375rem;
   --pad-cell-x: 0.75rem;
-  --gap-stack: 0.875rem;
+  --row-gap: 0.25rem;
+  --gap-stack: 0.75rem;
   --gap-grid: 0.75rem;
   --control-h: 2.125rem;
   --control-h-sm: 1.9375rem;
