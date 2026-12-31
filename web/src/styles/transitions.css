@@ -1219,6 +1219,13 @@ dialog.t-modal.is-closing::backdrop {
     animation: none !important;
     stroke-dashoffset: 0 !important;
   }
+  :root:not([data-motion='full']) .data-table tbody tr,
+  :root:not([data-motion='full']) .data-table tbody th,
+  :root:not([data-motion='full']) .data-table tbody td,
+  :root:not([data-motion='full']) .sidebar-group-trigger {
+    transition: none !important;
+    transform: none !important;
+  }
 }
 
 :root[data-motion='reduced'] .t-press:active,
@@ -1297,4 +1304,11 @@ dialog.t-modal.is-closing::backdrop {
 :root[data-motion='reduced'] .t-success-check svg path {
   animation: none !important;
   stroke-dashoffset: 0 !important;
+}
+:root[data-motion='reduced'] .data-table tbody tr,
+:root[data-motion='reduced'] .data-table tbody th,
+:root[data-motion='reduced'] .data-table tbody td,
+:root[data-motion='reduced'] .sidebar-group-trigger {
+  transition: none !important;
+  transform: none !important;
 }

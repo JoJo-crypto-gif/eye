@@ -51,6 +51,7 @@ describe('UI display settings, preference sanitization, and motion duration pars
   });
 
   it('sanitizes untrusted preference values strictly against allowlists', () => {
+    expect(DEFAULT_UI_PREFERENCES.radius).toBe('rounded');
     expect(sanitizeUiPreferences(null)).toEqual(DEFAULT_UI_PREFERENCES);
     expect(
       sanitizeUiPreferences({

@@ -11,42 +11,46 @@ All colours are defined in one place: [`web/src/styles/tokens.css`](../web/src/s
 > **Clinic brand orange:** `--brand-orange` uses the exact orange from the Third Eyecare & Vision Centre logo (`#FA6700`, with hover `#E55C00` and active `#D15200`), defined in one place in `web/src/styles/tokens.css`.
 
 ### Usage rules
-- **Surfaces stay mostly white and neutral.** Use `--surface` (`#FFFFFF`), `--surface-canvas` (`#FAFAFA`), and `--surface-subtle` (`#F4F4F5`) in light mode, and neutral charcoal layers (`#111214`, `#18191C`, `#202226`) in dark mode.
-- **Orange is reserved for focus and action:** primary buttons, the active sidebar navigation item accent, active step/toggle accents, and brand marks. Never use orange as a full-page or large card background.
-- **Text & icons on brand orange use bold white (`--on-brand-orange: #FFFFFF`, `font-weight: 700`)** with matching border colour (`border-color: var(--brand-orange)`). In High Contrast light mode (`data-contrast="high"`), `--brand-orange` deepens to `#B83B0B` (`5.72:1` with `#FFFFFF`).
-- **Orange text on light surfaces uses `--brand-orange-ink` (`#B83B0B`, `5.72:1`) or `--brand-orange-ink-strong` (`#9A3412`, `7.31:1`)** — always ≥ 4.5:1. In dark mode, `--brand-orange-ink` shifts to `#FDBA74` (`10.42:1`).
-- **Semantic states stay visually distinct from brand orange** and always pair colour with an icon and/or clear text label:
+- **Surfaces stay cool-mist and pure white.** Use `--surface-canvas` (`#EDF0F4`), `--surface` (`#FFFFFF`), and `--surface-subtle` (`#F3F5F8`) in light mode, and neutral charcoal layers (`#0F1116`, `#171A21`, `#202530`) in dark mode. Pure-white floating table row strips and workspace cards sit directly on the cool-mist canvas with a single whisper hairline (`--border-row`).
+- **Orange is reserved for focus and primary actions:** the single primary CTA per screen (`.btn--primary`), the calm soft-orange active sidebar pill (`--brand-orange-soft` / `--brand-orange-ink`), active toggle accents, and brand marks. Status filter tabs use a near-black ink active pill (`--ink`) so they never compete with the primary orange CTA. Never use orange as a full-page or large card background.
+- **Text & icons on brand orange buttons use bold white (`--on-brand-orange: #FFFFFF`, `font-weight: 700`) on `--brand-orange-btn` (`#C84B00`, `4.71:1` WCAG AA contrast; hover `#B24000`, `5.75:1`; active `#9A3400`, `6.96:1`)** with matching border colour (`border-color: var(--brand-orange-btn)`), keeping exact logo orange `--brand-orange` (`#FA6700`) for the brand emblem, icons, active accents, and toggles. In High Contrast light mode (`data-contrast="high"`), both tokens deepen to `#B83B0B` (`5.72:1` with `#FFFFFF`).
+- **Orange text on light surfaces uses `--brand-orange-ink` (`#B83B0B`, `5.72:1` on `#FFFFFF`, `5.21:1` on `#FFF2E8`) or `--brand-orange-ink-strong` (`#9A3412`, `7.31:1`)** — always ≥ 4.5:1. In dark mode, `--brand-orange-ink` shifts to `#FDBA74` (`10.42:1`).
+- **Semantic states stay visually distinct from brand orange** and always pair colour with a distinct leading indicator shape/icon and clear text label:
   - **Error (cool crimson):** `--danger-ink` (`#991B1B` / dark `#FCA5A5`), paired with an error circle-X icon and `role="alert"`.
-  - **Success (emerald green):** `--success-ink` (`#166534` / dark `#86EFAC`), paired with a check icon.
-  - **Warning (true yellow-ochre — never warm amber/orange):** `--warn-ink` (`#713F12` on `#FEFCE8` / dark `#FDE047` on `#292209`), paired with a warning triangle icon.
+  - **Success (emerald green):** `--success-ink` (`#065F46` / dark `#86EFAC`), paired with a check icon or circular dot.
+  - **Warning (true yellow-ochre — never warm amber/orange):** `--warn-ink` (`#713F12` on `#FEFCE8` / dark `#FDE047` on `#292209`), paired with a warning triangle icon or rotated diamond.
   - **Info (steel blue):** `--info-ink` (`#1E40AF` / dark `#93C5FD`), paired with an info icon.
 
 ### Core Token Reference (`web/src/styles/tokens.css`)
 
 | Category | Tokens | Light default | Dark default |
 | :--- | :--- | :--- | :--- |
-| **Brand** | `--brand-orange`, `--brand-orange-hover`, `--brand-orange-active` | `#FA6700`, `#E55C00`, `#D15200` | `#FA6700`, `#FF7E26`, `#E05A00` |
+| **Brand** | `--brand-orange`, `--brand-orange-btn`, `--brand-orange-btn-hover` | `#FA6700`, `#C84B00`, `#B24000` | `#FA6700`, `#C84B00`, `#B24000` |
 | **On Brand** | `--on-brand-orange` | `#FFFFFF` | `#FFFFFF` |
 | **Brand Ink** | `--brand-orange-ink`, `--brand-orange-ink-strong` | `#B83B0B`, `#9A3412` | `#FDBA74`, `#FED7AA` |
-| **Brand Tint** | `--brand-orange-soft`, `--brand-orange-subtle` | `#FFF7ED`, `#FFEDD5` | `#2C1A0E`, `#3B2110` |
-| **Surfaces** | `--surface-canvas`, `--surface`, `--surface-subtle` | `#FAFAFA`, `#FFFFFF`, `#F4F4F5` | `#111214`, `#18191C`, `#202226` |
-| **Text** | `--ink`, `--ink-secondary`, `--ink-muted` | `#111315`, `#3F3F46`, `#52525B` | `#F4F4F5`, `#D4D4D8`, `#A1A1AA` |
-| **Borders** | `--border`, `--border-control`, `--border-strong` | `#E4E4E7`, `#71717A`, `#27272A` | `#2A2C32`, `#52525B`, `#A1A1AA` |
-| **Focus Ring** | `--focus-ring-color`, `--focus-ring-width`, `--focus-ring-offset` | `#111315`, `2px`, `2px` | `#F4F4F5`, `2px`, `2px` |
+| **Brand Tint** | `--brand-orange-soft`, `--brand-orange-subtle` | `#FFF2E8`, `#FFE4CF` | `rgba(250,103,0,0.16)`, `rgba(250,103,0,0.24)` |
+| **Surfaces** | `--surface-canvas`, `--surface`, `--surface-subtle` | `#EDF0F4`, `#FFFFFF`, `#F3F5F8` | `#0F1116`, `#171A21`, `#202530` |
+| **Text** | `--ink`, `--ink-secondary`, `--ink-muted` | `#14171C`, `#3F4756`, `#586173` | `#F3F4F6`, `#D1D5DB`, `#9CA3AF` |
+| **Borders** | `--border`, `--border-row`, `--border-control`, `--border-strong` | `#DFE4EC`, `rgba(20,23,28,0.08)`, `#D3D9E3`, `#14171C` | `#272C38`, `rgba(255,255,255,0.08)`, `#3A4152`, `#E5E7EB` |
+| **Focus Ring** | `--focus-ring-color`, `--focus-ring-width`, `--focus-ring-offset` | `#14171C`, `2px`, `2px` | `#F3F4F6`, `2px`, `2px` |
 
 ---
 
 ## 2. Typography, Sizing & Spacing
 
-- **Font stack:** Self-hosted **Outfit** variable sans (`web/src/styles/fonts/outfit-latin*.woff2` with SIL OFL 1.1 licence in `web/src/styles/fonts/OFL.txt` and `web/public/fonts/OFL.txt` so production `dist/` builds ship it too, weights `400–700`, zero external CDN requests, clinic-LAN/offline safe) with system fallback (`'Outfit', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`); system monospace (`ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`) for OTP codes, TOTP setup secrets, branch codes, and recovery codes.
+- **Font stack:** Paired self-hosted variable fonts (weights `400–700`, zero external CDN requests, clinic-LAN/offline safe):
+  - **Display & brand (`--font-display`):** **Outfit** (`web/src/styles/fonts/outfit-latin*.woff2`, SIL OFL 1.1 in `web/src/styles/fonts/OFL.txt` and `web/public/fonts/OFL.txt`) for `h1`/`h2` page, card, auth, and modal headings, the clinic sidebar/auth wordmark, Dashboard KPI figures, and empty-state titles.
+  - **Operational UI & tables (`--font-sans`):** **Inter** (`web/src/styles/fonts/inter-latin*.woff2`, SIL OFL 1.1 in `web/src/styles/fonts/INTER-OFL.txt` and `web/public/fonts/INTER-OFL.txt`) for body text, table rows and uppercase column headers, buttons, filter pills, status badges, navigation links, floating-label inputs, banners, toasts, and dropdown/kebab menus.
+  - **Monospace (`--font-mono`):** System monospace (`ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`) for employee codes, branch codes, role slugs, OTP codes, TOTP secrets, recovery codes, and audit action tokens.
 - **Type scale:** `--text-xs` (`0.75rem`), `--text-sm` (`0.8125rem`), `--text-base` (`0.9375rem`), `--text-md` (`1rem`), `--text-lg` (`1.125rem`), `--text-xl` (`1.25rem`), `--text-2xl` (`1.5rem`).
 - **Numerals & prose:** Apply `font-variant-numeric: tabular-nums` to counts, pagination totals, timestamps, codes, and table numbers. Keep descriptive prose readable (`max-width: 65ch`).
-- **Radii & elevation:** Sharp architectural geometry by default (`--radius-xs: 2px`, `--radius-sm: 3px`, `--radius-md: 4px`, `--radius-lg: 4px`), configurable in `/settings` (`Sharp` / `Subtle` / `Rounded`). Declare elevation once: crisp `1px solid var(--border)` hairline borders on cards and panels (no shadow clutter), reserving soft shadows strictly for floating dropdowns and `<dialog>` modals. Never add one-sided accent border stripes or uppercase eyebrow kickers above headings.
-- **User-configurable display preferences** (via `/settings`, applied as `data-*` attributes on `<html>`, defaulting to `light` + `sharp` + `full`):
+- **Radii & elevation:** **Floating Strips** rounded geometry by default (`--radius-control: 9999px` capsule buttons/filter pills/search bars, `--radius-row: 11px` detached table row strips, `--radius-lg: 14px` cards and dialogs, `--radius-md: 10px` form inputs), configurable in `/settings` (`Rounded` default / `Subtle` / `Sharp`). Declare elevation once: whisper `1px solid var(--border-row)` hairline borders on floating strips and cards (no shadow clutter), reserving soft shadows strictly for floating dropdowns, toasts, and `<dialog>` modals. Never add one-sided accent border stripes or uppercase eyebrow kickers above headings.
+- **Browser UI theming:** Set `color-scheme`, `accent-color: var(--brand-orange)`, `::selection`, `caret-color`, and `scrollbar-color` (≥ 3:1 thumb-vs-track contrast, keeping default accessible `scrollbar-width: auto`) from the palette tokens.
+- **User-configurable display preferences** (via `/settings`, applied as `data-*` attributes on `<html>`, defaulting to `light` + `rounded` + `full`):
   - `data-theme="light" | "dark" | "system"`
-  - `data-radius="sharp" | "subtle" | "rounded"`
+  - `data-radius="rounded" | "subtle" | "sharp"`
   - `data-size="compact" | "default" | "large"` adjusts root font scaling (`93.75%` / `100%` / `112.5%`).
-  - `data-density="compact" | "comfortable"` adjusts card padding, cell padding, and control heights.
+  - `data-density="compact" | "comfortable"` adjusts card padding, row strip padding/gap, and control heights.
   - `data-layout-width="full" | "boxed"` switches between full fluid width and centered `1400px` frame.
 
 ---
@@ -54,9 +58,10 @@ All colours are defined in one place: [`web/src/styles/tokens.css`](../web/src/s
 ## 3. Buttons
 
 - **Hierarchy:**
-  - `.btn--primary`: `--brand-orange` background and matching border with `--on-brand-orange` bold white text (`font-weight: 700`). Use for the single primary action in a section or form.
-  - `.btn--secondary`: `--surface` background with `--border-control` border and `--ink` text.
-  - `.btn--danger`: `--danger-bg` background with `--danger-border` and `--danger-ink` text for destructive actions (disable, remove, sign out all devices).
+  - `.btn--primary`: capsule pill (`var(--radius-control)` in workspace; `var(--radius-md)` in auth forms) with `--brand-orange` background and matching border plus `--on-brand-orange` bold white text (`font-weight: 700`). Use for the single primary action in a section or form.
+  - `.btn--secondary`: pure-white `--surface` capsule pill with `--border-control` hairline and `--ink` text for header/toolbar/dialog secondary actions.
+  - **Table row actions (`RowActionsMenu`):** Every directory table row uses a compact vertical three-dots (`⋮`) kebab trigger (`.row-actions-trigger`, `32×32px` desktop / `38×38px` touch, `.t-press t-press--icon`) opening a Transitions.dev `05-menu-dropdown` (`.row-actions-menu.t-dropdown`, `250ms` open / `150ms` close, origin-aware `top-right` / `bottom-right` flip, portaled to `document.body` so table scroll overflow never clips it). Supports crisp 15px SVG icons, danger styling, disabled items with reason tooltips, `<hr aria-hidden="true">` separators, and full WAI-ARIA arrow/Home/End/Escape keyboard navigation.
+  - `.btn--danger`: `--danger-bg` pill with `--danger-border` and `--danger-ink` text for destructive actions (disable, remove, sign out all devices).
   - `.btn--ghost` / `.btn--link`: transparent background for low-emphasis navigation or secondary cancellations.
 - **Sizes:** Default (`min-height: 44px`), `.btn--sm` (`min-height: 38px–40px`), `.btn--lg` (`min-height: 48px` for primary auth actions), `.btn--full` (full width; `.btn-row--stack-mobile` stacks cleanly on phone widths).
 - **Interaction & Loading:**
@@ -83,14 +88,16 @@ All colours are defined in one place: [`web/src/styles/tokens.css`](../web/src/s
 
 ---
 
-## 5. Tables & Directory Screens
+## 5. Tables & Directory Screens (Floating Strips)
 
-Applies to Branches and all upcoming Phase 3+ directories (Staff, Roles, Audit Log):
+Applies to Branches, Staff, Roles, Audit Log, and future modules:
 
+- **Detached floating row strips on semantic `<table>`:** Keep standard accessible `<table className="data-table">` markup (`<caption className="visually-hidden">`, `<th scope="col">`, `<th scope="row">`) wrapped in `<div tabIndex={0} role="region" aria-labelledby="..." className="table-wrapper t-focus-ring">`. Style `.directory-panel` framelessly directly on `--surface-canvas` with `border-collapse: separate; border-spacing: 0 var(--row-gap)` so column headers float quietly above detached pure-white `var(--radius-row)` row strips.
+- **Row hover & focus:** Rows transition `background-color` and `border-color` smoothly (`--motion-hover-in` 120ms / `--motion-hover-out` 200ms) on `:hover` (inside `@media (hover: hover) and (pointer: fine)`) and `:focus-within` without shifting layout or adding one-sided accent stripes.
+- **Human anchors:** Staff directory rows pair a `32px` circular initials monogram (`.staff-avatar`) with the linked staff name, monospace employee code, and work email.
 - **Alignment:** Explicitly set `text-align: start` on every `<th>` and `<td>` (never let browser default centering apply to `<th>`). Use `tabular-nums` for numeric/date/code columns.
-- **Container & sticky header:** Wrap `<table className="data-table">` in `<div tabIndex={0} role="region" aria-labelledby="..." className="table-wrapper t-focus-ring">` with a visually hidden `<caption>`, `<th scope="col">`, and `<th scope="row">`.
-- **Responsive phone cards (`@container (width < 600px)`):** Tables collapse into stacked cards with `max-block-size: none` and `overflow: visible` on the wrapper so there is **never a nested vertical scrollbar** on phones. Each field row aligns label and value cleanly in a 2-column grid.
-- **Toolbars & pagination:** Pair every directory with `.section-toolbar`, `.filter-bar` (`role="search"`), `.pagination-bar`, skeleton loading rows (`.t-skel`), and `.empty-state`.
+- **Responsive phone cards (`@container (width < 600px)`):** Tables collapse into stacked floating cards with `overflow: visible` on the wrapper so there is **never a nested vertical scrollbar** on phones. Each field row aligns label and value cleanly in a 2-column grid.
+- **Unified floating toolbars & pagination:** Pair status filter pills (near-black `.status-tab.is-active` so tabs never compete with the primary orange CTA) with pill search/select filters inside `.directory-toolbar` above the strips, a frameless `.directory-footer` below, floating-strip `.skel-card-row` skeletons on load, and a crisp `.empty-state` card when empty.
 
 ---
 

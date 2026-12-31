@@ -12,6 +12,7 @@ import { fetchBranches } from '../../api/branches.js';
 import { fetchStaffList } from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
+import { RowActionsMenu, type RowActionItem } from '../../components/RowActionsMenu.js';
 import { SelectDropdown } from '../../components/SelectDropdown.js';
 import { useToast } from '../../components/ToastProvider.js';
 import {
@@ -72,6 +73,12 @@ export function resolveStaffEditFeedback(
 }
 
 const PAGE_SIZE = 20;
+
+export function getStaffInitials(firstName: string, lastName: string): string {
+  const first = firstName.trim().charAt(0);
+  const last = lastName.trim().charAt(0);
+  return `${first}${last}`.toUpperCase() || 'ST';
+}
 
 export function formatLoginStatusBadge(state: StaffLoginState): {
   label: string;
@@ -347,113 +354,115 @@ export function StaffPage({
         </AlertBanner>
       ) : null}
 
-      <div className="status-tab-row" role="group" aria-label="Filter staff by status">
-        {(
-          [
-            { id: 'all', label: 'All staff' },
-            { id: 'active', label: 'Active' },
-            { id: 'inactive', label: 'Inactive' },
-          ] as const
-        ).map((tab) => {
-          const active = statusFilter === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              className={`status-tab t-press t-focus-ring${active ? ' is-active' : ''}`}
-              aria-pressed={active}
-              onClick={() => {
-                setStatusFilter(tab.id);
-                setPage(1);
-              }}
-            >
-              <span>{tab.label}</span>
-              {active && pagination ? (
-                <span className="status-tab-count">{pagination.total}</span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
       <section className="directory-panel" aria-labelledby="staff-table-caption">
-        <form
-          className="directory-search-bar"
-          onSubmit={handleSearchSubmit}
-          role="search"
-          aria-label="Filter staff"
-        >
-          <div className="directory-search-field">
-            <label htmlFor="staff-search" className="visually-hidden">
-              Search staff
-            </label>
-            <span className="input-leading-icon" aria-hidden="true">
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 20 20"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-              >
-                <circle cx="9" cy="9" r="5.75" />
-                <path d="M13.5 13.5 17 17" />
-              </svg>
-            </span>
-            <input
-              id="staff-search"
-              name="search"
-              type="search"
-              className="input-control input-control--sm input-control--with-icon t-focus-ring"
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="Search name, code, job title, department, or email…"
-              maxLength={120}
-            />
+        <div className="directory-toolbar">
+          <div className="status-tab-row" role="group" aria-label="Filter staff by status">
+            {(
+              [
+                { id: 'all', label: 'All staff' },
+                { id: 'active', label: 'Active' },
+                { id: 'inactive', label: 'Inactive' },
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`status-tab t-press t-focus-ring${active ? ' is-active' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setStatusFilter(tab.id);
+                    setPage(1);
+                  }}
+                >
+                  <span>{tab.label}</span>
+                  {active && pagination ? (
+                    <span className="status-tab-count">{pagination.total}</span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
 
-          {readableBranches.length > 0 ? (
-            <div className="directory-search-select">
-              <label id="staff-branch-filter-label" htmlFor="staff-branch-filter" className="visually-hidden">
-                Home branch
+          <form
+            className="directory-search-bar"
+            onSubmit={handleSearchSubmit}
+            role="search"
+            aria-label="Filter staff"
+          >
+            <div className="directory-search-field">
+              <label htmlFor="staff-search" className="visually-hidden">
+                Search staff
               </label>
-              <SelectDropdown
-                id="staff-branch-filter"
-                name="branchId"
-                size="sm"
-                ariaLabelledBy="staff-branch-filter-label"
-                value={branchFilter}
-                onChange={(next) => {
-                  setBranchFilter(next);
-                  setPage(1);
-                }}
-                options={[
-                  { value: '', label: 'All accessible branches' },
-                  ...readableBranches.map((branch) => ({
-                    value: branch.id,
-                    label: `${branch.name}${branch.isActive ? '' : ' (Inactive)'}`,
-                  })),
-                ]}
+              <span className="input-leading-icon" aria-hidden="true">
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                >
+                  <circle cx="9" cy="9" r="5.75" />
+                  <path d="M13.5 13.5 17 17" />
+                </svg>
+              </span>
+              <input
+                id="staff-search"
+                name="search"
+                type="search"
+                className="input-control input-control--sm input-control--with-icon t-focus-ring"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder="Search name, code, title, email…"
+                maxLength={120}
               />
             </div>
-          ) : null}
 
-          <div className="directory-search-actions">
-            <button type="submit" className="btn btn--secondary btn--sm t-press t-focus-ring">
-              Apply
-            </button>
-            {hasFilters ? (
-              <button
-                type="button"
-                className="btn btn--link btn--sm t-focus-ring"
-                onClick={handleResetFilters}
-              >
-                Reset
-              </button>
+            {readableBranches.length > 0 ? (
+              <div className="directory-search-select">
+                <label id="staff-branch-filter-label" htmlFor="staff-branch-filter" className="visually-hidden">
+                  Home branch
+                </label>
+                <SelectDropdown
+                  id="staff-branch-filter"
+                  name="branchId"
+                  size="sm"
+                  ariaLabelledBy="staff-branch-filter-label"
+                  value={branchFilter}
+                  onChange={(next) => {
+                    setBranchFilter(next);
+                    setPage(1);
+                  }}
+                  options={[
+                    { value: '', label: 'All accessible branches' },
+                    ...readableBranches.map((branch) => ({
+                      value: branch.id,
+                      label: `${branch.name}${branch.isActive ? '' : ' (Inactive)'}`,
+                    })),
+                  ]}
+                />
+              </div>
             ) : null}
-          </div>
-        </form>
+
+            <div className="directory-search-actions">
+              <button type="submit" className="btn btn--secondary btn--sm t-press t-focus-ring">
+                Apply
+              </button>
+              {hasFilters ? (
+                <button
+                  type="button"
+                  className="btn btn--link btn--sm t-focus-ring"
+                  onClick={handleResetFilters}
+                >
+                  Reset
+                </button>
+              ) : null}
+            </div>
+          </form>
+        </div>
 
         {loading && !data ? (
           <div className="skel-list" role="status" aria-live="polite" aria-label="Loading staff">
@@ -564,25 +573,38 @@ export function StaffPage({
                     return (
                       <tr key={record.id}>
                         <th scope="row">
-                          <div className="staff-name-cell">
-                            <a
-                              href={`/staff/${record.id}`}
-                              className="staff-name-link t-focus-ring"
-                              onClick={(event) => {
-                                event.preventDefault();
-                                onNavigate(`/staff/${record.id}`);
-                              }}
+                          <div className="staff-identity">
+                            <span
+                              className={`staff-avatar${!record.isActive ? ' staff-avatar--inactive' : record.loginStatus.state === 'active' ? ' staff-avatar--brand' : ''}`}
+                              aria-hidden="true"
                             >
-                              {record.firstName} {record.lastName}
-                            </a>
-                            <span className="code-pill tabular-nums">{record.employeeCode}</span>
+                              {getStaffInitials(record.firstName, record.lastName)}
+                            </span>
+                            <div className="staff-name-cell">
+                              <a
+                                href={`/staff/${record.id}`}
+                                className="staff-name-link t-focus-ring"
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  onNavigate(`/staff/${record.id}`);
+                                }}
+                              >
+                                {record.firstName} {record.lastName}
+                              </a>
+                              <span className="staff-meta-line">
+                                <span className="code-pill tabular-nums">{record.employeeCode}</span>
+                                {record.email ? <span>{record.email}</span> : null}
+                              </span>
+                            </div>
                           </div>
                         </th>
                         <td>
-                          <div>{record.jobTitle}</div>
-                          {record.department ? (
-                            <div className="field-hint">{record.department}</div>
-                          ) : null}
+                          <div className="staff-job-cell">
+                            <div>{record.jobTitle}</div>
+                            {record.department ? (
+                              <div className="field-hint">{record.department}</div>
+                            ) : null}
+                          </div>
                         </td>
                         <td>{record.branchName}</td>
                         <td>
@@ -599,24 +621,29 @@ export function StaffPage({
                           </span>
                         </td>
                         <td className="col-actions">
-                          <div className="btn-row btn-row--end">
-                            <button
-                              type="button"
-                              className="btn btn--secondary btn--sm t-press t-focus-ring"
-                              onClick={() => onNavigate(`/staff/${record.id}`)}
-                            >
-                              View
-                            </button>
-                            {canEditRow ? (
-                              <button
-                                type="button"
-                                className="btn btn--secondary btn--sm t-press t-focus-ring"
-                                onClick={() => openEditDialog(record)}
-                              >
-                                Edit
-                              </button>
-                            ) : null}
-                          </div>
+                          <RowActionsMenu
+                            ariaLabel={`Actions for ${record.firstName} ${record.lastName}`}
+                            items={
+                              [
+                                {
+                                  id: 'view',
+                                  label: 'View',
+                                  icon: 'eye',
+                                  onSelect: () => onNavigate(`/staff/${record.id}`),
+                                },
+                                ...(canEditRow
+                                  ? [
+                                      {
+                                        id: 'edit',
+                                        label: 'Edit',
+                                        icon: 'edit',
+                                        onSelect: () => openEditDialog(record),
+                                      } satisfies RowActionItem,
+                                    ]
+                                  : []),
+                              ] satisfies RowActionItem[]
+                            }
+                          />
                         </td>
                       </tr>
                     );

@@ -1,0 +1,993 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-31T01:04:22Z",
+  "title": "Design System: Third Eyecare & Vision Centre",
+  "extensions": {
+    "colorMeta": {
+      "clinic-orange": {
+        "role": "primary",
+        "displayName": "Clinic Orange",
+        "canonical": "#fa6700",
+        "tonalRamp": [
+          "#2c1205",
+          "#5a2209",
+          "#8c3309",
+          "#c84b00",
+          "#fa6700",
+          "#fb923c",
+          "#fdba74",
+          "#fff2e8"
+        ]
+      },
+      "action-orange": {
+        "role": "primary",
+        "displayName": "Action Orange",
+        "canonical": "#c84b00",
+        "tonalRamp": [
+          "#2c1205",
+          "#5a2209",
+          "#8c3309",
+          "#c84b00",
+          "#e55c00",
+          "#fb923c",
+          "#fdba74",
+          "#fff2e8"
+        ]
+      },
+      "action-orange-hover": {
+        "role": "primary",
+        "displayName": "Action Orange Hover",
+        "canonical": "#b24000",
+        "tonalRamp": [
+          "#291105",
+          "#542008",
+          "#802f08",
+          "#b24000",
+          "#d9560b",
+          "#f58a42",
+          "#fdbb88",
+          "#fff2e8"
+        ]
+      },
+      "action-orange-active": {
+        "role": "primary",
+        "displayName": "Action Orange Active",
+        "canonical": "#9a3400",
+        "tonalRamp": [
+          "#260f04",
+          "#4c1c07",
+          "#732907",
+          "#9a3400",
+          "#c44b0e",
+          "#ea7f40",
+          "#fcb586",
+          "#fff1e6"
+        ]
+      },
+      "brand-ink": {
+        "role": "primary",
+        "displayName": "Brand Ink",
+        "canonical": "#b83b0b",
+        "tonalRamp": [
+          "#2c1005",
+          "#571d08",
+          "#872c0a",
+          "#b83b0b",
+          "#dc5826",
+          "#f28c61",
+          "#fcc2a5",
+          "#fff2e8"
+        ]
+      },
+      "brand-ink-strong": {
+        "role": "primary",
+        "displayName": "Brand Ink Strong",
+        "canonical": "#9a3412",
+        "tonalRamp": [
+          "#291007",
+          "#4f1c0c",
+          "#742810",
+          "#9a3412",
+          "#c44f28",
+          "#e58462",
+          "#f7beaa",
+          "#fff1eb"
+        ]
+      },
+      "brand-wash": {
+        "role": "primary",
+        "displayName": "Brand Wash",
+        "canonical": "#fff2e8",
+        "tonalRamp": [
+          "#2c1205",
+          "#5a2209",
+          "#8c3309",
+          "#c84b00",
+          "#f47e36",
+          "#fba873",
+          "#ffd4b3",
+          "#fff2e8"
+        ]
+      },
+      "brand-wash-hover": {
+        "role": "primary",
+        "displayName": "Brand Wash Hover",
+        "canonical": "#ffe4cf",
+        "tonalRamp": [
+          "#2c1205",
+          "#5a2209",
+          "#8c3309",
+          "#c84b00",
+          "#f07c36",
+          "#f9a772",
+          "#ffd0ab",
+          "#ffe4cf"
+        ]
+      },
+      "brand-border": {
+        "role": "primary",
+        "displayName": "Brand Border",
+        "canonical": "#fdba74",
+        "tonalRamp": [
+          "#2b1605",
+          "#542a0a",
+          "#83420f",
+          "#b65e18",
+          "#e3812e",
+          "#f7a252",
+          "#fdba74",
+          "#fff3e4"
+        ]
+      },
+      "on-brand": {
+        "role": "primary",
+        "displayName": "On-Brand White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#14171c",
+          "#2d323c",
+          "#525a69",
+          "#7b8494",
+          "#a9b1be",
+          "#d5dbe4",
+          "#eef1f5",
+          "#ffffff"
+        ]
+      },
+      "mist-canvas": {
+        "role": "neutral",
+        "displayName": "Cool-Mist Canvas",
+        "canonical": "#edf0f4",
+        "tonalRamp": [
+          "#0f1116",
+          "#1f242e",
+          "#38404f",
+          "#586173",
+          "#7e899c",
+          "#adb6c5",
+          "#d9dfe8",
+          "#edf0f4"
+        ]
+      },
+      "strip-white": {
+        "role": "neutral",
+        "displayName": "Strip White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#14171c",
+          "#2d323c",
+          "#525a69",
+          "#7b8494",
+          "#a9b1be",
+          "#d5dbe4",
+          "#eef1f5",
+          "#ffffff"
+        ]
+      },
+      "surface-subtle": {
+        "role": "neutral",
+        "displayName": "Subtle Surface",
+        "canonical": "#f3f5f8",
+        "tonalRamp": [
+          "#101319",
+          "#212630",
+          "#3a4252",
+          "#5a6476",
+          "#838da0",
+          "#b3bccb",
+          "#dde2ea",
+          "#f3f5f8"
+        ]
+      },
+      "surface-hover": {
+        "role": "neutral",
+        "displayName": "Hover Surface",
+        "canonical": "#e6eaf0",
+        "tonalRamp": [
+          "#0e1116",
+          "#1e232d",
+          "#363e4d",
+          "#555f72",
+          "#7a8599",
+          "#a9b2c2",
+          "#d4dbe5",
+          "#e6eaf0"
+        ]
+      },
+      "row-hover-tint": {
+        "role": "neutral",
+        "displayName": "Row Hover Tint",
+        "canonical": "#fffcfa",
+        "tonalRamp": [
+          "#261812",
+          "#473026",
+          "#705347",
+          "#997d70",
+          "#bfa99e",
+          "#ded0c9",
+          "#f4ece8",
+          "#fffcfa"
+        ]
+      },
+      "obsidian-ink": {
+        "role": "neutral",
+        "displayName": "Obsidian Ink",
+        "canonical": "#14171c",
+        "tonalRamp": [
+          "#090b0e",
+          "#14171c",
+          "#2a303b",
+          "#475060",
+          "#6f798a",
+          "#9da6b5",
+          "#cfd5df",
+          "#edf0f4"
+        ]
+      },
+      "slate-secondary": {
+        "role": "neutral",
+        "displayName": "Slate Secondary",
+        "canonical": "#3f4756",
+        "tonalRamp": [
+          "#101318",
+          "#232833",
+          "#3f4756",
+          "#5c6678",
+          "#818b9e",
+          "#adb5c4",
+          "#d6dce5",
+          "#eff2f6"
+        ]
+      },
+      "slate-muted": {
+        "role": "neutral",
+        "displayName": "Slate Muted",
+        "canonical": "#586173",
+        "tonalRamp": [
+          "#12151b",
+          "#272c38",
+          "#3f4756",
+          "#586173",
+          "#7d879b",
+          "#aab2c2",
+          "#d5dbe5",
+          "#eff2f6"
+        ]
+      },
+      "hairline-border": {
+        "role": "neutral",
+        "displayName": "Hairline Border",
+        "canonical": "#dfe4ec",
+        "tonalRamp": [
+          "#0f1218",
+          "#202530",
+          "#394152",
+          "#5a6477",
+          "#828ca0",
+          "#b2bbca",
+          "#dfe4ec",
+          "#f2f5f9"
+        ]
+      },
+      "row-hairline": {
+        "role": "neutral",
+        "displayName": "Row Perimeter Hairline",
+        "canonical": "rgba(20, 23, 28, 0.08)",
+        "tonalRamp": [
+          "#0e1014",
+          "#1d2129",
+          "#373e4c",
+          "#586172",
+          "#818a9b",
+          "#b0b7c4",
+          "#dadee6",
+          "#f1f3f6"
+        ]
+      },
+      "row-hover-border": {
+        "role": "primary",
+        "displayName": "Row Hover Border",
+        "canonical": "rgba(250, 103, 0, 0.36)",
+        "tonalRamp": [
+          "#2c1205",
+          "#5a2209",
+          "#8c3309",
+          "#c84b00",
+          "#fa6700",
+          "#fb923c",
+          "#fdba74",
+          "#fff2e8"
+        ]
+      },
+      "control-border": {
+        "role": "neutral",
+        "displayName": "Control Border",
+        "canonical": "#d3d9e3",
+        "tonalRamp": [
+          "#101319",
+          "#222732",
+          "#3c4455",
+          "#5d677a",
+          "#858fa2",
+          "#b1bac9",
+          "#d3d9e3",
+          "#eff2f6"
+        ]
+      },
+      "control-border-hover": {
+        "role": "neutral",
+        "displayName": "Control Border Hover",
+        "canonical": "#9ca6b8",
+        "tonalRamp": [
+          "#101319",
+          "#232834",
+          "#3d4556",
+          "#5e687c",
+          "#828ca1",
+          "#9ca6b8",
+          "#ccd3df",
+          "#eef1f6"
+        ]
+      },
+      "success-ink": {
+        "role": "semantic",
+        "displayName": "Success Emerald Ink",
+        "canonical": "#065f46",
+        "tonalRamp": [
+          "#052e20",
+          "#064e3b",
+          "#065f46",
+          "#059669",
+          "#10b981",
+          "#34d399",
+          "#a7f3d0",
+          "#ecfdf5"
+        ]
+      },
+      "success-wash": {
+        "role": "semantic",
+        "displayName": "Success Emerald Wash",
+        "canonical": "#ecfdf5",
+        "tonalRamp": [
+          "#052e20",
+          "#064e3b",
+          "#065f46",
+          "#059669",
+          "#10b981",
+          "#6ee7b7",
+          "#bbf7d0",
+          "#ecfdf5"
+        ]
+      },
+      "success-dot": {
+        "role": "semantic",
+        "displayName": "Success Emerald Dot",
+        "canonical": "#10b981",
+        "tonalRamp": [
+          "#052e20",
+          "#064e3b",
+          "#047857",
+          "#059669",
+          "#10b981",
+          "#34d399",
+          "#a7f3d0",
+          "#ecfdf5"
+        ]
+      },
+      "warn-ink": {
+        "role": "semantic",
+        "displayName": "Warning Ochre Ink",
+        "canonical": "#713f12",
+        "tonalRamp": [
+          "#2b1a04",
+          "#4d2c08",
+          "#713f12",
+          "#a16207",
+          "#ca8a04",
+          "#eab308",
+          "#fde047",
+          "#fefce8"
+        ]
+      },
+      "warn-wash": {
+        "role": "semantic",
+        "displayName": "Warning Ochre Wash",
+        "canonical": "#fefce8",
+        "tonalRamp": [
+          "#2b1a04",
+          "#4d2c08",
+          "#713f12",
+          "#a16207",
+          "#ca8a04",
+          "#facc15",
+          "#fef08a",
+          "#fefce8"
+        ]
+      },
+      "warn-dot": {
+        "role": "semantic",
+        "displayName": "Warning Ochre Dot",
+        "canonical": "#ca8a04",
+        "tonalRamp": [
+          "#2b1a04",
+          "#4d2c08",
+          "#713f12",
+          "#a16207",
+          "#ca8a04",
+          "#eab308",
+          "#fde047",
+          "#fefce8"
+        ]
+      },
+      "danger-ink": {
+        "role": "semantic",
+        "displayName": "Danger Crimson Ink",
+        "canonical": "#991b1b",
+        "tonalRamp": [
+          "#2f0a0a",
+          "#5c1111",
+          "#991b1b",
+          "#b91c1c",
+          "#dc2626",
+          "#f87171",
+          "#fecaca",
+          "#fef2f2"
+        ]
+      },
+      "danger-text": {
+        "role": "semantic",
+        "displayName": "Danger Validation Text",
+        "canonical": "#b91c1c",
+        "tonalRamp": [
+          "#2f0a0a",
+          "#5c1111",
+          "#991b1b",
+          "#b91c1c",
+          "#dc2626",
+          "#f87171",
+          "#fecaca",
+          "#fef2f2"
+        ]
+      },
+      "danger-wash": {
+        "role": "semantic",
+        "displayName": "Danger Crimson Wash",
+        "canonical": "#fef2f2",
+        "tonalRamp": [
+          "#2f0a0a",
+          "#5c1111",
+          "#991b1b",
+          "#dc2626",
+          "#ef4444",
+          "#fca5a5",
+          "#fee2e2",
+          "#fef2f2"
+        ]
+      },
+      "danger-wash-hover": {
+        "role": "semantic",
+        "displayName": "Danger Crimson Hover",
+        "canonical": "#fee2e2",
+        "tonalRamp": [
+          "#2f0a0a",
+          "#5c1111",
+          "#991b1b",
+          "#dc2626",
+          "#ef4444",
+          "#fca5a5",
+          "#fecaca",
+          "#fee2e2"
+        ]
+      },
+      "danger-border": {
+        "role": "semantic",
+        "displayName": "Danger Crimson Border",
+        "canonical": "#fecaca",
+        "tonalRamp": [
+          "#2f0a0a",
+          "#5c1111",
+          "#991b1b",
+          "#dc2626",
+          "#ef4444",
+          "#f87171",
+          "#fecaca",
+          "#fef2f2"
+        ]
+      },
+      "danger-dot": {
+        "role": "semantic",
+        "displayName": "Danger Crimson Dot",
+        "canonical": "#dc2626",
+        "tonalRamp": [
+          "#2f0a0a",
+          "#5c1111",
+          "#991b1b",
+          "#b91c1c",
+          "#dc2626",
+          "#f87171",
+          "#fecaca",
+          "#fef2f2"
+        ]
+      },
+      "info-ink": {
+        "role": "semantic",
+        "displayName": "Info Steel Blue Ink",
+        "canonical": "#1e40af",
+        "tonalRamp": [
+          "#0c1a3d",
+          "#172554",
+          "#1e40af",
+          "#2563eb",
+          "#3b82f6",
+          "#60a5fa",
+          "#bfdbfe",
+          "#eff6ff"
+        ]
+      },
+      "info-wash": {
+        "role": "semantic",
+        "displayName": "Info Steel Blue Wash",
+        "canonical": "#eff6ff",
+        "tonalRamp": [
+          "#0c1a3d",
+          "#172554",
+          "#1e40af",
+          "#2563eb",
+          "#3b82f6",
+          "#93c5fd",
+          "#dbeafe",
+          "#eff6ff"
+        ]
+      },
+      "info-dot": {
+        "role": "semantic",
+        "displayName": "Info Steel Blue Dot",
+        "canonical": "#2563eb",
+        "tonalRamp": [
+          "#0c1a3d",
+          "#172554",
+          "#1e40af",
+          "#2563eb",
+          "#3b82f6",
+          "#60a5fa",
+          "#bfdbfe",
+          "#eff6ff"
+        ]
+      },
+      "neutral-ink": {
+        "role": "neutral",
+        "displayName": "Neutral Status Ink",
+        "canonical": "#475162",
+        "tonalRamp": [
+          "#11141a",
+          "#242a35",
+          "#475162",
+          "#636e82",
+          "#8893a6",
+          "#b2bac8",
+          "#dce1ea",
+          "#f1f4f8"
+        ]
+      },
+      "neutral-wash": {
+        "role": "neutral",
+        "displayName": "Neutral Status Wash",
+        "canonical": "#f1f4f8",
+        "tonalRamp": [
+          "#11141a",
+          "#242a35",
+          "#475162",
+          "#636e82",
+          "#8893a6",
+          "#b2bac8",
+          "#dce1ea",
+          "#f1f4f8"
+        ]
+      },
+      "neutral-dot": {
+        "role": "neutral",
+        "displayName": "Neutral Status Dot",
+        "canonical": "#7a8496",
+        "tonalRamp": [
+          "#11141a",
+          "#242a35",
+          "#475162",
+          "#616c7f",
+          "#7a8496",
+          "#a8b1c0",
+          "#d6dce6",
+          "#f1f4f8"
+        ]
+      },
+      "dark-canvas": {
+        "role": "neutral",
+        "displayName": "Dark Appearance Canvas",
+        "canonical": "#0f1116",
+        "tonalRamp": [
+          "#090a0d",
+          "#0f1116",
+          "#171a21",
+          "#272c38",
+          "#475162",
+          "#7a8496",
+          "#cbd2de",
+          "#f3f4f6"
+        ]
+      },
+      "dark-strip": {
+        "role": "neutral",
+        "displayName": "Dark Appearance Strip",
+        "canonical": "#171a21",
+        "tonalRamp": [
+          "#090a0d",
+          "#171a21",
+          "#202530",
+          "#323846",
+          "#545e70",
+          "#858f9f",
+          "#c9d0db",
+          "#f3f4f6"
+        ]
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Dark Appearance Ink",
+        "canonical": "#f3f4f6",
+        "tonalRamp": [
+          "#0f1116",
+          "#232833",
+          "#3f4756",
+          "#647082",
+          "#9ca3af",
+          "#d1d5db",
+          "#e5e7eb",
+          "#f3f4f6"
+        ]
+      },
+      "dark-brand-ink": {
+        "role": "primary",
+        "displayName": "Dark Appearance Brand Ink",
+        "canonical": "#fdba74",
+        "tonalRamp": [
+          "#2b1605",
+          "#542a0a",
+          "#83420f",
+          "#b65e18",
+          "#e3812e",
+          "#f7a252",
+          "#fdba74",
+          "#ffedd5"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "page-title": {
+        "displayName": "Page Title",
+        "purpose": "Workspace page headers (.page-header-title) and Dashboard KPI numerals (.kpi-value)."
+      },
+      "section-heading": {
+        "displayName": "Section Heading",
+        "purpose": "Native modal dialog headings (.app-dialog-body h2) and subsection headers."
+      },
+      "card-title": {
+        "displayName": "Card Title",
+        "purpose": "Dashboard and security card headers (.security-card h2) and mobile topbar page title."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Table cells, page descriptions, sidebar navigation labels, form inputs, and card body copy."
+      },
+      "control": {
+        "displayName": "Control",
+        "purpose": "Capsule primary/secondary buttons, status filter pills, topbar search trigger, and inline alerts."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Status pill badges, tonal row action buttons, compact buttons, KPI labels, and field hints."
+      },
+      "table-header": {
+        "displayName": "Table Column Header",
+        "purpose": "Uppercase quiet column headers floating directly on the cool-mist canvas above row strips."
+      },
+      "mono-code": {
+        "displayName": "Monospace Code",
+        "purpose": "Tabular employee codes, branch codes, role slugs, keyboard hints, and audit metadata."
+      }
+    },
+    "shadows": [
+      {
+        "name": "card",
+        "value": "none",
+        "purpose": "Detached floating row strips, KPI cards, security cards, and buttons stay flat with 1px hairline separation."
+      },
+      {
+        "name": "tabs-pill",
+        "value": "0 1px 2px rgba(20, 23, 28, 0.08)",
+        "purpose": "Subtle lift for the active sliding tab pill inside segmented tracks (light mode)."
+      },
+      {
+        "name": "dropdown",
+        "value": "0 12px 30px -8px rgba(20, 23, 28, 0.14), 0 2px 6px rgba(20, 23, 28, 0.06)",
+        "purpose": "Floating table row action menus, user account menu, branded select option menus, and top-center notification toasts (light mode)."
+      },
+      {
+        "name": "dialog",
+        "value": "0 24px 56px -12px rgba(20, 23, 28, 0.26), 0 4px 12px rgba(20, 23, 28, 0.08)",
+        "purpose": "Native <dialog> CRUD/confirm modals, command palette, and mobile navigation drawer sheet (light mode)."
+      },
+      {
+        "name": "dropdown-dark",
+        "value": "0 14px 32px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06)",
+        "purpose": "Dropdown menus and notification toasts in dark appearance."
+      },
+      {
+        "name": "dialog-dark",
+        "value": "0 24px 60px rgba(0, 0, 0, 0.68)",
+        "purpose": "Native <dialog> modals and mobile drawer sheet in dark appearance."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-smooth-out",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Default Transitions.dev smooth deceleration curve (--motion-ease) for press release, rows, dropdowns, modals, and floating labels."
+      },
+      {
+        "name": "ease-drawer",
+        "value": "cubic-bezier(0.32, 0.72, 0, 1)",
+        "purpose": "Sheet and drawer deceleration curve (--motion-ease-drawer)."
+      },
+      {
+        "name": "ease-bounce",
+        "value": "cubic-bezier(0.34, 1.36, 0.64, 1)",
+        "purpose": "Subtle pop curve (--motion-ease-pop) neutralized to smooth-out under reduced motion."
+      },
+      {
+        "name": "motion-hover-in",
+        "value": "120ms",
+        "purpose": "Snappy pointer hover entry for buttons, floating row strips, and sidebar group triggers."
+      },
+      {
+        "name": "motion-hover-out",
+        "value": "200ms",
+        "purpose": "Calm asymmetric pointer hover exit for buttons, floating row strips, and sidebar triggers."
+      },
+      {
+        "name": "motion-press",
+        "value": "80ms",
+        "purpose": "Tactile active press compression (--duration-micro) on .t-press controls."
+      },
+      {
+        "name": "motion-release",
+        "value": "150ms",
+        "purpose": "Tactile release rebound (--duration-quick) on .t-press controls."
+      },
+      {
+        "name": "motion-press-scale",
+        "value": "0.97",
+        "purpose": "Subtle press compression scale (0.95 for icon buttons; neutralized to 1 under reduced motion)."
+      },
+      {
+        "name": "motion-overlay-enter",
+        "value": "250ms",
+        "purpose": "Dialog and dropdown open duration (scale 0.96/0.97 -> 1 with smooth-out)."
+      },
+      {
+        "name": "motion-overlay-exit",
+        "value": "150ms",
+        "purpose": "Faster asymmetric close duration for dialogs and dropdowns."
+      },
+      {
+        "name": "motion-toast-enter",
+        "value": "350ms",
+        "purpose": "Top-center toast entrance translating 16px with 2px blur clear."
+      },
+      {
+        "name": "motion-list-enter",
+        "value": "250ms",
+        "purpose": "Soft @starting-style row strip entrance (opacity 0, translateY(3px))."
+      },
+      {
+        "name": "float-dur",
+        "value": "200ms",
+        "purpose": "Floating input label lift (translateY -9px, scale 0.78); focus border switches instantly."
+      },
+      {
+        "name": "reduced-motion-guard",
+        "value": "@media (prefers-reduced-motion: reduce) & :root[data-motion='reduced']",
+        "purpose": "Neutralizes press scale, spatial translation, blur, row hover lift, and shake animations."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "item-row",
+        "value": "512px"
+      },
+      {
+        "name": "form-2col",
+        "value": "544px"
+      },
+      {
+        "name": "kpi-2col",
+        "value": "576px"
+      },
+      {
+        "name": "table-card-collapse",
+        "value": "600px"
+      },
+      {
+        "name": "topbar-search",
+        "value": "640px"
+      },
+      {
+        "name": "tablet",
+        "value": "768px"
+      },
+      {
+        "name": "topbar-health",
+        "value": "832px"
+      },
+      {
+        "name": "split-panels",
+        "value": "896px"
+      },
+      {
+        "name": "desktop-sidebar",
+        "value": "1024px"
+      },
+      {
+        "name": "wide-toolbar",
+        "value": "1088px"
+      },
+      {
+        "name": "boxed-max",
+        "value": "1400px"
+      },
+      {
+        "name": "canvas-max",
+        "value": "1536px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Single high-contrast WCAG AA capsule CTA reserved for primary page header creation and modal confirmation actions.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M8 3.25v9.5M3.25 8h9.5\" /></svg><span>Add staff</span></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 0.4375rem; min-height: var(--control-h-sm, 2.125rem); padding: 0.375rem 0.9375rem; border-radius: var(--radius-control, 9999px); border: 1px solid var(--brand-orange-btn, #c84b00); background: var(--brand-orange-btn, #c84b00); color: var(--on-brand-orange, #ffffff); font-family: var(--font-sans, 'Inter', system-ui, sans-serif); font-size: var(--text-xs, 0.75rem); font-weight: 700; line-height: 1.25; cursor: pointer; white-space: nowrap; transition: scale 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, border-color 200ms ease; } .ds-btn-primary:hover:not(:disabled) { background: var(--brand-orange-btn-hover, #b24000); border-color: var(--brand-orange-btn-hover, #b24000); transition-duration: 150ms, 120ms, 120ms; } .ds-btn-primary:active:not(:disabled) { scale: 0.97; background: var(--brand-orange-btn-active, #9a3400); border-color: var(--brand-orange-btn-active, #9a3400); transition-duration: 80ms, 120ms, 120ms; } .ds-btn-primary:focus-visible { outline: 2px solid var(--focus-ring-color, #14171c); outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Pure-white bordered capsule button for toolbar filter submission, pagination controls, and dialog cancellation.",
+      "html": "<div class=\"ds-btn-group\"><button type=\"button\" class=\"ds-btn-secondary\">Apply</button><button type=\"button\" class=\"ds-btn-secondary\" disabled>Previous</button></div>",
+      "css": ".ds-btn-group { display: inline-flex; align-items: center; gap: 0.5rem; } .ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 0.4375rem; min-height: var(--control-h-sm, 2.125rem); padding: 0.375rem 0.9375rem; border-radius: var(--radius-control, 9999px); border: 1px solid var(--border-control, #d3d9e3); background: var(--surface, #ffffff); color: var(--ink, #14171c); font-family: var(--font-sans, 'Inter', system-ui, sans-serif); font-size: var(--text-xs, 0.75rem); font-weight: 600; line-height: 1.25; cursor: pointer; white-space: nowrap; transition: scale 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, border-color 200ms ease; } .ds-btn-secondary:hover:not(:disabled) { background: var(--surface-subtle, #f3f5f8); border-color: var(--border-control-hover, #9ca6b8); transition-duration: 150ms, 120ms, 120ms; } .ds-btn-secondary:active:not(:disabled) { scale: 0.97; transition-duration: 80ms, 120ms, 120ms; } .ds-btn-secondary:focus-visible { outline: 2px solid var(--focus-ring-color, #14171c); outline-offset: 2px; } .ds-btn-secondary:disabled { opacity: 0.5; cursor: not-allowed; }"
+    },
+    {
+      "name": "Row Actions Menu",
+      "kind": "button",
+      "refersTo": "row-actions-trigger",
+      "description": "Compact vertical three-dots trigger opening a Transitions.dev dropdown menu with icons, instant highlight, and separated danger items.",
+      "html": "<div class=\"ds-row-menu-demo\"><button type=\"button\" class=\"ds-kebab-btn ds-kebab-btn--open\" aria-label=\"Actions for Ama Boateng\" aria-expanded=\"true\" aria-haspopup=\"menu\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"currentColor\" aria-hidden=\"true\"><circle cx=\"10\" cy=\"4.75\" r=\"1.5\" /><circle cx=\"10\" cy=\"10\" r=\"1.5\" /><circle cx=\"10\" cy=\"15.25\" r=\"1.5\" /></svg></button><div class=\"ds-kebab-menu\" role=\"menu\"><button type=\"button\" role=\"menuitem\" class=\"ds-kebab-item\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2.25 10s2.85-5 7.75-5 7.75 5 7.75 5-2.85 5-7.75 5-7.75-5-7.75-5Z\" /><circle cx=\"10\" cy=\"10\" r=\"2.25\" /></svg><span>View</span></button><button type=\"button\" role=\"menuitem\" class=\"ds-kebab-item\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M13.75 3.75a2.12 2.12 0 0 1 3 3L7.5 16l-4 1 1-4 9.25-9.25Z\" /></svg><span>Edit</span></button><hr class=\"ds-kebab-sep\" aria-hidden=\"true\" /><button type=\"button\" role=\"menuitem\" class=\"ds-kebab-item ds-kebab-item--danger\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3.5 5.5h13M7.5 5.5V4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1.5\" /><path d=\"M5.5 5.5 6.25 16a1.5 1.5 0 0 0 1.5 1.4h4.5a1.5 1.5 0 0 0 1.5-1.4l.75-10.5\" /></svg><span>Delete</span></button></div></div>",
+      "css": ".ds-row-menu-demo { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 0.375rem; font-family: var(--font-sans, 'Inter', system-ui, sans-serif); } .ds-kebab-btn { width: 2rem; height: 2rem; border-radius: var(--radius-control, 9999px); border: 1px solid transparent; background: transparent; color: var(--ink-muted, #586173); display: inline-grid; place-items: center; cursor: pointer; transition: scale 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease, color 120ms ease; } .ds-kebab-btn:hover { background: var(--surface-hover, #e6eaf0); color: var(--ink, #14171c); } .ds-kebab-btn--open { background: var(--ink, #14171c); color: var(--surface, #ffffff); } .ds-kebab-btn:active { scale: 0.95; } .ds-kebab-btn:focus-visible { outline: 2px solid var(--focus-ring-color, #14171c); outline-offset: 2px; } .ds-kebab-menu { min-width: 11.25rem; padding: 0.3125rem; background: var(--surface, #ffffff); border: 1px solid var(--border, #dfe4ec); border-radius: var(--radius-lg, 14px); box-shadow: var(--shadow-dropdown, 0 12px 30px -8px rgba(20, 23, 28, 0.14), 0 2px 6px rgba(20, 23, 28, 0.06)); display: flex; flex-direction: column; gap: 0.125rem; } .ds-kebab-item { width: 100%; display: flex; align-items: center; gap: 0.5625rem; min-height: 2.125rem; padding: 0.375rem 0.6875rem; border: 0; border-radius: var(--radius-sm, 8px); background: transparent; color: var(--ink-secondary, #3f4756); font: inherit; font-size: var(--text-sm, 0.8125rem); font-weight: 500; text-align: left; cursor: pointer; } .ds-kebab-item:hover, .ds-kebab-item:focus-visible { background: var(--surface-subtle, #f3f5f8); color: var(--ink, #14171c); outline: none; } .ds-kebab-item--danger { color: var(--danger-ink, #991b1b); } .ds-kebab-item--danger:hover, .ds-kebab-item--danger:focus-visible { background: var(--danger-bg, #fef2f2); color: var(--danger-ink, #991b1b); } .ds-kebab-sep { border: 0; height: 1px; background: var(--border, #dfe4ec); margin: 0.25rem 0.375rem; }"
+    },
+    {
+      "name": "Status Filter Pill",
+      "kind": "chip",
+      "refersTo": "filter-pill",
+      "description": "Toolbar status segmentation pills flipping to obsidian near-black when active so clinic orange stays exclusive to the primary CTA.",
+      "html": "<div class=\"ds-filter-row\" role=\"group\" aria-label=\"Filter staff by status\"><button type=\"button\" class=\"ds-filter-pill ds-filter-pill--active\" aria-pressed=\"true\"><span>All staff</span><span class=\"ds-filter-count\">4</span></button><button type=\"button\" class=\"ds-filter-pill\" aria-pressed=\"false\"><span>Active</span></button><button type=\"button\" class=\"ds-filter-pill\" aria-pressed=\"false\"><span>Inactive</span></button></div>",
+      "css": ".ds-filter-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; padding: 0.5rem; background: var(--surface-canvas, #edf0f4); border-radius: 12px; } .ds-filter-pill { display: inline-flex; align-items: center; gap: 0.4375rem; height: 2.125rem; padding: 0 0.875rem; border: 1px solid var(--border-row, rgba(20, 23, 28, 0.08)); border-radius: var(--radius-control, 9999px); background: var(--surface, #ffffff); color: var(--ink-secondary, #3f4756); font-family: var(--font-sans, 'Inter', system-ui, sans-serif); font-size: var(--text-sm, 0.8125rem); font-weight: 600; cursor: pointer; transition: scale 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease, color 200ms ease; } .ds-filter-pill:hover:not(.ds-filter-pill--active) { border-color: var(--border-control-hover, #9ca6b8); color: var(--ink, #14171c); transition-duration: 150ms, 120ms, 120ms; } .ds-filter-pill--active { background: var(--ink, #14171c); border-color: var(--ink, #14171c); color: var(--surface, #ffffff); } .ds-filter-count { padding: 0.0625rem 0.4375rem; border-radius: 9999px; background: rgba(255, 255, 255, 0.18); color: var(--surface, #ffffff); font-size: 0.71875rem; font-weight: 700; font-variant-numeric: tabular-nums; } .ds-filter-pill:active { scale: 0.97; transition-duration: 80ms, 120ms, 120ms; } .ds-filter-pill:focus-visible { outline: 2px solid var(--focus-ring-color, #14171c); outline-offset: 2px; }"
+    },
+    {
+      "name": "Detached Floating Row Strip",
+      "kind": "card",
+      "refersTo": "floating-row-strip",
+      "description": "Signature semantic table row resting directly on the cool-mist canvas with 11px end radii, crisp 1px perimeter hairline, and -1px warm hover lift.",
+      "html": "<div class=\"ds-strip-stage\"><table class=\"ds-strip-table\"><thead><tr><th scope=\"col\">Staff member</th><th scope=\"col\">Home branch</th><th scope=\"col\">Status</th><th scope=\"col\" class=\"ds-strip-actions-col\">Actions</th></tr></thead><tbody><tr><th scope=\"row\"><div class=\"ds-strip-identity\"><span class=\"ds-strip-avatar\" aria-hidden=\"true\">AB</span><div class=\"ds-strip-name-col\"><a href=\"#staff-1\" class=\"ds-strip-name\">Ama Boateng</a><span class=\"ds-strip-meta\"><span class=\"ds-strip-code\">EMP-001</span><span>a.boateng@clinic.example</span></span></div></div></th><td>Main Eye Clinic</td><td><span class=\"ds-strip-badge\">Active</span></td><td class=\"ds-strip-actions-col\"><button type=\"button\" class=\"ds-strip-kebab\" aria-label=\"Actions for Ama Boateng\" aria-haspopup=\"menu\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"currentColor\" aria-hidden=\"true\"><circle cx=\"10\" cy=\"4.75\" r=\"1.5\" /><circle cx=\"10\" cy=\"10\" r=\"1.5\" /><circle cx=\"10\" cy=\"15.25\" r=\"1.5\" /></svg></button></td></tr></tbody></table></div>",
+      "css": ".ds-strip-stage { background: var(--surface-canvas, #edf0f4); padding: 0.875rem 1rem; border-radius: 14px; font-family: var(--font-sans, 'Inter', system-ui, sans-serif); } .ds-strip-table { width: 100%; border-collapse: separate; border-spacing: 0 0.375rem; text-align: left; font-size: var(--text-base, 0.875rem); } .ds-strip-table thead th { padding: 0.125rem 1rem 0.25rem; font-size: 0.6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.055em; color: var(--ink-muted, #586173); } .ds-strip-table tbody tr { transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-strip-table tbody tr:hover { transform: translateY(-1px); transition-duration: 120ms; } .ds-strip-table tbody th, .ds-strip-table tbody td { padding: 0.625rem 1rem; background: var(--surface, #ffffff); border-block: 1px solid var(--border-row, rgba(20, 23, 28, 0.08)); vertical-align: middle; color: var(--ink-secondary, #3f4756); transition: background-color 200ms ease, border-color 200ms ease; } .ds-strip-table tbody tr > :first-child { border-inline-start: 1px solid var(--border-row, rgba(20, 23, 28, 0.08)); border-start-start-radius: var(--radius-row, 11px); border-end-start-radius: var(--radius-row, 11px); } .ds-strip-table tbody tr > :last-child { border-inline-end: 1px solid var(--border-row, rgba(20, 23, 28, 0.08)); border-start-end-radius: var(--radius-row, 11px); border-end-end-radius: var(--radius-row, 11px); } .ds-strip-table tbody tr:hover th, .ds-strip-table tbody tr:hover td, .ds-strip-table tbody tr:focus-within th, .ds-strip-table tbody tr:focus-within td { background: var(--surface-row-hover, #fffcfa); border-color: var(--border-row-hover, rgba(250, 103, 0, 0.36)); transition-duration: 120ms; } .ds-strip-identity { display: flex; align-items: center; gap: 0.6875rem; } .ds-strip-avatar { width: 2rem; height: 2rem; border-radius: 9999px; background: var(--brand-orange-soft, #fff2e8); color: var(--brand-orange-ink, #b83b0b); font-size: 0.6875rem; font-weight: 700; display: inline-grid; place-items: center; flex: none; } .ds-strip-name-col { display: flex; flex-direction: column; gap: 0.125rem; } .ds-strip-name { color: var(--ink, #14171c); font-weight: 600; text-decoration: none; line-height: 1.25; } .ds-strip-name:hover { color: var(--brand-orange-ink, #b83b0b); text-decoration: underline; } .ds-strip-name:focus-visible { outline: 2px solid var(--focus-ring-color, #14171c); outline-offset: 2px; border-radius: 4px; } .ds-strip-meta { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 0.75rem; font-weight: 400; color: var(--ink-muted, #586173); } .ds-strip-code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; font-size: 0.71875rem; font-weight: 600; padding: 0.125rem 0.4375rem; border-radius: 6px; background: var(--surface-subtle, #f3f5f8); color: var(--ink-secondary, #3f4756); } .ds-strip-badge { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.21875rem 0.625rem; border-radius: 9999px; background: var(--success-bg, #ecfdf5); color: var(--success-ink, #065f46); font-size: 0.75rem; font-weight: 600; } .ds-strip-badge::before { content: ''; width: 0.375rem; height: 0.375rem; border-radius: 9999px; background: var(--success-dot, #10b981); } .ds-strip-actions-col { text-align: right; white-space: nowrap; } .ds-strip-kebab { width: 2rem; height: 2rem; border-radius: 9999px; border: 1px solid transparent; background: transparent; color: var(--ink-muted, #586173); display: inline-grid; place-items: center; cursor: pointer; transition: scale 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease, color 120ms ease; } .ds-strip-table tbody tr:hover .ds-strip-kebab { background: var(--surface-subtle, #f3f5f8); color: var(--ink, #14171c); } .ds-strip-kebab:hover { background: var(--surface-hover, #e6eaf0); color: var(--ink, #14171c); } .ds-strip-kebab:active { scale: 0.95; } .ds-strip-kebab:focus-visible { outline: 2px solid var(--focus-ring-color, #14171c); outline-offset: 2px; }"
+    },
+    {
+      "name": "Status Pill Badge",
+      "kind": "chip",
+      "refersTo": "status-pill-ok",
+      "description": "Borderless soft-tint semantic capsules combining distinct non-orange hues with circle, diamond, and square shape markers.",
+      "html": "<div class=\"ds-badge-row\"><span class=\"ds-badge ds-badge--ok\">Active</span><span class=\"ds-badge ds-badge--warn\">Invite sent</span><span class=\"ds-badge ds-badge--error\">Login disabled</span><span class=\"ds-badge ds-badge--info\">Required</span><span class=\"ds-badge ds-badge--neutral\">No login</span></div>",
+      "css": ".ds-badge-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; } .ds-badge { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.21875rem 0.625rem; border-radius: var(--radius-pill, 9999px); border: 1px solid transparent; font-family: var(--font-sans, 'Inter', system-ui, sans-serif); font-size: 0.75rem; font-weight: 600; line-height: 1.3; white-space: nowrap; font-variant-numeric: tabular-nums; } .ds-badge::before { content: ''; width: 0.375rem; height: 0.375rem; border-radius: 9999px; flex: none; } .ds-badge--ok { background: var(--success-bg, #ecfdf5); color: var(--success-ink, #065f46); } .ds-badge--ok::before { background: var(--success-dot, #10b981); } .ds-badge--warn { background: var(--warn-bg, #fefce8); color: var(--warn-ink, #713f12); } .ds-badge--warn::before { background: var(--warn-dot, #ca8a04); border-radius: 1px; transform: rotate(45deg); } .ds-badge--error { background: var(--danger-bg, #fef2f2); color: var(--danger-ink, #991b1b); } .ds-badge--error::before { background: var(--danger-dot, #dc2626); border-radius: 1px; } .ds-badge--info { background: var(--info-bg, #eff6ff); color: var(--info-ink, #1e40af); } .ds-badge--info::before { background: var(--info-dot, #2563eb); } .ds-badge--neutral { background: var(--neutral-bg, #f1f4f8); color: var(--neutral-ink, #475162); } .ds-badge--neutral::before { background: var(--neutral-dot, #7a8496); }"
+    },
+    {
+      "name": "Floating-Label Input",
+      "kind": "input",
+      "refersTo": "floating-input",
+      "description": "50px rectangular 10px-radius text field with pure-CSS lifted label transition and instant obsidian focus border.",
+      "html": "<div class=\"ds-float-field\"><div class=\"ds-float-control\"><span class=\"ds-float-icon\" aria-hidden=\"true\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"2.5\" y=\"4.5\" width=\"15\" height=\"11\" rx=\"1.5\" /><path d=\"m3.5 6 6.5 4.75L16.5 6\" /></svg></span><input id=\"ds-email\" type=\"email\" class=\"ds-float-input\" placeholder=\" \" value=\"a.boateng@clinic.example\" /><label for=\"ds-email\" class=\"ds-float-label\">Work email *</label></div><p class=\"ds-float-hint\">Used for one-time 72-hour login invites.</p></div>",
+      "css": ".ds-float-field { display: flex; flex-direction: column; gap: 0.375rem; max-width: 22rem; font-family: var(--font-sans, 'Inter', system-ui, sans-serif); } .ds-float-control { position: relative; display: flex; align-items: center; } .ds-float-icon { position: absolute; inset-inline-start: 0.75rem; z-index: 1; color: var(--ink-muted, #586173); pointer-events: none; display: inline-flex; } .ds-float-input { width: 100%; min-height: 3.125rem; padding: 1.25rem 0.875rem 0.375rem 2.375rem; font: inherit; font-size: var(--text-base, 0.875rem); color: var(--ink, #14171c); background: var(--surface, #ffffff); border: 1px solid var(--border-control, #d3d9e3); border-radius: var(--radius-md, 10px); caret-color: var(--brand-orange, #fa6700); } .ds-float-input:hover:not(:focus) { border-color: var(--border-control-hover, #9ca6b8); } .ds-float-input:focus { border-color: var(--border-strong, #14171c); outline: none; } .ds-float-input:focus-visible { outline: 2px solid var(--focus-ring-color, #14171c); outline-offset: 2px; } .ds-float-label { position: absolute; inset-inline-start: 2.375rem; top: 0.9375rem; z-index: 1; font-size: var(--text-base, 0.875rem); font-weight: 500; line-height: 1.25; color: var(--ink-muted, #586173); pointer-events: none; transform-origin: left top; transition: translate 200ms cubic-bezier(0.22, 1, 0.36, 1), scale 200ms cubic-bezier(0.22, 1, 0.36, 1), color 200ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-float-field:focus-within .ds-float-label, .ds-float-input:not(:placeholder-shown) + .ds-float-label { translate: 0 -9px; scale: 0.78; font-weight: 600; } .ds-float-field:focus-within .ds-float-label { color: var(--brand-orange-ink, #b83b0b); } .ds-float-hint { margin: 0; font-size: var(--text-xs, 0.75rem); color: var(--ink-muted, #586173); line-height: 1.45; }"
+    },
+    {
+      "name": "Sidebar Active Nav Pill",
+      "kind": "nav",
+      "refersTo": "sidebar-nav-item",
+      "description": "Capsule navigation links inside the pure-white left sidebar rail using a soft warm-orange tint and bold brand ink for the current route.",
+      "html": "<nav class=\"ds-sidebar-slice\" aria-label=\"Workspace navigation\"><a href=\"#branches\" class=\"ds-nav-pill\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3.5 17.5V4.5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v13\" /><path d=\"M12.5 8.5h3a1 1 0 0 1 1 1v8\" /><path d=\"M2 17.5h16\" /></svg><span>Branches</span></a><a href=\"#staff\" class=\"ds-nav-pill ds-nav-pill--active\" aria-current=\"page\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"6.75\" r=\"3\" /><path d=\"M2.5 16.5a5.5 5.5 0 0 1 11 0\" /><path d=\"M13.5 6.25a2.5 2.5 0 0 1 0 4.5M15.5 16.5a4.5 4.5 0 0 0-2-3.75\" /></svg><span>Staff</span><svg class=\"ds-nav-chev\" width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 4l4 4-4 4\" /></svg></a></nav>",
+      "css": ".ds-sidebar-slice { width: 15rem; padding: 0.75rem; background: var(--surface, #ffffff); border: 1px solid var(--border, #dfe4ec); border-radius: 14px; display: flex; flex-direction: column; gap: 0.25rem; font-family: var(--font-sans, 'Inter', system-ui, sans-serif); } .ds-nav-pill { display: flex; align-items: center; gap: 0.625rem; min-height: 2.375rem; padding: 0.4375rem 0.75rem; border: 1px solid transparent; border-radius: var(--radius-control, 9999px); color: var(--ink-secondary, #3f4756); text-decoration: none; font-size: var(--text-base, 0.875rem); font-weight: 500; transition: scale 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, color 200ms ease; } .ds-nav-pill:hover { background: var(--surface-subtle, #f3f5f8); color: var(--ink, #14171c); transition-duration: 150ms, 120ms, 120ms; } .ds-nav-pill--active { background: var(--brand-orange-soft, #fff2e8); color: var(--brand-orange-ink, #b83b0b); font-weight: 700; } .ds-nav-pill--active:hover { background: var(--brand-orange-subtle, #ffe4cf); color: var(--brand-orange-ink-strong, #9a3412); } .ds-nav-pill:active { scale: 0.97; transition-duration: 80ms, 120ms, 120ms; } .ds-nav-pill:focus-visible { outline: 2px solid var(--focus-ring-color, #14171c); outline-offset: 2px; } .ds-nav-chev { margin-inline-start: auto; opacity: 0.72; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Floating Strips",
+    "overview": "Floating Strips treats every clinical ERP directory like a calibrated optical tray under bright reception daylight: crisp, detached pure-white record strips resting directly on a cool-mist canvas with quiet visual restraint. Instead of boxing rows into dense spreadsheet grids or decorating chrome with competing blocks of orange, the interface lets horizontal breathing room, subtle `1px` hairlines, and clean typographic hierarchy do the scanning work so multi-branch administrators and HR teams move at speed without visual fatigue.\n\nEvery interactive control carries soft, purposeful micro-animation grounded in Transitions.dev recipes—tactile press compression, gentle `-1px` row hover elevation with warm perimeter highlighting, smooth origin-aware dropdown menus, and instant keyboard focus borders—while honoring both OS `prefers-reduced-motion` and the explicit in-app reduced-motion toggle. The system deliberately refuses boxy outer table wrappers, drop shadows on resting cards or rows, one-sided decorative accent stripes, giant orange background washes, and external font CDNs.",
+    "keyCharacteristics": [
+      "Pure-white detached row strips (`11px` radius, `6px` vertical spacing) resting directly on a cool-mist canvas (`#edf0f4` light, `#0f1116` dark)",
+      "Disciplined clinic-orange accent hierarchy separating emblem orange (`#fa6700`), WCAG AA capsule action orange (`#c84b00`), and accessible link ink (`#b83b0b`)",
+      "Capsule (`9999px`) buttons, filter pills, search inputs, and sidebar active items paired with rectangular (`10px`) floating-label form inputs inside auth screens and dialogs",
+      "Borderless soft-tint status pills pairing distinct hues with non-colour indicator shapes (circle, diamond, square)",
+      "Paired self-hosted variable typography: **Outfit** (`400–700`) for brand wordmark, headings, and KPI figures; **Inter** (`400–700`) for crisp tables, controls, and forms; and tabular monospace for codes",
+      "Complete user-configurable appearance in `/settings` (Light/Dark/System, High Contrast, Compact/Default/Large text, Comfortable/Compact density, Rounded/Subtle/Sharp corners, Full/Boxed width, Motion)"
+    ],
+    "rules": [
+      {
+        "name": "The Single Orange Voice Rule",
+        "body": "Use `#fa6700` strictly for the clinic emblem, active toggles, progress meters, and focus accents; use `#c84b00` exclusively for the single primary capsule CTA per page header or dialog and `#b83b0b` on `#fff2e8` for the active navigation pill; never flood headers, banners, or row strips with orange backgrounds.",
+        "section": "colors"
+      },
+      {
+        "name": "The Distinct Semantic Signal Rule",
+        "body": "Never reuse clinic orange for warnings or errors; encode every status in its own hue family (emerald success, yellow-ochre warning, crimson error, steel-blue info, slate neutral) paired with both explicit label text and distinct marker geometry (circle, rotated diamond, or square).",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Roster Rule",
+        "body": "Apply `font-variant-numeric: tabular-nums` to every employee code, phone number, permission or user count, KPI metric, audit timestamp, status pill counter, and pagination total so figures align vertically during high-speed clinic scanning.",
+        "section": "typography"
+      },
+      {
+        "name": "The Single Hairline Rule",
+        "body": "Separate detached pure-white row strips (`#ffffff`) and workspace cards from the cool-mist canvas (`#edf0f4`) using surface contrast plus one crisp `1px` perimeter hairline (`rgba(20, 23, 28, 0.08)`); never stack drop shadows or one-sided accent stripe bars onto rows or cards, and reserve elevation shadows strictly for menus, toasts, and dialogs.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do rest detached `#ffffff` floating row strips (`11px` radius, `6px` vertical `border-spacing`) directly on the `#edf0f4` cool-mist canvas with a single `1px solid rgba(20, 23, 28, 0.08)` perimeter hairline.",
+      "Do use `#c84b00` (`--brand-orange-btn`) with bold `#ffffff` text for primary capsule buttons (`>= 4.71:1` WCAG AA) and reserve `#fa6700` (`--brand-orange`) strictly for the brand emblem, toggles, progress meters, and graphic accents.",
+      "Do keep status filter tabs active in obsidian `#14171c` with white ink so the single `#c84b00` primary CTA remains visually uncontested in every directory viewport.",
+      "Do consolidate directory table row actions into the vertical three-dots `RowActionsMenu` (`.row-actions-trigger` + portaled `.row-actions-menu`) so rows stay clean, actions never wrap awkwardly, and destructive items stay separated behind an `<hr>` divider.",
+      "Do pair every semantic status pill with both explicit text and distinct shape geometry (circle for success/info/neutral, rotated diamond for yellow-ochre warning, square for crimson error).",
+      "Do apply `tabular-nums` to employee codes, branch codes, counts, phone numbers, timestamps, and pagination labels, and wire every animated transition to `transitions.css` tokens with both OS and `[data-motion='reduced']` guards.",
+      "Do preserve the `50/50` login hero photo split layout and rectangular (`10px`) floating-label inputs inside auth screens and CRUD `<dialog>` forms."
+    ],
+    "donts": [
+      "Don't wrap directory tables in heavy bordered outer card boxes, draw vertical spreadsheet cell gridlines, or add one-sided decorative orange accent bars to rows.",
+      "Don't apply drop shadows to resting floating row strips, KPI cards, security panels, or buttons—reserve shadows strictly for dropdown menus, toasts, and `<dialog>` overlays.",
+      "Don't place white text over `#fa6700` buttons or banners, and don't reuse orange for warning or error alerts.",
+      "Don't tween focus border color or dropdown option highlight hover states; focus rings (`2px solid #14171c`) and menu highlights must switch instantaneously.",
+      "Don't load external font CDNs or persist display or session preferences in `localStorage`/`sessionStorage`; keep Outfit and Inter self-hosted (with their OFL licences) and non-sensitive visual preferences in IndexedDB/memory."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "13601eac88a202ecfbeaba7bbfbae97f67b7b8e5cf5265234281eafdbcf3a979"
+  }
+}

@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { deleteRole, fetchPermissionCatalog, fetchRoles } from '../../api/roles.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
+import { RowActionsMenu, type RowActionItem } from '../../components/RowActionsMenu.js';
 import { useToast } from '../../components/ToastProvider.js';
 import { hasAnyPermission, isGlobalAdminUser } from '../auth/access.js';
 import { ConfirmDialog } from '../auth/components/ConfirmDialog.js';
@@ -237,7 +238,7 @@ export function RolesPage({
 
       <section className="directory-panel" aria-labelledby="roles-table-caption">
         <form
-          className="directory-search-bar"
+          className="directory-search-bar directory-search-bar--full"
           onSubmit={handleSearchSubmit}
           role="search"
           aria-label="Filter roles"
@@ -267,7 +268,7 @@ export function RolesPage({
               className="input-control input-control--sm input-control--with-icon t-focus-ring"
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="Search role name, slug, or description…"
+              placeholder="Search role name or slug…"
               maxLength={120}
             />
           </div>
@@ -413,30 +414,34 @@ export function RolesPage({
                         </td>
                         {canManageRoles ? (
                           <td className="col-actions">
-                            <div className="btn-row btn-row--end">
-                              <button
-                                type="button"
-                                className="btn btn--secondary btn--sm t-press t-focus-ring"
-                                onClick={() => openEditDialog(role)}
-                              >
-                                {isAdmin ? 'MFA policy' : 'Edit'}
-                              </button>
-                              {!isAdmin ? (
-                                <button
-                                  type="button"
-                                  className="btn btn--danger btn--sm t-press t-focus-ring"
-                                  disabled={!canDelete}
-                                  title={
-                                    !canDelete
-                                      ? 'Remove all user assignments before deleting this role'
-                                      : `Delete ${role.name}`
-                                  }
-                                  onClick={() => setDeletingRole(role)}
-                                >
-                                  Delete
-                                </button>
-                              ) : null}
-                            </div>
+                            <RowActionsMenu
+                              ariaLabel={`Actions for ${role.name}`}
+                              items={
+                                [
+                                  {
+                                    id: 'edit',
+                                    label: isAdmin ? 'MFA policy' : 'Edit',
+                                    icon: isAdmin ? 'shield' : 'edit',
+                                    onSelect: () => openEditDialog(role),
+                                  },
+                                  ...(!isAdmin
+                                    ? [
+                                        {
+                                          id: 'delete',
+                                          label: 'Delete',
+                                          icon: 'trash',
+                                          danger: true,
+                                          disabled: !canDelete,
+                                          disabledReason:
+                                            'Remove all user assignments before deleting this role',
+                                          separatorBefore: true,
+                                          onSelect: () => setDeletingRole(role),
+                                        } satisfies RowActionItem,
+                                      ]
+                                    : []),
+                                ] satisfies RowActionItem[]
+                              }
+                            />
                           </td>
                         ) : null}
                       </tr>

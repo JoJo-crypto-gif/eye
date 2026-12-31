@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { fetchBranches } from '../../api/branches.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
-import { SelectDropdown } from '../../components/SelectDropdown.js';
+import { RowActionsMenu } from '../../components/RowActionsMenu.js';
 import { useToast } from '../../components/ToastProvider.js';
 import { hasAnyPermission, isGlobalAdminUser } from '../auth/access.js';
 import { formatAuthError } from '../auth/errors.js';
@@ -194,111 +194,89 @@ export function BranchesPage({
         </AlertBanner>
       ) : null}
 
-      {/* Sharp Rectangular Status Filter Tabs (ROH Staff Directory pattern) */}
-      <div className="status-tab-row" role="group" aria-label="Filter branches by status">
-        {(
-          [
-            { id: 'all', label: 'All branches' },
-            { id: 'active', label: 'Active' },
-            { id: 'inactive', label: 'Inactive' },
-          ] as const
-        ).map((tab) => {
-          const active = statusFilter === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              className={`status-tab t-press t-focus-ring${active ? ' is-active' : ''}`}
-              aria-pressed={active}
-              onClick={() => {
-                setStatusFilter(tab.id);
-                setPage(1);
-              }}
-            >
-              <span>{tab.label}</span>
-              {active && pagination ? (
-                <span className="status-tab-count">{pagination.total}</span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Unified Crisp Table Panel */}
       <section className="directory-panel" aria-labelledby="branches-table-caption">
-        <form
-          className="directory-search-bar"
-          onSubmit={handleSearchSubmit}
-          role="search"
-          aria-label="Filter branches"
-        >
-          <div className="directory-search-field">
-            <label htmlFor="branch-search" className="visually-hidden">
-              Search branches
-            </label>
-            <span className="input-leading-icon" aria-hidden="true">
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 20 20"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-              >
-                <circle cx="9" cy="9" r="5.75" />
-                <path d="M13.5 13.5 17 17" />
-              </svg>
-            </span>
-            <input
-              id="branch-search"
-              name="search"
-              type="search"
-              className="input-control input-control--sm input-control--with-icon t-focus-ring"
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="Search name, code, address, or phone…"
-              maxLength={120}
-            />
+        <div className="directory-toolbar">
+          <div className="status-tab-row" role="group" aria-label="Filter branches by status">
+            {(
+              [
+                { id: 'all', label: 'All branches' },
+                { id: 'active', label: 'Active' },
+                { id: 'inactive', label: 'Inactive' },
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`status-tab t-press t-focus-ring${active ? ' is-active' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setStatusFilter(tab.id);
+                    setPage(1);
+                  }}
+                >
+                  <span>{tab.label}</span>
+                  {active && pagination ? (
+                    <span className="status-tab-count">{pagination.total}</span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="directory-search-select">
-            <label id="branch-status-filter-label" htmlFor="branch-status-filter" className="visually-hidden">
-              Status
-            </label>
-            <SelectDropdown
-              id="branch-status-filter"
-              name="status"
-              size="sm"
-              ariaLabelledBy="branch-status-filter-label"
-              value={statusFilter}
-              onChange={(next) => {
-                setStatusFilter(next as StatusFilter);
-                setPage(1);
-              }}
-              options={[
-                { value: 'all', label: 'All statuses' },
-                { value: 'active', label: 'Active only' },
-                { value: 'inactive', label: 'Inactive only' },
-              ]}
-            />
-          </div>
+          <form
+            className="directory-search-bar"
+            onSubmit={handleSearchSubmit}
+            role="search"
+            aria-label="Filter branches"
+          >
+            <div className="directory-search-field">
+              <label htmlFor="branch-search" className="visually-hidden">
+                Search branches
+              </label>
+              <span className="input-leading-icon" aria-hidden="true">
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                >
+                  <circle cx="9" cy="9" r="5.75" />
+                  <path d="M13.5 13.5 17 17" />
+                </svg>
+              </span>
+              <input
+                id="branch-search"
+                name="search"
+                type="search"
+                className="input-control input-control--sm input-control--with-icon t-focus-ring"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder="Search name, code, address, phone…"
+                maxLength={120}
+              />
+            </div>
 
-          <div className="directory-search-actions">
-            <button type="submit" className="btn btn--secondary btn--sm t-press t-focus-ring">
-              Apply
-            </button>
-            {hasFilters ? (
-              <button
-                type="button"
-                className="btn btn--link btn--sm t-focus-ring"
-                onClick={handleResetFilters}
-              >
-                Reset
+            <div className="directory-search-actions">
+              <button type="submit" className="btn btn--secondary btn--sm t-press t-focus-ring">
+                Apply
               </button>
-            ) : null}
-          </div>
-        </form>
+              {hasFilters ? (
+                <button
+                  type="button"
+                  className="btn btn--link btn--sm t-focus-ring"
+                  onClick={handleResetFilters}
+                >
+                  Reset
+                </button>
+              ) : null}
+            </div>
+          </form>
+        </div>
 
         {loading && !data ? (
           <div className="skel-list" role="status" aria-live="polite" aria-label="Loading branches">
@@ -421,13 +399,17 @@ export function BranchesPage({
                       </td>
                       {canManageBranches ? (
                         <td className="col-actions">
-                          <button
-                            type="button"
-                            className="btn btn--secondary btn--sm t-press t-focus-ring"
-                            onClick={() => openEditDialog(branch)}
-                          >
-                            Edit
-                          </button>
+                          <RowActionsMenu
+                            ariaLabel={`Actions for ${branch.name}`}
+                            items={[
+                              {
+                                id: 'edit',
+                                label: 'Edit',
+                                icon: 'edit',
+                                onSelect: () => openEditDialog(branch),
+                              },
+                            ]}
+                          />
                         </td>
                       ) : null}
                     </tr>

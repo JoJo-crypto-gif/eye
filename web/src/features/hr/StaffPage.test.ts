@@ -24,7 +24,7 @@ import {
   ReactivateStaffDialog,
   ResetStaffLoginDialog,
 } from './StaffLifecycleDialogs.js';
-import { resolveStaffEditFeedback, StaffPage } from './StaffPage.js';
+import { getStaffInitials, resolveStaffEditFeedback, StaffPage } from './StaffPage.js';
 
 const BRANCH_A = '01950000-0000-7000-8000-000000000101';
 const BRANCH_B = '01950000-0000-7000-8000-000000000102';
@@ -225,6 +225,13 @@ describe('Staff directory and detail UI', () => {
     expect(html).toContain('<caption id="staff-table-caption"');
     expect(html).toContain('<th scope="col">Staff member</th>');
     expect(html).toContain('Ada Lovelace');
+    expect(html).toContain('staff-avatar');
+    expect(html).toContain('directory-toolbar');
+    expect(html).toContain('row-actions-trigger');
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain('row-actions-menu t-dropdown');
+    expect(getStaffInitials('Ada', 'Lovelace')).toBe('AL');
+    expect(getStaffInitials(' ', ' ')).toBe('ST');
     expect(html).toContain('EMP-001');
     expect(html).toContain('Senior Optometrist');
     expect(html).toContain('Clinical Optometry');

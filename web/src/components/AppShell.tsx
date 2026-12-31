@@ -861,7 +861,7 @@ export function AppShell({
 
             <button
               type="button"
-              className="topbar-search-btn t-focus-ring"
+              className="topbar-search-btn t-press t-focus-ring"
               aria-label="Quick jump to pages"
               onClick={() => {
                 setCmdQuery('');
@@ -889,6 +889,7 @@ export function AppShell({
           <div className="app-topbar-right">
             <span
               className="topbar-health-chip"
+              data-health={health.kind}
               title={
                 health.kind === 'ok'
                   ? `API OK · Database ${health.data.database.toUpperCase()}`
