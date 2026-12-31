@@ -17,6 +17,7 @@ import {
 } from './StaffDetailPage.js';
 import {
   BRANCH_TRANSFER_ROLES_NOTICE,
+  buildUpdateStaffManagerField,
   isBranchTransferSelection,
   StaffFormDialog,
 } from './StaffFormDialog.js';
@@ -25,7 +26,13 @@ import {
   ReactivateStaffDialog,
   ResetStaffLoginDialog,
 } from './StaffLifecycleDialogs.js';
-import { getStaffInitials, resolveStaffEditFeedback, StaffPage } from './StaffPage.js';
+import {
+  combineStaffWarnings,
+  getStaffInitials,
+  resolveStaffEditFeedback,
+  resolveStaffSaveFeedback,
+  StaffPage,
+} from './StaffPage.js';
 import { validateStaffPhotoFile } from './StaffPhotoPicker.js';
 
 const BRANCH_A = '01950000-0000-7000-8000-000000000101';
@@ -649,5 +656,163 @@ describe('Staff directory and detail UI', () => {
     expect(validateStaffPhotoFile({ type: 'application/pdf', size: 500 })).toMatch(/JPEG, PNG, or WebP/i);
     expect(validateStaffPhotoFile({ type: 'image/png', size: 0 })).toMatch(/empty/i);
     expect(validateStaffPhotoFile({ type: 'image/jpeg', size: 2 * 1024 * 1024 + 1 })).toMatch(/2 MB/i);
+  });
+
+  it('omits unchanged managerStaffId on edit, renders valid /v pattern, hides file inputs from tab order, handles cross-branch manager canView, clears stale profiles, and combines warnings', () => {
+    const managerIdA = '01950000-0000-7000-8000-000000000901';
+    const managerIdB = '01950000-0000-7000-8000-000000000902';
+
+    // 1. Unchanged managerStaffId is omitted on edit PATCH; changed or cleared values are sent
+    expect(buildUpdateStaffManagerField(managerIdA, managerIdA)).toEqual({});
+    expect(buildUpdateStaffManagerField(null, '')).toEqual({});
+    expect(buildUpdateStaffManagerField(managerIdA, managerIdB)).toEqual({
+      managerStaffId: managerIdB,
+    });
+    expect(buildUpdateStaffManagerField(managerIdA, '')).toEqual({
+      managerStaffId: null,
+    });
+
+    // 2. StaffFormDialog employeeCode pattern is valid under browser RegExp `/v` mode, and hidden file input is removed from Tab order
+    const formHtml = renderToStaticMarkup(
+      createElement(StaffFormDialog, {
+        open: true,
+        me: adminMe,
+        staff: activeStaffDetailPermitted,
+        writableBranches: sampleBranches,
+        onSaved: () => {},
+        onCancel: () => {},
+      }),
+    );
+    const employeeCodeInputMatch = formHtml.match(/<input[^>]*name="employeeCode"[^>]*>/);
+    expect(employeeCodeInputMatch).not.toBeNull();
+    const patternMatch = employeeCodeInputMatch![0].match(/pattern="([^"]+)"/);
+    expect(patternMatch).not.toBeNull();
+    expect(patternMatch![1]).toBe('[A-Za-z0-9_\\-]+');
+    const compiledV = new RegExp(`^(?:${patternMatch![1]})$`, 'v');
+    expect(compiledV.test('EMP-001_A')).toBe(true);
+    expect(compiledV.test('EMP 001')).toBe(false);
+
+    const formFileInputMatch = formHtml.match(/<input[^>]*type="file"[^>]*>/);
+    expect(formFileInputMatch).not.toBeNull();
+    expect(formFileInputMatch![0]).toContain('tabindex="-1"');
+    expect(formFileInputMatch![0]).toContain('aria-hidden="true"');
+
+    // 3. Cross-branch manager (canView: false) renders as plain text, not a dead link;
+    //    viewable manager (canView: true) renders as a link; hidden profile file input has tabindex=-1 & aria-hidden=true
+    const withViewableManager: StaffDetail = {
+      ...activeStaffDetailPermitted,
+      managerStaffId: managerIdA,
+      manager: {
+        id: managerIdA,
+        employeeCode: 'EMP-MGR-A',
+        firstName: 'Main',
+        lastName: 'Director',
+        jobTitle: 'Medical Director',
+        isActive: true,
+        canView: true,
+      },
+    };
+    const viewableMgrHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: hrBranchAMe,
+        staffId: withViewableManager.id,
+        onNavigate: () => {},
+        initialStaff: withViewableManager,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(viewableMgrHtml).toContain(`href="/staff/${managerIdA}"`);
+    expect(viewableMgrHtml).toContain('staff-manager-link');
+    const detailFileInputMatch = viewableMgrHtml.match(/<input[^>]*type="file"[^>]*>/);
+    expect(detailFileInputMatch).not.toBeNull();
+    expect(detailFileInputMatch![0]).toContain('tabindex="-1"');
+    expect(detailFileInputMatch![0]).toContain('aria-hidden="true"');
+
+    const withCrossBranchManager: StaffDetail = {
+      ...activeStaffDetailPermitted,
+      managerStaffId: managerIdB,
+      manager: {
+        id: managerIdB,
+        employeeCode: 'EMP-MGR-B',
+        firstName: 'North',
+        lastName: 'Director',
+        jobTitle: 'Regional Director',
+        isActive: true,
+        canView: false,
+      },
+    };
+    const hiddenMgrHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: hrBranchAMe,
+        staffId: withCrossBranchManager.id,
+        onNavigate: () => {},
+        initialStaff: withCrossBranchManager,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(hiddenMgrHtml).toContain('North Director');
+    expect(hiddenMgrHtml).not.toContain(`href="/staff/${managerIdB}"`);
+    expect(hiddenMgrHtml).not.toContain('staff-manager-link');
+
+    // 4. Stale staff record from a different staffId NEVER renders below a load error
+    const failedNavHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: hrBranchAMe,
+        staffId: managerIdB,
+        onNavigate: () => {},
+        initialStaff: activeStaffDetailPermitted,
+        initialBranches: sampleBranches,
+        initialError: 'You do not have permission to perform this action',
+      }),
+    );
+    expect(failedNavHtml).toContain('You do not have permission to perform this action');
+    expect(failedNavHtml).not.toContain('Ada Augusta Lovelace');
+    expect(failedNavHtml).not.toContain('EMP-001');
+
+    // 5. Warnings combine photoWarning with invite-email, voided-invite, and branch-transfer warnings
+    expect(combineStaffWarnings('First warning.', 'Second warning.')).toBe(
+      'First warning. Second warning.',
+    );
+
+    const transferredAndPhoto = resolveStaffSaveFeedback({
+      previousStaff: activeStaffRecord,
+      saved: {
+        ...activeStaffDetailPermitted,
+        branchId: BRANCH_B,
+        branchName: 'North Clinic',
+      },
+      photoWarning: 'Photo could not be uploaded.',
+    });
+    expect(transferredAndPhoto.warnBanner).toContain('Role assignments do not move automatically');
+    expect(transferredAndPhoto.warnBanner).toContain('Photo could not be uploaded.');
+    expect(transferredAndPhoto.toast).toBeNull();
+
+    const failedInviteAndPhoto = resolveStaffSaveFeedback({
+      previousStaff: null,
+      saved: {
+        ...invitedStaffRecord,
+        inviteEmailSent: false,
+        warning: 'Invite email failed — use Resend invite.',
+      },
+      photoWarning: 'Photo could not be uploaded.',
+    });
+    expect(failedInviteAndPhoto.warnBanner).toContain('Invite email failed');
+    expect(failedInviteAndPhoto.warnBanner).toContain('Photo could not be uploaded.');
+
+    const detailVoidedAndPhoto = resolveStaffDetailEditFeedback(
+      invitedStaffRecord,
+      {
+        ...invitedStaffRecord,
+        email: 'changed@clinic.example',
+        loginStatus: {
+          ...invitedStaffRecord.loginStatus,
+          loginEmail: 'changed@clinic.example',
+        },
+      },
+      'Photo could not be removed.',
+    );
+    expect(detailVoidedAndPhoto.kind).toBe('warn');
+    expect(detailVoidedAndPhoto.text).toContain('Resend invite');
+    expect(detailVoidedAndPhoto.text).toContain('Photo could not be removed.');
   });
 });

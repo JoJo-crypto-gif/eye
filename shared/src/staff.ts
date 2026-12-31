@@ -161,6 +161,7 @@ export const staffManagerSummarySchema = z.object({
   lastName: z.string().min(1),
   jobTitle: z.string().min(1),
   isActive: z.boolean(),
+  canView: z.boolean(),
 });
 export type StaffManagerSummary = z.infer<typeof staffManagerSummarySchema>;
 

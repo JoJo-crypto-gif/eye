@@ -412,6 +412,7 @@ describe('Staff profile pictures: upload, sanitization, serving, deletion, RBAC,
       expect(getPhotoRes.headers['x-content-type-options']).toBe('nosniff');
       expect(getPhotoRes.headers['content-disposition']).toBe('inline');
       expect(getPhotoRes.headers['cross-origin-resource-policy']).toBe('same-origin');
+      expect(getPhotoRes.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
       expect(getPhotoRes.headers['cache-control']).toBe('no-store');
       expect(getPhotoRes.rawPayload.toString('latin1')).not.toContain('ClinicPhoneCamera');
       const servedMeta = await sharp(getPhotoRes.rawPayload).metadata();

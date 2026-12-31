@@ -114,8 +114,9 @@ export function StaffPhotoPicker({
               type="file"
               accept={ACCEPT_ATTR}
               className="visually-hidden"
+              tabIndex={-1}
+              aria-hidden="true"
               disabled={disabled}
-              aria-describedby={fileError ? `${hintId} ${errorId}` : hintId}
               onChange={(event) => {
                 handleCandidateFile(event.target.files?.[0]);
                 event.target.value = '';
@@ -125,6 +126,7 @@ export function StaffPhotoPicker({
               type="button"
               className="btn btn--secondary btn--sm t-press t-focus-ring"
               disabled={disabled}
+              aria-describedby={fileError ? `${hintId} ${errorId}` : hintId}
               onClick={() => inputRef.current?.click()}
             >
               {hasAnyPhoto ? 'Change photo' : 'Upload photo'}

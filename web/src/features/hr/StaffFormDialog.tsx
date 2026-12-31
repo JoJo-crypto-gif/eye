@@ -64,6 +64,17 @@ export function isBranchTransferSelection(
 export const BRANCH_TRANSFER_ROLES_NOTICE =
   'Changing a staff member’s home branch does not move their existing role assignments. Review and update branch roles separately after saving.';
 
+export function buildUpdateStaffManagerField(
+  existingManagerStaffId: string | null,
+  selectedManagerStaffId: string,
+): { managerStaffId?: string | null } {
+  const normalized = selectedManagerStaffId.length > 0 ? selectedManagerStaffId : null;
+  if (normalized === existingManagerStaffId) {
+    return {};
+  }
+  return { managerStaffId: normalized };
+}
+
 const EMPLOYMENT_TYPE_OPTIONS = [
   { value: '', label: 'Not specified' },
   ...EMPLOYMENT_TYPES.map((value) => ({
@@ -258,6 +269,7 @@ export function StaffFormDialog({
             lastName: item.lastName,
             jobTitle: item.jobTitle,
             isActive: item.isActive,
+            canView: true,
           })),
         );
       })
@@ -400,7 +412,7 @@ export function StaffFormDialog({
 
     setBusy(true);
     try {
-      const operationalPayload = {
+      const basePayload = {
         branchId,
         employeeCode: normalizedCode,
         firstName: normalizedFirstName,
@@ -410,7 +422,6 @@ export function StaffFormDialog({
         department: normalizedDepartment.length > 0 ? normalizedDepartment : null,
         employmentType:
           employmentType.length > 0 ? (employmentType as EmploymentType) : null,
-        managerStaffId: managerStaffId.length > 0 ? managerStaffId : null,
         email: normalizedEmail.length > 0 ? normalizedEmail : null,
         phone: normalizedPhone.length > 0 ? normalizedPhone : null,
         hireDate: normalizedHireDate.length > 0 ? normalizedHireDate : null,
@@ -437,9 +448,16 @@ export function StaffFormDialog({
         : {};
 
       let saved: CreateStaffResponse = isEdit
-        ? await updateStaff(staff.id, { ...operationalPayload, ...sensitivePayload })
+        ? await updateStaff(staff.id, {
+            ...basePayload,
+            // Omit `managerStaffId` when unchanged so edits to unrelated fields succeed
+            // even when an existing manager is inactive or in another branch.
+            ...buildUpdateStaffManagerField(staff.managerStaffId, managerStaffId),
+            ...sensitivePayload,
+          })
         : await createStaff({
-            ...operationalPayload,
+            ...basePayload,
+            managerStaffId: managerStaffId.length > 0 ? managerStaffId : null,
             ...sensitivePayload,
             createLogin: shouldCreateLogin,
           });
@@ -573,7 +591,7 @@ export function StaffFormDialog({
                 onChange={(val) => setEmployeeCode(val)}
                 minLength={2}
                 maxLength={32}
-                pattern="[A-Za-z0-9_-]+"
+                pattern={'[A-Za-z0-9_\\-]+'}
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}

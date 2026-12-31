@@ -47,6 +47,80 @@ export type StaffPageProps = {
   initialWarnBanner?: string | null;
 };
 
+export function combineStaffWarnings(
+  ...warnings: ReadonlyArray<string | null | undefined>
+): string | null {
+  const parts = warnings
+    .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+    .filter((entry) => entry.length > 0);
+  return parts.length > 0 ? parts.join(' ') : null;
+}
+
+export function resolveStaffSaveFeedback(params: {
+  previousStaff: Pick<StaffSummary, 'branchId' | 'email' | 'loginStatus'> | null;
+  saved: Pick<
+    CreateStaffResponse,
+    | 'branchId'
+    | 'branchName'
+    | 'employeeCode'
+    | 'firstName'
+    | 'lastName'
+    | 'email'
+    | 'loginStatus'
+    | 'inviteEmailSent'
+    | 'warning'
+  >;
+  photoWarning?: string | null;
+}): { warnBanner: string | null; toast: { text: string; durationMs?: number } | null } {
+  const { previousStaff, saved, photoWarning } = params;
+
+  if (previousStaff !== null) {
+    const editFeedback = resolveStaffEditFeedback(previousStaff, saved);
+    const combinedWarn = combineStaffWarnings(
+      editFeedback.kind === 'warn' ? editFeedback.text : null,
+      photoWarning,
+    );
+    if (combinedWarn) {
+      return { warnBanner: combinedWarn, toast: null };
+    }
+    return { warnBanner: null, toast: { text: editFeedback.text } };
+  }
+
+  const inviteWarn =
+    saved.inviteEmailSent === false
+      ? `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}), but ${saved.warning ?? 'the invite email was not sent — open their profile and use Resend invite.'}`
+      : null;
+
+  const combinedCreateWarn = combineStaffWarnings(inviteWarn, photoWarning);
+  if (combinedCreateWarn) {
+    const inviteSuccessToast =
+      !inviteWarn && saved.loginStatus.state === 'invited' && saved.loginStatus.loginEmail
+        ? {
+            text: `Emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`,
+            durationMs: 6500,
+          }
+        : null;
+    return { warnBanner: combinedCreateWarn, toast: inviteSuccessToast };
+  }
+
+  if (saved.loginStatus.state === 'invited' && saved.loginStatus.loginEmail) {
+    return {
+      warnBanner: null,
+      toast: {
+        text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`,
+        durationMs: 6500,
+      },
+    };
+  }
+
+  return {
+    warnBanner: null,
+    toast: {
+      text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
+    },
+  };
+}
+
 export function resolveStaffEditFeedback(
   previousStaff: Pick<StaffSummary, 'branchId' | 'email' | 'loginStatus'>,
   saved: Pick<
@@ -271,29 +345,14 @@ export function StaffPage({
     const previousStaff = editingStaff;
     setDialogOpen(false);
     setEditingStaff(null);
-    if (saveMeta?.photoWarning) {
-      setWarnBanner(saveMeta.photoWarning);
-    } else if (previousStaff !== null) {
-      const feedback = resolveStaffEditFeedback(previousStaff, saved);
-      if (feedback.kind === 'warn') {
-        setWarnBanner(feedback.text);
-      } else {
-        setWarnBanner(null);
-        toast.success(feedback.text);
-      }
-    } else if (saved.inviteEmailSent === false) {
-      setWarnBanner(
-        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}), but ${saved.warning ?? 'the invite email was not sent — open their profile and use Resend invite.'}`,
-      );
-    } else if (saved.loginStatus.state === 'invited' && saved.loginStatus.loginEmail) {
-      toast.success(
-        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`,
-        6500,
-      );
-    } else {
-      toast.success(
-        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
-      );
+    const outcome = resolveStaffSaveFeedback({
+      previousStaff,
+      saved,
+      photoWarning: saveMeta?.photoWarning,
+    });
+    setWarnBanner(outcome.warnBanner);
+    if (outcome.toast) {
+      toast.success(outcome.toast.text, outcome.toast.durationMs);
     }
     await loadStaff();
   }

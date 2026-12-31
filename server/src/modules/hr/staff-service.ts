@@ -52,6 +52,22 @@ import { staff, staffPhotos, type StaffRow } from './schema.js';
 
 const managerStaff = alias(staff, 'manager_staff');
 
+/**
+ * Dedicated transaction-scoped PostgreSQL advisory lock key serializing reporting-manager
+ * edge changes across transactions (global lock order: advisory_lock -> roles -> staff ->
+ * branches -> users) so concurrent disjoint updates cannot commit multi-hop (e.g. 4-node)
+ * reporting cycles.
+ */
+export const STAFF_MANAGER_GRAPH_LOCK_NS = 4_544_837;
+export const STAFF_MANAGER_GRAPH_LOCK_KEY = 1001;
+
+class RetryWithManagerGraphLockError extends Error {
+  constructor() {
+    super('Retry transaction with reporting manager graph advisory lock');
+    this.name = 'RetryWithManagerGraphLockError';
+  }
+}
+
 const SENSITIVE_FIELD_KEYS = [
   'dateOfBirth',
   'gender',
@@ -172,9 +188,11 @@ function mapLoginStatus(
 }
 
 function toManagerSummary(
+  principal: AuthenticatedPrincipal,
   row:
     | {
         id: string;
+        branchId: string;
         employeeCode: string;
         firstName: string;
         lastName: string;
@@ -194,15 +212,8 @@ function toManagerSummary(
     lastName: row.lastName,
     jobTitle: row.jobTitle,
     isActive: row.isActive,
+    canView: hasPermission(principal, HR_PERMISSIONS.STAFF_READ, row.branchId),
   };
-}
-
-function maskNationalId(value: string | null): string | null {
-  if (!value) return null;
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return null;
-  if (trimmed.length <= 4) return '****';
-  return `****${trimmed.slice(-4)}`;
 }
 
 function formatUtcDate(date: Date): string {
@@ -342,7 +353,7 @@ function toStaffAuditSnapshot(row: StaffRow): Record<string, unknown> {
     hasGender: row.gender !== null,
     hasResidentialAddress: row.residentialAddress !== null,
     hasPersonalEmail: row.personalEmail !== null,
-    nationalIdMasked: maskNationalId(row.nationalIdNumber),
+    hasNationalId: row.nationalIdNumber !== null,
     isActive: row.isActive,
     hasLinkedUser: row.userId !== null,
   };
@@ -428,6 +439,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
       const [managerRow] = await db
         .select({
           id: staff.id,
+          branchId: staff.branchId,
           employeeCode: staff.employeeCode,
           firstName: staff.firstName,
           lastName: staff.lastName,
@@ -437,7 +449,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         .from(staff)
         .where(eq(staff.id, row.managerStaffId))
         .limit(1);
-      manager = toManagerSummary(managerRow);
+      manager = toManagerSummary(principal, managerRow);
     }
 
     const [branchMap, loginMap, photoSha256] = await Promise.all([
@@ -537,6 +549,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
                 staff,
                 manager: {
                   id: managerStaff.id,
+                  branchId: managerStaff.branchId,
                   employeeCode: managerStaff.employeeCode,
                   firstName: managerStaff.firstName,
                   lastName: managerStaff.lastName,
@@ -556,7 +569,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
       const items = await hydrateStaffListRows(
         rows.map((entry) => ({
           staff: entry.staff,
-          manager: toManagerSummary(entry.manager),
+          manager: toManagerSummary(principal, entry.manager),
           photoVersion: toPhotoVersion(entry.photoSha256),
         })),
       );
@@ -577,6 +590,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
           staff,
           manager: {
             id: managerStaff.id,
+            branchId: managerStaff.branchId,
             employeeCode: managerStaff.employeeCode,
             firstName: managerStaff.firstName,
             lastName: managerStaff.lastName,
@@ -602,7 +616,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
       return hydrateSingleStaffDetail(
         principal,
         row.staff,
-        toManagerSummary(row.manager),
+        toManagerSummary(principal, row.manager),
         toPhotoVersion(row.photoSha256),
       );
     },
@@ -659,7 +673,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
               .where(eq(staff.id, input.managerStaffId))
               .for('share');
             const verifiedManager = assertManagerSelectableByCaller(principal, managerRow);
-            selectedManager = toManagerSummary(verifiedManager);
+            selectedManager = toManagerSummary(principal, verifiedManager);
           }
 
           // Acquire FOR SHARE on the home branch inside the same transaction so
@@ -851,243 +865,287 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
       const todayUtc = formatUtcDate(currentTime);
 
       try {
-        const { updated, managerSummary } = await db.transaction(async (tx) => {
-          // Lock involved staff rows in deterministic ascending UUID order to eliminate
-          // deadlocks when two concurrent updates reference each other as managers, while
-          // preserving global lock order: roles -> staff -> branches -> users.
-          const requestedManagerId =
-            typeof input.managerStaffId === 'string' ? input.managerStaffId : null;
+        const requestedManagerId =
+          typeof input.managerStaffId === 'string' ? input.managerStaffId : null;
 
-          let existing: StaffRow | undefined;
-          let lockedManagerRow: StaffRow | undefined;
-
-          if (requestedManagerId !== null && requestedManagerId !== staffId) {
-            if (staffId < requestedManagerId) {
-              [existing] = await tx
-                .select()
-                .from(staff)
-                .where(eq(staff.id, staffId))
-                .for('update');
-              [lockedManagerRow] = await tx
-                .select()
-                .from(staff)
-                .where(eq(staff.id, requestedManagerId))
-                .for('share');
-            } else {
-              [lockedManagerRow] = await tx
-                .select()
-                .from(staff)
-                .where(eq(staff.id, requestedManagerId))
-                .for('share');
-              [existing] = await tx
-                .select()
-                .from(staff)
-                .where(eq(staff.id, staffId))
-                .for('update');
-            }
-          } else {
-            [existing] = await tx
-              .select()
-              .from(staff)
-              .where(eq(staff.id, staffId))
-              .for('update');
+        // Lock-free preflight so we acquire the reporting-manager graph advisory lock
+        // ONLY when `managerStaffId` is changing to a non-null UUID — while still always
+        // acquiring it BEFORE any `staff` row lock (advisory_lock -> roles -> staff ->
+        // branches -> users). If another transaction mutates `manager_staff_id` between
+        // preflight and `FOR UPDATE`, we roll back and retry once with the advisory lock.
+        let needManagerGraphLock = false;
+        if (requestedManagerId !== null && requestedManagerId !== staffId) {
+          const [preflight] = await db
+            .select({ managerStaffId: staff.managerStaffId })
+            .from(staff)
+            .where(eq(staff.id, staffId))
+            .limit(1);
+          if (preflight && preflight.managerStaffId !== requestedManagerId) {
+            needManagerGraphLock = true;
           }
+        }
 
-          if (!existing) {
-            throw AppError.notFound('Staff member not found');
-          }
-
-          // Always check write permission against the DB record's current home branch.
-          if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, existing.branchId)) {
-            throw AppError.forbidden();
-          }
-
-          if (!existing.isActive) {
-            throw AppError.conflict('Cannot edit a deactivated staff member');
-          }
-
-          const nextBranchId = input.branchId ?? existing.branchId;
-          const isBranchTransfer = nextBranchId !== existing.branchId;
-
-          if (isBranchTransfer) {
-            if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, nextBranchId)) {
-              throw AppError.forbidden(
-                'Staff write permission is required in both the current and destination branches to transfer staff',
+        const runUpdateTx = async (acquireManagerGraphLock: boolean) =>
+          db.transaction(async (tx) => {
+            if (acquireManagerGraphLock) {
+              await tx.execute(
+                sql`SELECT pg_advisory_xact_lock(${STAFF_MANAGER_GRAPH_LOCK_NS}::int4, ${STAFF_MANAGER_GRAPH_LOCK_KEY}::int4)`,
               );
             }
-          }
 
-          if (wantsSensitiveWrite) {
-            const canEditSensitive =
-              hasPermission(principal, HR_PERMISSIONS.STAFF_SENSITIVE_READ, existing.branchId) &&
-              (!isBranchTransfer ||
-                hasPermission(principal, HR_PERMISSIONS.STAFF_SENSITIVE_READ, nextBranchId));
-            if (!canEditSensitive) {
-              throw AppError.forbidden(
-                'Modifying sensitive staff details requires hr.staff.sensitive.read permission',
-              );
-            }
-          }
+            // Lock involved staff rows in deterministic ascending UUID order to eliminate
+            // deadlocks, while only locking the target manager when changing to it.
+            let existing: StaffRow | undefined;
+            let lockedManagerRow: StaffRow | undefined;
 
-          const mergedHireDate = input.hireDate !== undefined ? input.hireDate : existing.hireDate;
-          const mergedProbationEndDate =
-            input.probationEndDate !== undefined
-              ? input.probationEndDate
-              : existing.probationEndDate;
-          const mergedDateOfBirth =
-            input.dateOfBirth !== undefined ? input.dateOfBirth : existing.dateOfBirth;
-          const mergedEmergencyName =
-            input.emergencyContactName !== undefined
-              ? input.emergencyContactName
-              : existing.emergencyContactName;
-          const mergedEmergencyRelationship =
-            input.emergencyContactRelationship !== undefined
-              ? input.emergencyContactRelationship
-              : existing.emergencyContactRelationship;
-          const mergedEmergencyPhone =
-            input.emergencyContactPhone !== undefined
-              ? input.emergencyContactPhone
-              : existing.emergencyContactPhone;
-
-          validateStaffDatesAndEmergencyContact({
-            hireDate: mergedHireDate,
-            probationEndDate: mergedProbationEndDate,
-            dateOfBirth: mergedDateOfBirth,
-            emergencyContactName: mergedEmergencyName,
-            emergencyContactRelationship: mergedEmergencyRelationship,
-            emergencyContactPhone: mergedEmergencyPhone,
-            todayUtc,
-          });
-
-          let nextManagerStaffId = existing.managerStaffId;
-          let selectedManagerSummary: StaffManagerSummary | null | undefined = undefined;
-
-          if (input.managerStaffId !== undefined) {
-            if (input.managerStaffId === null) {
-              nextManagerStaffId = null;
-              selectedManagerSummary = null;
-            } else {
-              const verifiedManager = assertManagerSelectableByCaller(principal, lockedManagerRow);
-              if (input.managerStaffId !== existing.managerStaffId) {
-                await assertNoManagerCycle(tx, staffId, input.managerStaffId);
+            if (acquireManagerGraphLock && requestedManagerId !== null && requestedManagerId !== staffId) {
+              if (staffId < requestedManagerId) {
+                [existing] = await tx
+                  .select()
+                  .from(staff)
+                  .where(eq(staff.id, staffId))
+                  .for('update');
+                [lockedManagerRow] = await tx
+                  .select()
+                  .from(staff)
+                  .where(eq(staff.id, requestedManagerId))
+                  .for('share');
+              } else {
+                [lockedManagerRow] = await tx
+                  .select()
+                  .from(staff)
+                  .where(eq(staff.id, requestedManagerId))
+                  .for('share');
+                [existing] = await tx
+                  .select()
+                  .from(staff)
+                  .where(eq(staff.id, staffId))
+                  .for('update');
               }
-              nextManagerStaffId = verifiedManager.id;
-              selectedManagerSummary = toManagerSummary(verifiedManager);
+            } else {
+              [existing] = await tx
+                .select()
+                .from(staff)
+                .where(eq(staff.id, staffId))
+                .for('update');
             }
-          }
 
-          if (isBranchTransfer) {
-            // Acquire FOR SHARE on the destination branch inside the same transaction
-            // so concurrent branch deactivation (FOR UPDATE) cannot race with a transfer.
-            await branchService.assertBranchActive(nextBranchId, tx, { forShare: true });
-          }
+            if (!existing) {
+              throw AppError.notFound('Staff member not found');
+            }
 
-          // Invited-user email edit rule:
-          // - If linked user has password_hash IS NULL, changing staff email requires auth.users.write,
-          //   updates users.email (409 on collision), and voids old set_password tokens.
-          // - Once password_hash IS NOT NULL, editing staff.email NEVER changes users.email.
-          const emailChanged = nextEmail !== undefined && nextEmail !== existing.email;
-          let invitedUserEmailSynced = false;
+            // If another concurrent transaction changed `manager_staff_id` away from
+            // `requestedManagerId` after our lock-free preflight, roll back and retry
+            // with the advisory lock acquired BEFORE any staff row locks.
+            const isChangingToNonNullManager =
+              requestedManagerId !== null && requestedManagerId !== existing.managerStaffId;
+            if (isChangingToNonNullManager && !acquireManagerGraphLock) {
+              throw new RetryWithManagerGraphLockError();
+            }
 
-          if (emailChanged && existing.userId !== null) {
-            const canWriteUsers =
-              hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, existing.branchId) &&
-              (!isBranchTransfer ||
-                hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, nextBranchId));
+            // Always check write permission against the DB record's current home branch.
+            if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, existing.branchId)) {
+              throw AppError.forbidden();
+            }
 
-            const syncResult = await platformUserService.syncInvitedUserEmailIfUnactivated(
-              {
-                userId: existing.userId,
-                nextEmail: nextEmail ?? null,
-                canWriteUsers,
-                actor: principal,
-                branchId: nextBranchId,
-                staffId: existing.id,
-                now: currentTime,
-                meta,
-              },
-              tx,
-            );
-            invitedUserEmailSynced = syncResult.synced;
-          }
+            if (!existing.isActive) {
+              throw AppError.conflict('Cannot edit a deactivated staff member');
+            }
 
-          const [saved] = await tx
-            .update(staff)
-            .set({
-              branchId: nextBranchId,
-              employeeCode: nextEmployeeCode ?? existing.employeeCode,
-              firstName:
-                input.firstName !== undefined ? input.firstName.trim() : existing.firstName,
-              middleName:
-                input.middleName !== undefined ? input.middleName : existing.middleName,
-              lastName: input.lastName !== undefined ? input.lastName.trim() : existing.lastName,
-              email: nextEmail !== undefined ? nextEmail : existing.email,
-              phone: input.phone !== undefined ? input.phone : existing.phone,
-              jobTitle: input.jobTitle !== undefined ? input.jobTitle.trim() : existing.jobTitle,
-              department:
-                input.department !== undefined ? input.department : existing.department,
-              employmentType:
-                input.employmentType !== undefined
-                  ? input.employmentType
-                  : existing.employmentType,
-              managerStaffId: nextManagerStaffId,
+            const nextBranchId = input.branchId ?? existing.branchId;
+            const isBranchTransfer = nextBranchId !== existing.branchId;
+
+            if (isBranchTransfer) {
+              if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, nextBranchId)) {
+                throw AppError.forbidden(
+                  'Staff write permission is required in both the current and destination branches to transfer staff',
+                );
+              }
+            }
+
+            if (wantsSensitiveWrite) {
+              const canEditSensitive =
+                hasPermission(principal, HR_PERMISSIONS.STAFF_SENSITIVE_READ, existing.branchId) &&
+                (!isBranchTransfer ||
+                  hasPermission(principal, HR_PERMISSIONS.STAFF_SENSITIVE_READ, nextBranchId));
+              if (!canEditSensitive) {
+                throw AppError.forbidden(
+                  'Modifying sensitive staff details requires hr.staff.sensitive.read permission',
+                );
+              }
+            }
+
+            const mergedHireDate = input.hireDate !== undefined ? input.hireDate : existing.hireDate;
+            const mergedProbationEndDate =
+              input.probationEndDate !== undefined
+                ? input.probationEndDate
+                : existing.probationEndDate;
+            const mergedDateOfBirth =
+              input.dateOfBirth !== undefined ? input.dateOfBirth : existing.dateOfBirth;
+            const mergedEmergencyName =
+              input.emergencyContactName !== undefined
+                ? input.emergencyContactName
+                : existing.emergencyContactName;
+            const mergedEmergencyRelationship =
+              input.emergencyContactRelationship !== undefined
+                ? input.emergencyContactRelationship
+                : existing.emergencyContactRelationship;
+            const mergedEmergencyPhone =
+              input.emergencyContactPhone !== undefined
+                ? input.emergencyContactPhone
+                : existing.emergencyContactPhone;
+
+            validateStaffDatesAndEmergencyContact({
               hireDate: mergedHireDate,
               probationEndDate: mergedProbationEndDate,
+              dateOfBirth: mergedDateOfBirth,
               emergencyContactName: mergedEmergencyName,
               emergencyContactRelationship: mergedEmergencyRelationship,
               emergencyContactPhone: mergedEmergencyPhone,
-              dateOfBirth: mergedDateOfBirth,
-              gender: input.gender !== undefined ? input.gender : existing.gender,
-              residentialAddress:
-                input.residentialAddress !== undefined
-                  ? input.residentialAddress
-                  : existing.residentialAddress,
-              personalEmail:
-                nextPersonalEmail !== undefined ? nextPersonalEmail : existing.personalEmail,
-              nationalIdNumber:
-                input.nationalIdNumber !== undefined
-                  ? input.nationalIdNumber
-                  : existing.nationalIdNumber,
-              updatedAt: currentTime,
-            })
-            .where(eq(staff.id, staffId))
-            .returning();
+              todayUtc,
+            });
 
-          if (!saved) {
-            throw new Error('Failed to update staff record');
-          }
+            let nextManagerStaffId = existing.managerStaffId;
+            let selectedManagerSummary: StaffManagerSummary | null | undefined = undefined;
 
-          const sensitiveFieldsChanged = listChangedSensitiveFields(existing, saved);
+            // Only validate selectability and cycles when `managerStaffId` actually changes
+            // so editing unrelated fields on staff whose existing manager is deactivated or
+            // in another branch continues to succeed.
+            if (input.managerStaffId !== undefined && input.managerStaffId !== existing.managerStaffId) {
+              if (input.managerStaffId === null) {
+                nextManagerStaffId = null;
+                selectedManagerSummary = null;
+              } else {
+                const verifiedManager = assertManagerSelectableByCaller(principal, lockedManagerRow);
+                await assertNoManagerCycle(tx, staffId, input.managerStaffId);
+                nextManagerStaffId = verifiedManager.id;
+                selectedManagerSummary = toManagerSummary(principal, verifiedManager);
+              }
+            }
 
-          await auditService.record(
-            {
-              actorUserId: principal.userId,
-              branchId: saved.branchId,
-              action: 'hr.staff.updated',
-              targetType: 'staff',
-              targetId: saved.id,
-              outcome: 'success',
-              metadata: {
-                before: toStaffAuditSnapshot(existing),
-                after: toStaffAuditSnapshot(saved),
-                transferred: isBranchTransfer,
-                invitedUserEmailSynced,
-                ...(sensitiveFieldsChanged.length > 0 ? { sensitiveFieldsChanged } : {}),
-                ...(isBranchTransfer
-                  ? { fromBranchId: existing.branchId, toBranchId: saved.branchId }
-                  : {}),
+            if (isBranchTransfer) {
+              // Acquire FOR SHARE on the destination branch inside the same transaction
+              // so concurrent branch deactivation (FOR UPDATE) cannot race with a transfer.
+              await branchService.assertBranchActive(nextBranchId, tx, { forShare: true });
+            }
+
+            // Invited-user email edit rule:
+            // - If linked user has password_hash IS NULL, changing staff email requires auth.users.write,
+            //   updates users.email (409 on collision), and voids old set_password tokens.
+            // - Once password_hash IS NOT NULL, editing staff.email NEVER changes users.email.
+            const emailChanged = nextEmail !== undefined && nextEmail !== existing.email;
+            let invitedUserEmailSynced = false;
+
+            if (emailChanged && existing.userId !== null) {
+              const canWriteUsers =
+                hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, existing.branchId) &&
+                (!isBranchTransfer ||
+                  hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, nextBranchId));
+
+              const syncResult = await platformUserService.syncInvitedUserEmailIfUnactivated(
+                {
+                  userId: existing.userId,
+                  nextEmail: nextEmail ?? null,
+                  canWriteUsers,
+                  actor: principal,
+                  branchId: nextBranchId,
+                  staffId: existing.id,
+                  now: currentTime,
+                  meta,
+                },
+                tx,
+              );
+              invitedUserEmailSynced = syncResult.synced;
+            }
+
+            const [saved] = await tx
+              .update(staff)
+              .set({
+                branchId: nextBranchId,
+                employeeCode: nextEmployeeCode ?? existing.employeeCode,
+                firstName:
+                  input.firstName !== undefined ? input.firstName.trim() : existing.firstName,
+                middleName:
+                  input.middleName !== undefined ? input.middleName : existing.middleName,
+                lastName: input.lastName !== undefined ? input.lastName.trim() : existing.lastName,
+                email: nextEmail !== undefined ? nextEmail : existing.email,
+                phone: input.phone !== undefined ? input.phone : existing.phone,
+                jobTitle: input.jobTitle !== undefined ? input.jobTitle.trim() : existing.jobTitle,
+                department:
+                  input.department !== undefined ? input.department : existing.department,
+                employmentType:
+                  input.employmentType !== undefined
+                    ? input.employmentType
+                    : existing.employmentType,
+                managerStaffId: nextManagerStaffId,
+                hireDate: mergedHireDate,
+                probationEndDate: mergedProbationEndDate,
+                emergencyContactName: mergedEmergencyName,
+                emergencyContactRelationship: mergedEmergencyRelationship,
+                emergencyContactPhone: mergedEmergencyPhone,
+                dateOfBirth: mergedDateOfBirth,
+                gender: input.gender !== undefined ? input.gender : existing.gender,
+                residentialAddress:
+                  input.residentialAddress !== undefined
+                    ? input.residentialAddress
+                    : existing.residentialAddress,
+                personalEmail:
+                  nextPersonalEmail !== undefined ? nextPersonalEmail : existing.personalEmail,
+                nationalIdNumber:
+                  input.nationalIdNumber !== undefined
+                    ? input.nationalIdNumber
+                    : existing.nationalIdNumber,
+                updatedAt: currentTime,
+              })
+              .where(eq(staff.id, staffId))
+              .returning();
+
+            if (!saved) {
+              throw new Error('Failed to update staff record');
+            }
+
+            const sensitiveFieldsChanged = listChangedSensitiveFields(existing, saved);
+
+            await auditService.record(
+              {
+                actorUserId: principal.userId,
+                branchId: saved.branchId,
+                action: 'hr.staff.updated',
+                targetType: 'staff',
+                targetId: saved.id,
+                outcome: 'success',
+                metadata: {
+                  before: toStaffAuditSnapshot(existing),
+                  after: toStaffAuditSnapshot(saved),
+                  transferred: isBranchTransfer,
+                  invitedUserEmailSynced,
+                  ...(sensitiveFieldsChanged.length > 0 ? { sensitiveFieldsChanged } : {}),
+                  ...(isBranchTransfer
+                    ? { fromBranchId: existing.branchId, toBranchId: saved.branchId }
+                    : {}),
+                },
+                ipAddress: meta?.ipAddress ?? null,
+                userAgent: meta?.userAgent ?? null,
+                requestId: meta?.requestId ?? null,
               },
-              ipAddress: meta?.ipAddress ?? null,
-              userAgent: meta?.userAgent ?? null,
-              requestId: meta?.requestId ?? null,
-            },
-            tx,
-          );
+              tx,
+            );
 
-          return { updated: saved, managerSummary: selectedManagerSummary };
-        });
+            return { updated: saved, managerSummary: selectedManagerSummary };
+          });
 
-        return hydrateSingleStaffDetail(principal, updated, managerSummary);
+        let result: { updated: StaffRow; managerSummary: StaffManagerSummary | null | undefined };
+        try {
+          result = await runUpdateTx(needManagerGraphLock);
+        } catch (err) {
+          if (err instanceof RetryWithManagerGraphLockError) {
+            result = await runUpdateTx(true);
+          } else {
+            throw err;
+          }
+        }
+
+        return hydrateSingleStaffDetail(principal, result.updated, result.managerSummary);
       } catch (error) {
         const constraint = extractPgUniqueConstraint(error);
         if (constraint !== null) {

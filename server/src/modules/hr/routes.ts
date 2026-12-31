@@ -289,6 +289,7 @@ export const hrRoutesPlugin: FastifyPluginAsync<HrRoutesOptions> = async (app, o
       reply.header('X-Content-Type-Options', 'nosniff');
       reply.header('Content-Disposition', 'inline');
       reply.header('Cross-Origin-Resource-Policy', 'same-origin');
+      reply.header('Content-Security-Policy', "default-src 'none'; sandbox");
       return reply.status(200).send(photo.data);
     },
   );

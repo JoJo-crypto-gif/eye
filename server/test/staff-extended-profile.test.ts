@@ -4,6 +4,10 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { staff } from '../src/modules/hr/schema.js';
+import {
+  STAFF_MANAGER_GRAPH_LOCK_KEY,
+  STAFF_MANAGER_GRAPH_LOCK_NS,
+} from '../src/modules/hr/staff-service.js';
 import { CSRF_HEADER_NAME, hashPassword } from '../src/platform/auth/index.js';
 import { parseConfig } from '../src/platform/config/index.js';
 import {
@@ -54,6 +58,29 @@ function extractCookiePair(setCookieHeader: string | string[] | undefined): stri
   const raw = Array.isArray(setCookieHeader) ? setCookieHeader[0] : setCookieHeader;
   if (!raw) throw new Error('Expected Set-Cookie header');
   return raw.split(';', 1)[0]!;
+}
+
+async function waitForPostgresLockWaiters(
+  ownerDb: Database<PlatformSchema>,
+  expectedWaiters: number,
+): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const res = await ownerDb.pool.query<{ waiting_count: number }>(`
+      SELECT count(*)::int AS waiting_count
+      FROM pg_stat_activity
+      WHERE datname = current_database()
+        AND wait_event_type = 'Lock'
+        AND cardinality(pg_blocking_pids(pid)) > 0
+    `);
+    if ((res.rows[0]?.waiting_count ?? 0) >= expectedWaiters) {
+      return;
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  throw new Error(
+    `Expected at least ${expectedWaiters} PostgreSQL lock waiter(s), but timed out`,
+  );
 }
 
 type SignedInActor = {
@@ -411,7 +438,7 @@ describe('Extended staff profile fields, hr.staff.sensitive.read permission, and
     expect(middleSearch.statusCode).toBe(200);
     expect(middleSearch.json().items).toHaveLength(1);
 
-    // 6. Audit logs mask nationalIdNumber and omit raw sensitive personal values
+    // 6. Audit logs record only boolean presence (hasNationalId) and omit ALL characters of sensitive fields
     const sensitiveUpdateRes = await app.inject({
       method: 'PATCH',
       url: `/api/v1/staff/${created.id}`,
@@ -429,19 +456,24 @@ describe('Extended staff profile fields, hr.staff.sensitive.read permission, and
 
     const serializedAudits = JSON.stringify(audits);
     expect(serializedAudits).not.toContain('GHA-728391045-6');
+    expect(serializedAudits).not.toContain('45-6');
     expect(serializedAudits).not.toContain('GHA-999999999-8');
+    expect(serializedAudits).not.toContain('99-8');
+    expect(serializedAudits).not.toContain('nationalIdMasked');
     expect(serializedAudits).not.toContain('1988-09-21');
     expect(serializedAudits).not.toContain('14 Cantonments Rd, Accra');
     expect(serializedAudits).not.toContain('kwame.personal@example.org');
     expect(serializedAudits).not.toContain('new.personal@example.org');
 
     const latestAuditMeta = audits[0]!.metadata as {
-      before?: { nationalIdMasked?: string; hasPersonalEmail?: boolean };
-      after?: { nationalIdMasked?: string; hasPersonalEmail?: boolean };
+      before?: { hasNationalId?: boolean; hasPersonalEmail?: boolean; nationalIdMasked?: unknown };
+      after?: { hasNationalId?: boolean; hasPersonalEmail?: boolean; nationalIdMasked?: unknown };
       sensitiveFieldsChanged?: string[];
     };
-    expect(latestAuditMeta.before?.nationalIdMasked).toBe('****45-6');
-    expect(latestAuditMeta.after?.nationalIdMasked).toBe('****99-8');
+    expect(latestAuditMeta.before?.hasNationalId).toBe(true);
+    expect(latestAuditMeta.after?.hasNationalId).toBe(true);
+    expect(latestAuditMeta.before?.nationalIdMasked).toBeUndefined();
+    expect(latestAuditMeta.after?.nationalIdMasked).toBeUndefined();
     expect(latestAuditMeta.after?.hasPersonalEmail).toBe(true);
     expect(latestAuditMeta.sensitiveFieldsChanged?.sort()).toEqual([
       'nationalIdNumber',
@@ -604,9 +636,72 @@ describe('Extended staff profile fields, hr.staff.sensitive.read permission, and
       payload: { managerStaffId: branchBManager!.id },
     });
     expect(adminCrossBranch.statusCode).toBe(200);
-    expect(adminCrossBranch.json().manager?.id).toBe(branchBManager!.id);
+    expect(adminCrossBranch.json().manager).toMatchObject({
+      id: branchBManager!.id,
+      canView: true,
+    });
 
-    // 5. Deactivating manager B keeps C's reference (showing isActive: false) and refuses new assignments to B (409)
+    // Branch A HR viewing Staff A sees manager.canView = false (cross-branch manager)
+    // while still able to edit unrelated fields (both omitting and echoing unchanged managerStaffId)
+    const hrAViewCrossMgr = await app.inject({
+      method: 'GET',
+      url: `/api/v1/staff/${staffA.id}`,
+      headers: { cookie: hrA.cookie },
+    });
+    expect(hrAViewCrossMgr.statusCode).toBe(200);
+    expect(hrAViewCrossMgr.json().manager).toMatchObject({
+      id: branchBManager!.id,
+      canView: false,
+    });
+
+    expect(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/staff/${staffA.id}`,
+          headers: hrA.writeHeaders,
+          payload: { phone: '+233 20 555 1111' },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    expect(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/staff/${staffA.id}`,
+          headers: hrA.writeHeaders,
+          payload: { jobTitle: 'Chief Medical Director', managerStaffId: branchBManager!.id },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    // Assigning a DIFFERENT unauthorized Branch B manager is still refused (403)
+    const [branchBManager2] = await appDb.db
+      .insert(staff)
+      .values({
+        branchId: branchB!.id,
+        employeeCode: 'EMP-B-MGR2',
+        firstName: 'North',
+        lastName: 'Deputy',
+        jobTitle: 'Deputy Director',
+        isActive: true,
+      })
+      .returning();
+    expect(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/staff/${staffA.id}`,
+          headers: hrA.writeHeaders,
+          payload: { managerStaffId: branchBManager2!.id },
+        })
+      ).statusCode,
+    ).toBe(403);
+
+    // 5. Deactivating manager B keeps C's reference (showing isActive: false, canView: true),
+    //    allows editing unrelated fields on C (both omitting and echoing unchanged managerStaffId),
+    //    and refuses assigning B as a NEW manager (409).
     const deactB = await app.inject({
       method: 'POST',
       url: `/api/v1/staff/${staffB.id}/deactivate`,
@@ -621,7 +716,45 @@ describe('Extended staff profile fields, hr.staff.sensitive.read permission, and
       headers: { cookie: hrA.cookie },
     });
     expect(getCAfter.statusCode).toBe(200);
-    expect(getCAfter.json().manager).toMatchObject({ id: staffB.id, isActive: false });
+    expect(getCAfter.json().manager).toMatchObject({
+      id: staffB.id,
+      isActive: false,
+      canView: true,
+    });
+
+    expect(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/staff/${staffC.id}`,
+          headers: hrA.writeHeaders,
+          payload: { phone: '+233 20 555 2222' },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    expect(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/staff/${staffC.id}`,
+          headers: hrA.writeHeaders,
+          payload: { jobTitle: 'Senior Optometrist', managerStaffId: staffB.id },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    // Assigning a deactivated manager to another staff record is still refused (409)
+    expect(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/staff/${staffA.id}`,
+          headers: hrA.writeHeaders,
+          payload: { managerStaffId: staffB.id },
+        })
+      ).statusCode,
+    ).toBe(409);
 
     const assignInactiveMgr = await app.inject({
       method: 'POST',
@@ -770,5 +903,108 @@ describe('Extended staff profile fields, hr.staff.sensitive.read permission, and
       emergencyContactRelationship: null,
       emergencyContactPhone: null,
     });
+  });
+
+  it('prevents concurrent 4-node reporting manager cycles (B -> C and D -> A on A -> B, C -> D) via advisory lock serialization', async () => {
+    const app = await setupApp();
+    const [branchA] = await appDb.db
+      .insert(branches)
+      .values({ code: 'MAIN', name: 'Main Clinic', isActive: true })
+      .returning();
+
+    const hrA = await createAndSignIn(app, 'hr-cycle@clinic.example', [
+      { roleSlug: 'hr', branchId: branchA!.id },
+    ]);
+
+    // Seed two disjoint chains: A -> B (A reports to B) and C -> D (C reports to D)
+    const [staffB, staffD] = await appDb.db
+      .insert(staff)
+      .values([
+        {
+          branchId: branchA!.id,
+          employeeCode: 'EMP-CYC-B',
+          firstName: 'Node',
+          lastName: 'B',
+          jobTitle: 'Lead',
+          isActive: true,
+        },
+        {
+          branchId: branchA!.id,
+          employeeCode: 'EMP-CYC-D',
+          firstName: 'Node',
+          lastName: 'D',
+          jobTitle: 'Lead',
+          isActive: true,
+        },
+      ])
+      .returning();
+
+    const [staffA, staffC] = await appDb.db
+      .insert(staff)
+      .values([
+        {
+          branchId: branchA!.id,
+          employeeCode: 'EMP-CYC-A',
+          firstName: 'Node',
+          lastName: 'A',
+          jobTitle: 'Clinician',
+          managerStaffId: staffB!.id,
+          isActive: true,
+        },
+        {
+          branchId: branchA!.id,
+          employeeCode: 'EMP-CYC-C',
+          firstName: 'Node',
+          lastName: 'C',
+          jobTitle: 'Clinician',
+          managerStaffId: staffD!.id,
+          isActive: true,
+        },
+      ])
+      .returning();
+
+    // Hold the manager graph advisory lock on a separate connection so both disjoint
+    // updates enter their transactions simultaneously and block at the exact same gate.
+    const gateClient = await ownerDb.pool.connect();
+    try {
+      await gateClient.query('BEGIN');
+      await gateClient.query('SELECT pg_advisory_xact_lock($1::int4, $2::int4)', [
+        STAFF_MANAGER_GRAPH_LOCK_NS,
+        STAFF_MANAGER_GRAPH_LOCK_KEY,
+      ]);
+
+      const pendingBtoC = app.inject({
+        method: 'PATCH',
+        url: `/api/v1/staff/${staffB!.id}`,
+        headers: hrA.writeHeaders,
+        payload: { managerStaffId: staffC!.id },
+      });
+      const pendingDtoA = app.inject({
+        method: 'PATCH',
+        url: `/api/v1/staff/${staffD!.id}`,
+        headers: hrA.writeHeaders,
+        payload: { managerStaffId: staffA!.id },
+      });
+
+      await waitForPostgresLockWaiters(ownerDb, 2);
+      await gateClient.query('ROLLBACK');
+
+      const [resBtoC, resDtoA] = await Promise.all([pendingBtoC, pendingDtoA]);
+      const statuses = [resBtoC.statusCode, resDtoA.statusCode].sort((a, b) => a - b);
+      expect(statuses).toEqual([200, 400]);
+
+      const failedRes = resBtoC.statusCode === 400 ? resBtoC : resDtoA;
+      expect(failedRes.json().error.message).toMatch(/circular/i);
+
+      // Verify persisted graph has no 4-node cycle: strictly one edge was written
+      const [rowB] = await appDb.db.select().from(staff).where(eq(staff.id, staffB!.id)).limit(1);
+      const [rowD] = await appDb.db.select().from(staff).where(eq(staff.id, staffD!.id)).limit(1);
+      const hasBtoC = rowB?.managerStaffId === staffC!.id;
+      const hasDtoA = rowD?.managerStaffId === staffA!.id;
+      expect(hasBtoC !== hasDtoA).toBe(true);
+    } finally {
+      await gateClient.query('ROLLBACK').catch(() => {});
+      gateClient.release();
+    }
   });
 });

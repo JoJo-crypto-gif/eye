@@ -35,7 +35,7 @@ import {
   ReactivateStaffDialog,
   ResetStaffLoginDialog,
 } from './StaffLifecycleDialogs.js';
-import { formatLoginStatusBadge } from './StaffPage.js';
+import { combineStaffWarnings, formatLoginStatusBadge } from './StaffPage.js';
 import { validateStaffPhotoFile } from './StaffPhotoPicker.js';
 
 export type StaffDetailPageProps = {
@@ -48,6 +48,8 @@ export type StaffDetailPageProps = {
   initialBranches?: readonly StaffBranchOption[];
   /** Optional initial banner notice (used by render tests). */
   initialBanner?: { kind: 'success' | 'warn'; text: string } | null;
+  /** Optional initial load error (used by render tests). */
+  initialError?: string | null;
 };
 
 function formatDateTime(iso: string | null): string {
@@ -60,6 +62,7 @@ function formatDateTime(iso: string | null): string {
 export function resolveStaffDetailEditFeedback(
   previousStaff: Pick<StaffSummary, 'branchId' | 'email' | 'loginStatus'>,
   saved: Pick<StaffSummary, 'branchId' | 'firstName' | 'lastName' | 'email' | 'loginStatus'>,
+  photoWarning?: string | null,
 ): { kind: 'warn' | 'toast'; text: string } {
   const invitedEmailChanged =
     previousStaff.loginStatus.state === 'invited' && saved.email !== previousStaff.email;
@@ -68,17 +71,18 @@ export function resolveStaffDetailEditFeedback(
     ? ' Role assignments do not move automatically — review their branch roles below.'
     : '';
 
+  let editWarn: string | null = null;
   if (invitedEmailChanged) {
-    return {
-      kind: 'warn',
-      text: `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — click Resend invite to email a fresh link.${transferNote}`,
-    };
+    editWarn = `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — click Resend invite to email a fresh link.${transferNote}`;
+  } else if (transferred) {
+    editWarn = `Updated staff record for ${saved.firstName} ${saved.lastName}.${transferNote}`;
   }
 
-  if (transferred) {
+  const combinedWarn = combineStaffWarnings(editWarn, photoWarning);
+  if (combinedWarn) {
     return {
       kind: 'warn',
-      text: `Updated staff record for ${saved.firstName} ${saved.lastName}.${transferNote}`,
+      text: combinedWarn,
     };
   }
 
@@ -116,18 +120,28 @@ export function StaffDetailPage({
   initialStaff,
   initialBranches,
   initialBanner = null,
+  initialError = null,
 }: StaffDetailPageProps) {
   const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
 
   const toast = useToast();
   const inviteEmailInputId = useId();
-  const [record, setRecord] = useState<StaffDetail | null>(initialStaff ?? null);
+  const [rawRecord, setRecord] = useState<StaffDetail | null>(() =>
+    initialStaff && initialStaff.id === staffId ? initialStaff : null,
+  );
+  // Structurally guarantee a stale staff profile from a previous route `staffId`
+  // can never be rendered while loading or after a failed fetch.
+  const record = rawRecord && rawRecord.id === staffId ? rawRecord : null;
   const [branches, setBranches] = useState<StaffBranchOption[]>(() =>
     initialBranches ? [...initialBranches] : [],
   );
-  const [loading, setLoading] = useState(initialStaff === undefined && canReadStaff);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(
+    (initialStaff === undefined || initialStaff.id !== staffId) &&
+      initialError === null &&
+      canReadStaff,
+  );
+  const [error, setError] = useState<string | null>(initialError);
   const [banner, setBanner] = useState<{ kind: 'success' | 'warn'; text: string } | null>(
     initialBanner,
   );
@@ -164,6 +178,7 @@ export function StaffDetailPage({
         setRecord(res);
       } catch (err: unknown) {
         if (signal?.aborted) return;
+        setRecord(null);
         setError(formatAuthError(err, 'Could not load staff details.'));
       } finally {
         if (!signal?.aborted) {
@@ -176,6 +191,14 @@ export function StaffDetailPage({
 
   useEffect(() => {
     if (!canReadStaff) return;
+    // Clear any previously loaded staff record and transient UI state before fetching the new staffId.
+    setRecord(null);
+    setBanner(null);
+    setError(null);
+    setEditOpen(false);
+    setDeactivateOpen(false);
+    setReactivateOpen(false);
+    setResetLoginOpen(false);
     const controller = new AbortController();
     void loadRecord(controller.signal);
     return () => controller.abort();
@@ -533,6 +556,8 @@ export function StaffDetailPage({
                       type="file"
                       accept={STAFF_PHOTO_ALLOWED_MIME_TYPES.join(',')}
                       className="visually-hidden"
+                      tabIndex={-1}
+                      aria-hidden="true"
                       disabled={photoBusy}
                       onChange={(event) => {
                         void handleDirectPhotoSelect(event.target.files?.[0]);
@@ -618,16 +643,22 @@ export function StaffDetailPage({
                   <dd>
                     {record.manager ? (
                       <>
-                        <a
-                          href={`/staff/${record.manager.id}`}
-                          className="staff-manager-link t-focus-ring"
-                          onClick={(event) => {
-                            event.preventDefault();
-                            onNavigate(`/staff/${record.manager!.id}`);
-                          }}
-                        >
-                          {record.manager.firstName} {record.manager.lastName}
-                        </a>{' '}
+                        {record.manager.canView ? (
+                          <a
+                            href={`/staff/${record.manager.id}`}
+                            className="staff-manager-link t-focus-ring"
+                            onClick={(event) => {
+                              event.preventDefault();
+                              onNavigate(`/staff/${record.manager!.id}`);
+                            }}
+                          >
+                            {record.manager.firstName} {record.manager.lastName}
+                          </a>
+                        ) : (
+                          <span>
+                            {record.manager.firstName} {record.manager.lastName}
+                          </span>
+                        )}{' '}
                         <span className="field-hint">
                           ({record.manager.jobTitle}
                           {record.manager.isActive ? '' : ' · Inactive'})
@@ -906,12 +937,14 @@ export function StaffDetailPage({
               staff={record}
               writableBranches={writableBranches}
               onSaved={(saved, saveMeta) => {
-                const feedback = resolveStaffDetailEditFeedback(record, saved);
+                const feedback = resolveStaffDetailEditFeedback(
+                  record,
+                  saved,
+                  saveMeta?.photoWarning,
+                );
                 setEditOpen(false);
                 setRecord(saved);
-                if (saveMeta?.photoWarning) {
-                  setBanner({ kind: 'warn', text: saveMeta.photoWarning });
-                } else if (feedback.kind === 'warn') {
+                if (feedback.kind === 'warn') {
                   setBanner({ kind: 'warn', text: feedback.text });
                 } else {
                   setBanner(null);
