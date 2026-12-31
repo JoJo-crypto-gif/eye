@@ -3,9 +3,9 @@ import {
   deactivateStaffResponseSchema,
   reactivateStaffResponseSchema,
   resetStaffLoginResponseSchema,
+  staffDetailSchema,
   staffListResponseSchema,
   staffLoginInviteResponseSchema,
-  staffSchema,
   type CreateStaffLoginRequest,
   type CreateStaffRequest,
   type CreateStaffResponse,
@@ -15,10 +15,10 @@ import {
   type ReactivateStaffResponse,
   type ResetStaffLoginRequest,
   type ResetStaffLoginResponse,
+  type StaffDetail,
   type StaffListQuery,
   type StaffListResponse,
   type StaffLoginInviteResponse,
-  type StaffSummary,
   type UpdateStaffRequest,
 } from '@eye-clinic/shared';
 import { apiRequest } from './client.js';
@@ -61,10 +61,10 @@ export function fetchStaffList(
 export function fetchStaffById(
   staffId: string,
   options?: RequestOpts,
-): Promise<StaffSummary> {
+): Promise<StaffDetail> {
   return apiRequest(`/staff/${encodeURIComponent(staffId)}`, {
     method: 'GET',
-    schema: staffSchema,
+    schema: staffDetailSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
   });
@@ -87,11 +87,11 @@ export function updateStaff(
   staffId: string,
   input: UpdateStaffRequest,
   options?: RequestOpts,
-): Promise<StaffSummary> {
+): Promise<StaffDetail> {
   return apiRequest(`/staff/${encodeURIComponent(staffId)}`, {
     method: 'PATCH',
     body: input,
-    schema: staffSchema,
+    schema: staffDetailSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
   });

@@ -10,10 +10,10 @@ import {
   reactivateStaffResponseSchema,
   resetStaffLoginRequestSchema,
   resetStaffLoginResponseSchema,
+  staffDetailSchema,
   staffListQuerySchema,
   staffListResponseSchema,
   staffLoginInviteResponseSchema,
-  staffSchema,
   updateStaffRequestSchema,
 } from '@eye-clinic/shared';
 import type { FastifyPluginAsync } from 'fastify';
@@ -68,7 +68,7 @@ export const hrRoutesPlugin: FastifyPluginAsync<HrRoutesOptions> = async (app, o
       schema: {
         params: staffIdParamsSchema,
         response: {
-          200: staffSchema,
+          200: staffDetailSchema,
         },
       },
     },
@@ -110,7 +110,7 @@ export const hrRoutesPlugin: FastifyPluginAsync<HrRoutesOptions> = async (app, o
         params: staffIdParamsSchema,
         body: updateStaffRequestSchema,
         response: {
-          200: staffSchema,
+          200: staffDetailSchema,
         },
       },
     },

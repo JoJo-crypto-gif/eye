@@ -1,15 +1,17 @@
 import {
+  EMPLOYMENT_TYPE_LABELS,
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
   type AuthMeResponse,
   type CreateStaffResponse,
+  type StaffDetail,
   type StaffListResponse,
   type StaffLoginState,
   type StaffSummary,
 } from '@eye-clinic/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchBranches } from '../../api/branches.js';
-import { fetchStaffList } from '../../api/staff.js';
+import { fetchStaffById, fetchStaffList } from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
 import { RowActionsMenu, type RowActionItem } from '../../components/RowActionsMenu.js';
@@ -145,7 +147,8 @@ export function StaffPage({
   const [appliedSearch, setAppliedSearch] = useState('');
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingStaff, setEditingStaff] = useState<StaffSummary | null>(null);
+  const [editingStaff, setEditingStaff] = useState<StaffDetail | null>(null);
+  const [loadingEditId, setLoadingEditId] = useState<string | null>(null);
 
   const readableBranches = useMemo(
     () =>
@@ -247,10 +250,20 @@ export function StaffPage({
     setDialogOpen(true);
   }
 
-  function openEditDialog(record: StaffSummary) {
+  async function openEditDialog(record: StaffSummary) {
+    if (loadingEditId !== null) return;
     setWarnBanner(null);
-    setEditingStaff(record);
-    setDialogOpen(true);
+    setError(null);
+    setLoadingEditId(record.id);
+    try {
+      const detail = await fetchStaffById(record.id);
+      setEditingStaff(detail);
+      setDialogOpen(true);
+    } catch (err: unknown) {
+      setError(formatAuthError(err, 'Could not load staff details for editing.'));
+    } finally {
+      setLoadingEditId(null);
+    }
   }
 
   async function handleSaved(saved: CreateStaffResponse) {
@@ -601,8 +614,17 @@ export function StaffPage({
                         <td>
                           <div className="staff-job-cell">
                             <div>{record.jobTitle}</div>
-                            {record.department ? (
-                              <div className="field-hint">{record.department}</div>
+                            {record.department || record.employmentType ? (
+                              <div className="field-hint">
+                                {[
+                                  record.department,
+                                  record.employmentType
+                                    ? EMPLOYMENT_TYPE_LABELS[record.employmentType]
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </div>
                             ) : null}
                           </div>
                         </td>
@@ -635,9 +657,10 @@ export function StaffPage({
                                   ? [
                                       {
                                         id: 'edit',
-                                        label: 'Edit',
+                                        label: loadingEditId === record.id ? 'Loading…' : 'Edit',
                                         icon: 'edit',
-                                        onSelect: () => openEditDialog(record),
+                                        disabled: loadingEditId !== null,
+                                        onSelect: () => void openEditDialog(record),
                                       } satisfies RowActionItem,
                                     ]
                                   : []),

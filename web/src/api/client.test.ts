@@ -373,7 +373,7 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
     setCsrfToken('staff-csrf-token');
     const branchId = '01950000-0000-7000-8000-000000000099';
     const staffId = '01950000-0000-7000-8000-000000000199';
-    const sampleStaff = {
+    const sampleStaffSummary = {
       id: staffId,
       branchId,
       branchCode: 'MAIN',
@@ -381,17 +381,34 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
       userId: null,
       employeeCode: 'EMP-001',
       firstName: 'Ada',
+      middleName: null,
       lastName: 'Lovelace',
       email: 'ada@clinic.example',
       phone: '+1 555-0100',
       jobTitle: 'Optometrist',
       department: 'Clinical',
+      employmentType: 'full_time' as const,
+      managerStaffId: null,
+      manager: null,
       hireDate: '2026-01-15',
+      probationEndDate: null,
+      emergencyContactName: null,
+      emergencyContactRelationship: null,
+      emergencyContactPhone: null,
       isActive: true,
       deactivatedAt: null,
       loginStatus: { state: 'none' as const, userId: null, loginEmail: null },
       createdAt: '2026-12-29T10:00:00.000Z',
       updatedAt: '2026-12-29T10:00:00.000Z',
+    };
+    const sampleStaff = {
+      ...sampleStaffSummary,
+      canReadSensitive: true,
+      dateOfBirth: '1990-05-12',
+      gender: 'female' as const,
+      residentialAddress: '12 Vision Way',
+      personalEmail: 'ada.personal@example.org',
+      nationalIdNumber: 'GHA-123456789-0',
     };
 
     const calls: Array<{ url: string; method: string; csrf?: string; body?: string }> = [];
@@ -410,7 +427,7 @@ describe('web shared API client and in-memory CSRF lifecycle', () => {
       { page: 1, pageSize: 20, branchId, isActive: true, search: 'Ada' },
       {
         fetchImpl: makeFetch({
-          items: [sampleStaff],
+          items: [sampleStaffSummary],
           pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
         }),
       },

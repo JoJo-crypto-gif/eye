@@ -8,18 +8,23 @@ import {
   type CreateStaffResponse,
   type DeactivateStaffRequest,
   type DeactivateStaffResponse,
+  type EmploymentType,
   type ReactivateStaffRequest,
   type ReactivateStaffResponse,
   type ResetStaffLoginRequest,
   type ResetStaffLoginResponse,
+  type StaffDetail,
+  type StaffGender,
   type StaffListQuery,
   type StaffListResponse,
   type StaffLoginInviteResponse,
   type StaffLoginStatus,
+  type StaffManagerSummary,
   type StaffSummary,
   type UpdateStaffRequest,
 } from '@eye-clinic/shared';
 import { and, asc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { AuditService } from '../../platform/audit/index.js';
 import {
   getAuthorizedBranchScope,
@@ -33,9 +38,21 @@ import {
   type RateLimiter,
 } from '../../platform/auth/index.js';
 import type { BranchLookupInfo, BranchService } from '../../platform/branches/index.js';
-import type { PlatformDb } from '../../platform/db/index.js';
+import type { DbExecutor, PlatformDb } from '../../platform/db/index.js';
 import { AppError } from '../../platform/http/errors.js';
 import { staff, type StaffRow } from './schema.js';
+
+const managerStaff = alias(staff, 'manager_staff');
+
+const SENSITIVE_FIELD_KEYS = [
+  'dateOfBirth',
+  'gender',
+  'residentialAddress',
+  'personalEmail',
+  'nationalIdNumber',
+] as const;
+
+type SensitiveFieldKey = (typeof SENSITIVE_FIELD_KEYS)[number];
 
 export type StaffRequestMeta = {
   ipAddress?: string | null;
@@ -45,7 +62,7 @@ export type StaffRequestMeta = {
 
 export interface StaffService {
   listStaff(principal: AuthenticatedPrincipal, query: StaffListQuery): Promise<StaffListResponse>;
-  getStaffById(principal: AuthenticatedPrincipal, staffId: string): Promise<StaffSummary>;
+  getStaffById(principal: AuthenticatedPrincipal, staffId: string): Promise<StaffDetail>;
   createStaff(
     principal: AuthenticatedPrincipal,
     input: CreateStaffRequest,
@@ -56,7 +73,7 @@ export interface StaffService {
     staffId: string,
     input: UpdateStaffRequest,
     meta?: StaffRequestMeta,
-  ): Promise<StaffSummary>;
+  ): Promise<StaffDetail>;
   createStaffLogin(
     principal: AuthenticatedPrincipal,
     staffId: string,
@@ -131,10 +148,91 @@ function mapLoginStatus(
   };
 }
 
+function toManagerSummary(
+  row:
+    | {
+        id: string;
+        employeeCode: string;
+        firstName: string;
+        lastName: string;
+        jobTitle: string;
+        isActive: boolean;
+      }
+    | null
+    | undefined,
+): StaffManagerSummary | null {
+  if (!row || !row.id) {
+    return null;
+  }
+  return {
+    id: row.id,
+    employeeCode: row.employeeCode,
+    firstName: row.firstName,
+    lastName: row.lastName,
+    jobTitle: row.jobTitle,
+    isActive: row.isActive,
+  };
+}
+
+function maskNationalId(value: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.length <= 4) return '****';
+  return `****${trimmed.slice(-4)}`;
+}
+
+function formatUtcDate(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function hasAnyNonNullSensitiveField(input: CreateStaffRequest): boolean {
+  return SENSITIVE_FIELD_KEYS.some((key) => input[key] !== undefined && input[key] !== null);
+}
+
+function hasAnyProvidedSensitiveField(input: UpdateStaffRequest): boolean {
+  return SENSITIVE_FIELD_KEYS.some((key) => input[key] !== undefined);
+}
+
+function listChangedSensitiveFields(before: StaffRow, after: StaffRow): SensitiveFieldKey[] {
+  return SENSITIVE_FIELD_KEYS.filter((key) => before[key] !== after[key]);
+}
+
+function validateStaffDatesAndEmergencyContact(values: {
+  hireDate: string | null;
+  probationEndDate: string | null;
+  dateOfBirth: string | null;
+  emergencyContactName: string | null;
+  emergencyContactRelationship: string | null;
+  emergencyContactPhone: string | null;
+  todayUtc: string;
+}): void {
+  if (values.dateOfBirth && values.dateOfBirth > values.todayUtc) {
+    throw AppError.validation('Date of birth cannot be in the future');
+  }
+  if (
+    values.hireDate &&
+    values.probationEndDate &&
+    values.probationEndDate < values.hireDate
+  ) {
+    throw AppError.validation('Probation end date cannot be earlier than hire date');
+  }
+  const hasAnyEmergency =
+    Boolean(values.emergencyContactName) ||
+    Boolean(values.emergencyContactRelationship) ||
+    Boolean(values.emergencyContactPhone);
+  if (hasAnyEmergency && (!values.emergencyContactName || !values.emergencyContactPhone)) {
+    throw AppError.validation(
+      'Emergency contact name and phone number are both required when setting an emergency contact',
+    );
+  }
+}
+
 function toStaffSummary(
   row: StaffRow,
   branchMap: Map<string, BranchLookupInfo>,
   loginMap: Map<string, PlatformUserLoginStatus>,
+  manager: StaffManagerSummary | null,
 ): StaffSummary {
   const branch = branchMap.get(row.branchId);
   return {
@@ -145,12 +243,20 @@ function toStaffSummary(
     userId: row.userId,
     employeeCode: row.employeeCode,
     firstName: row.firstName,
+    middleName: row.middleName,
     lastName: row.lastName,
     email: row.email,
     phone: row.phone,
     jobTitle: row.jobTitle,
     department: row.department,
+    employmentType: (row.employmentType as EmploymentType | null) ?? null,
+    managerStaffId: row.managerStaffId,
+    manager,
     hireDate: row.hireDate,
+    probationEndDate: row.probationEndDate,
+    emergencyContactName: row.emergencyContactName,
+    emergencyContactRelationship: row.emergencyContactRelationship,
+    emergencyContactPhone: row.emergencyContactPhone,
     isActive: row.isActive,
     deactivatedAt: row.deactivatedAt ? row.deactivatedAt.toISOString() : null,
     loginStatus: mapLoginStatus(row.userId, loginMap),
@@ -159,20 +265,92 @@ function toStaffSummary(
   };
 }
 
+function toStaffDetail(
+  row: StaffRow,
+  branchMap: Map<string, BranchLookupInfo>,
+  loginMap: Map<string, PlatformUserLoginStatus>,
+  manager: StaffManagerSummary | null,
+  canReadSensitive: boolean,
+): StaffDetail {
+  return {
+    ...toStaffSummary(row, branchMap, loginMap, manager),
+    canReadSensitive,
+    dateOfBirth: canReadSensitive ? row.dateOfBirth : null,
+    gender: canReadSensitive ? ((row.gender as StaffGender | null) ?? null) : null,
+    residentialAddress: canReadSensitive ? row.residentialAddress : null,
+    personalEmail: canReadSensitive ? row.personalEmail : null,
+    nationalIdNumber: canReadSensitive ? row.nationalIdNumber : null,
+  };
+}
+
+/**
+ * Audit snapshots intentionally omit raw sensitive personal fields (`nationalIdNumber`,
+ * `dateOfBirth`, `gender`, `residentialAddress`, `personalEmail`) so `audit.logs.read`
+ * can never bypass `hr.staff.sensitive.read`. Presence/masked indicators preserve full
+ * auditability without exposing raw PII.
+ */
 function toStaffAuditSnapshot(row: StaffRow): Record<string, unknown> {
   return {
     branchId: row.branchId,
     employeeCode: row.employeeCode,
     firstName: row.firstName,
+    middleName: row.middleName,
     lastName: row.lastName,
     email: row.email,
     phone: row.phone,
     jobTitle: row.jobTitle,
     department: row.department,
+    employmentType: row.employmentType,
+    managerStaffId: row.managerStaffId,
     hireDate: row.hireDate,
+    probationEndDate: row.probationEndDate,
+    emergencyContactName: row.emergencyContactName,
+    emergencyContactRelationship: row.emergencyContactRelationship,
+    emergencyContactPhone: row.emergencyContactPhone,
+    hasDateOfBirth: row.dateOfBirth !== null,
+    hasGender: row.gender !== null,
+    hasResidentialAddress: row.residentialAddress !== null,
+    hasPersonalEmail: row.personalEmail !== null,
+    nationalIdMasked: maskNationalId(row.nationalIdNumber),
     isActive: row.isActive,
     hasLinkedUser: row.userId !== null,
   };
+}
+
+type StaffRowWithManager = {
+  staff: StaffRow;
+  manager: StaffManagerSummary | null;
+};
+
+async function assertNoManagerCycle(
+  executor: DbExecutor,
+  staffId: string,
+  nextManagerStaffId: string,
+): Promise<void> {
+  const result = await executor.execute<{ found: number }>(sql`
+    WITH RECURSIVE manager_chain AS (
+      SELECT id, manager_staff_id, 1 AS depth
+      FROM staff
+      WHERE id = ${nextManagerStaffId}::uuid
+      UNION ALL
+      SELECT s.id, s.manager_staff_id, c.depth + 1
+      FROM staff s
+      INNER JOIN manager_chain c ON s.id = c.manager_staff_id
+      WHERE c.manager_staff_id IS NOT NULL
+        AND c.depth < 64
+        AND c.id <> ${staffId}::uuid
+    )
+    SELECT 1 AS found
+    FROM manager_chain
+    WHERE id = ${staffId}::uuid
+       OR manager_staff_id = ${staffId}::uuid
+       OR depth >= 64
+    LIMIT 1
+  `);
+
+  if (result.rows.length > 0) {
+    throw AppError.validation('Reporting manager cannot create a circular reporting chain');
+  }
 }
 
 export type CreateStaffServiceDeps = {
@@ -188,11 +366,11 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
   const { db, auditService, branchService, platformUserService, rateLimiter } = deps;
   const now = deps.now ?? (() => new Date());
 
-  async function hydrateStaffRows(rows: StaffRow[]): Promise<StaffSummary[]> {
+  async function hydrateStaffListRows(rows: StaffRowWithManager[]): Promise<StaffSummary[]> {
     if (rows.length === 0) return [];
-    const branchIds = rows.map((row) => row.branchId);
+    const branchIds = rows.map((entry) => entry.staff.branchId);
     const userIds = rows
-      .map((row) => row.userId)
+      .map((entry) => entry.staff.userId)
       .filter((userId): userId is string => userId !== null);
 
     const [branchMap, loginMap] = await Promise.all([
@@ -200,7 +378,62 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
       platformUserService.getLoginStatusesByUserIds(userIds),
     ]);
 
-    return rows.map((row) => toStaffSummary(row, branchMap, loginMap));
+    return rows.map((entry) =>
+      toStaffSummary(entry.staff, branchMap, loginMap, entry.manager),
+    );
+  }
+
+  async function hydrateSingleStaffDetail(
+    principal: AuthenticatedPrincipal,
+    row: StaffRow,
+    knownManager?: StaffManagerSummary | null,
+  ): Promise<StaffDetail> {
+    let manager: StaffManagerSummary | null = knownManager ?? null;
+    if (knownManager === undefined && row.managerStaffId !== null) {
+      const [managerRow] = await db
+        .select({
+          id: staff.id,
+          employeeCode: staff.employeeCode,
+          firstName: staff.firstName,
+          lastName: staff.lastName,
+          jobTitle: staff.jobTitle,
+          isActive: staff.isActive,
+        })
+        .from(staff)
+        .where(eq(staff.id, row.managerStaffId))
+        .limit(1);
+      manager = toManagerSummary(managerRow);
+    }
+
+    const [branchMap, loginMap] = await Promise.all([
+      branchService.getBranchesByIds([row.branchId]),
+      platformUserService.getLoginStatusesByUserIds(row.userId ? [row.userId] : []),
+    ]);
+
+    const canReadSensitive = hasPermission(
+      principal,
+      HR_PERMISSIONS.STAFF_SENSITIVE_READ,
+      row.branchId,
+    );
+    return toStaffDetail(row, branchMap, loginMap, manager, canReadSensitive);
+  }
+
+  function assertManagerSelectableByCaller(
+    principal: AuthenticatedPrincipal,
+    managerRow: StaffRow | undefined,
+  ): StaffRow {
+    if (!managerRow) {
+      throw AppError.validation('Selected reporting manager was not found');
+    }
+    if (!hasPermission(principal, HR_PERMISSIONS.STAFF_READ, managerRow.branchId)) {
+      throw AppError.forbidden(
+        'You do not have permission to assign a reporting manager from that branch',
+      );
+    }
+    if (!managerRow.isActive) {
+      throw AppError.conflict('Cannot assign a deactivated staff member as reporting manager');
+    }
+    return managerRow;
   }
 
   return {
@@ -227,11 +460,15 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
 
       if (query.search !== undefined) {
         const pattern = `%${escapeLikePattern(query.search)}%`;
+        // Intentionally never searches sensitive personal fields (nationalIdNumber,
+        // personalEmail, residentialAddress, dateOfBirth) to prevent probing via ?search=.
         const searchCondition = or(
           ilike(staff.employeeCode, pattern),
           ilike(staff.firstName, pattern),
+          ilike(staff.middleName, pattern),
           ilike(staff.lastName, pattern),
           sql`(${staff.firstName} || ' ' || ${staff.lastName}) ILIKE ${pattern}`,
+          sql`(${staff.firstName} || ' ' || COALESCE(${staff.middleName}, '') || ' ' || ${staff.lastName}) ILIKE ${pattern}`,
           ilike(staff.email, pattern),
           ilike(staff.phone, pattern),
           ilike(staff.jobTitle, pattern),
@@ -255,14 +492,30 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         total === 0
           ? []
           : await db
-              .select()
+              .select({
+                staff,
+                manager: {
+                  id: managerStaff.id,
+                  employeeCode: managerStaff.employeeCode,
+                  firstName: managerStaff.firstName,
+                  lastName: managerStaff.lastName,
+                  jobTitle: managerStaff.jobTitle,
+                  isActive: managerStaff.isActive,
+                },
+              })
               .from(staff)
+              .leftJoin(managerStaff, eq(staff.managerStaffId, managerStaff.id))
               .where(whereClause)
               .orderBy(asc(staff.lastName), asc(staff.firstName), asc(staff.id))
               .limit(query.pageSize)
               .offset(getPaginationOffset(query.page, query.pageSize));
 
-      const items = await hydrateStaffRows(rows);
+      const items = await hydrateStaffListRows(
+        rows.map((entry) => ({
+          staff: entry.staff,
+          manager: toManagerSummary(entry.manager),
+        })),
+      );
 
       return {
         items,
@@ -275,21 +528,32 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         throw AppError.forbidden();
       }
 
-      const [row] = await db.select().from(staff).where(eq(staff.id, staffId)).limit(1);
+      const [row] = await db
+        .select({
+          staff,
+          manager: {
+            id: managerStaff.id,
+            employeeCode: managerStaff.employeeCode,
+            firstName: managerStaff.firstName,
+            lastName: managerStaff.lastName,
+            jobTitle: managerStaff.jobTitle,
+            isActive: managerStaff.isActive,
+          },
+        })
+        .from(staff)
+        .leftJoin(managerStaff, eq(staff.managerStaffId, managerStaff.id))
+        .where(eq(staff.id, staffId))
+        .limit(1);
       if (!row) {
         throw AppError.notFound('Staff member not found');
       }
 
       // Derive branch authorization strictly from the database record's home branch.
-      if (!hasPermission(principal, HR_PERMISSIONS.STAFF_READ, row.branchId)) {
+      if (!hasPermission(principal, HR_PERMISSIONS.STAFF_READ, row.staff.branchId)) {
         throw AppError.forbidden();
       }
 
-      const [summary] = await hydrateStaffRows([row]);
-      if (!summary) {
-        throw new Error('Failed to hydrate staff summary');
-      }
-      return summary;
+      return hydrateSingleStaffDetail(principal, row.staff, toManagerSummary(row.manager));
     },
 
     async createStaff(principal, input, meta) {
@@ -302,16 +566,51 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         throw AppError.forbidden('Creating a staff login requires auth.users.write permission');
       }
 
+      if (
+        hasAnyNonNullSensitiveField(input) &&
+        !hasPermission(principal, HR_PERMISSIONS.STAFF_SENSITIVE_READ, input.branchId)
+      ) {
+        throw AppError.forbidden(
+          'Setting sensitive staff details requires hr.staff.sensitive.read permission',
+        );
+      }
+
       const normalizedEmployeeCode = input.employeeCode.trim().toUpperCase();
       const normalizedEmail = input.email ? input.email.trim().toLowerCase() : null;
+      const normalizedPersonalEmail = input.personalEmail
+        ? input.personalEmail.trim().toLowerCase()
+        : null;
       if (wantsLogin && !normalizedEmail) {
         throw AppError.validation('Work email is required when creating a login');
       }
 
       const currentTime = now();
+      validateStaffDatesAndEmergencyContact({
+        hireDate: input.hireDate ?? null,
+        probationEndDate: input.probationEndDate ?? null,
+        dateOfBirth: input.dateOfBirth ?? null,
+        emergencyContactName: input.emergencyContactName ?? null,
+        emergencyContactRelationship: input.emergencyContactRelationship ?? null,
+        emergencyContactPhone: input.emergencyContactPhone ?? null,
+        todayUtc: formatUtcDate(currentTime),
+      });
 
       try {
-        const { created, branch, invited } = await db.transaction(async (tx) => {
+        const { created, branch, invited, managerSummary } = await db.transaction(async (tx) => {
+          // Global lock order: roles -> staff -> branches -> users.
+          // Lock the chosen reporting manager (FOR SHARE) before locking the branch so
+          // concurrent manager deactivation cannot race with staff creation.
+          let selectedManager: StaffManagerSummary | null = null;
+          if (input.managerStaffId) {
+            const [managerRow] = await tx
+              .select()
+              .from(staff)
+              .where(eq(staff.id, input.managerStaffId))
+              .for('share');
+            const verifiedManager = assertManagerSelectableByCaller(principal, managerRow);
+            selectedManager = toManagerSummary(verifiedManager);
+          }
+
           // Acquire FOR SHARE on the home branch inside the same transaction so
           // concurrent branch deactivation (FOR UPDATE) cannot race with staff creation.
           const activeBranch = await branchService.assertBranchActive(input.branchId, tx, {
@@ -325,12 +624,24 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
               userId: null,
               employeeCode: normalizedEmployeeCode,
               firstName: input.firstName.trim(),
+              middleName: input.middleName ?? null,
               lastName: input.lastName.trim(),
               email: normalizedEmail,
               phone: input.phone ?? null,
               jobTitle: input.jobTitle.trim(),
               department: input.department ?? null,
+              employmentType: input.employmentType ?? null,
+              managerStaffId: input.managerStaffId ?? null,
               hireDate: input.hireDate ?? null,
+              probationEndDate: input.probationEndDate ?? null,
+              emergencyContactName: input.emergencyContactName ?? null,
+              emergencyContactRelationship: input.emergencyContactRelationship ?? null,
+              emergencyContactPhone: input.emergencyContactPhone ?? null,
+              dateOfBirth: input.dateOfBirth ?? null,
+              gender: input.gender ?? null,
+              residentialAddress: input.residentialAddress ?? null,
+              personalEmail: normalizedPersonalEmail,
+              nationalIdNumber: input.nationalIdNumber ?? null,
               isActive: true,
               deactivatedAt: null,
               createdAt: currentTime,
@@ -392,7 +703,12 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
             tx,
           );
 
-          return { created: finalStaff, branch: activeBranch, invited: invitedResult };
+          return {
+            created: finalStaff,
+            branch: activeBranch,
+            invited: invitedResult,
+            managerSummary: selectedManager,
+          };
         });
 
         let inviteEmailSent: boolean | undefined;
@@ -428,8 +744,19 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         const loginMap = new Map<string, PlatformUserLoginStatus>(
           invited ? [[invited.user.userId, invited.user]] : [],
         );
-        const summary = toStaffSummary(created, branchMap, loginMap);
-        return invited ? { ...summary, inviteEmailSent, warning } : summary;
+        const canReadSensitive = hasPermission(
+          principal,
+          HR_PERMISSIONS.STAFF_SENSITIVE_READ,
+          created.branchId,
+        );
+        const detail = toStaffDetail(
+          created,
+          branchMap,
+          loginMap,
+          managerSummary,
+          canReadSensitive,
+        );
+        return invited ? { ...detail, inviteEmailSent, warning } : detail;
       } catch (error) {
         const constraint = extractPgUniqueConstraint(error);
         if (constraint !== null) {
@@ -449,6 +776,10 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         throw AppError.forbidden();
       }
 
+      if (input.managerStaffId === staffId) {
+        throw AppError.validation('A staff member cannot be their own reporting manager');
+      }
+
       const nextEmployeeCode =
         input.employeeCode !== undefined ? input.employeeCode.trim().toUpperCase() : undefined;
       const nextEmail =
@@ -457,16 +788,58 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
             ? input.email.trim().toLowerCase()
             : null
           : undefined;
+      const nextPersonalEmail =
+        input.personalEmail !== undefined
+          ? input.personalEmail
+            ? input.personalEmail.trim().toLowerCase()
+            : null
+          : undefined;
+      const wantsSensitiveWrite = hasAnyProvidedSensitiveField(input);
       const currentTime = now();
+      const todayUtc = formatUtcDate(currentTime);
 
       try {
-        const updated = await db.transaction(async (tx) => {
-          // Lock the staff row so edits, branch transfers, and deactivation serialize cleanly.
-          const [existing] = await tx
-            .select()
-            .from(staff)
-            .where(eq(staff.id, staffId))
-            .for('update');
+        const { updated, managerSummary } = await db.transaction(async (tx) => {
+          // Lock involved staff rows in deterministic ascending UUID order to eliminate
+          // deadlocks when two concurrent updates reference each other as managers, while
+          // preserving global lock order: roles -> staff -> branches -> users.
+          const requestedManagerId =
+            typeof input.managerStaffId === 'string' ? input.managerStaffId : null;
+
+          let existing: StaffRow | undefined;
+          let lockedManagerRow: StaffRow | undefined;
+
+          if (requestedManagerId !== null && requestedManagerId !== staffId) {
+            if (staffId < requestedManagerId) {
+              [existing] = await tx
+                .select()
+                .from(staff)
+                .where(eq(staff.id, staffId))
+                .for('update');
+              [lockedManagerRow] = await tx
+                .select()
+                .from(staff)
+                .where(eq(staff.id, requestedManagerId))
+                .for('share');
+            } else {
+              [lockedManagerRow] = await tx
+                .select()
+                .from(staff)
+                .where(eq(staff.id, requestedManagerId))
+                .for('share');
+              [existing] = await tx
+                .select()
+                .from(staff)
+                .where(eq(staff.id, staffId))
+                .for('update');
+            }
+          } else {
+            [existing] = await tx
+              .select()
+              .from(staff)
+              .where(eq(staff.id, staffId))
+              .for('update');
+          }
 
           if (!existing) {
             throw AppError.notFound('Staff member not found');
@@ -490,7 +863,68 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
                 'Staff write permission is required in both the current and destination branches to transfer staff',
               );
             }
+          }
 
+          if (wantsSensitiveWrite) {
+            const canEditSensitive =
+              hasPermission(principal, HR_PERMISSIONS.STAFF_SENSITIVE_READ, existing.branchId) &&
+              (!isBranchTransfer ||
+                hasPermission(principal, HR_PERMISSIONS.STAFF_SENSITIVE_READ, nextBranchId));
+            if (!canEditSensitive) {
+              throw AppError.forbidden(
+                'Modifying sensitive staff details requires hr.staff.sensitive.read permission',
+              );
+            }
+          }
+
+          const mergedHireDate = input.hireDate !== undefined ? input.hireDate : existing.hireDate;
+          const mergedProbationEndDate =
+            input.probationEndDate !== undefined
+              ? input.probationEndDate
+              : existing.probationEndDate;
+          const mergedDateOfBirth =
+            input.dateOfBirth !== undefined ? input.dateOfBirth : existing.dateOfBirth;
+          const mergedEmergencyName =
+            input.emergencyContactName !== undefined
+              ? input.emergencyContactName
+              : existing.emergencyContactName;
+          const mergedEmergencyRelationship =
+            input.emergencyContactRelationship !== undefined
+              ? input.emergencyContactRelationship
+              : existing.emergencyContactRelationship;
+          const mergedEmergencyPhone =
+            input.emergencyContactPhone !== undefined
+              ? input.emergencyContactPhone
+              : existing.emergencyContactPhone;
+
+          validateStaffDatesAndEmergencyContact({
+            hireDate: mergedHireDate,
+            probationEndDate: mergedProbationEndDate,
+            dateOfBirth: mergedDateOfBirth,
+            emergencyContactName: mergedEmergencyName,
+            emergencyContactRelationship: mergedEmergencyRelationship,
+            emergencyContactPhone: mergedEmergencyPhone,
+            todayUtc,
+          });
+
+          let nextManagerStaffId = existing.managerStaffId;
+          let selectedManagerSummary: StaffManagerSummary | null | undefined = undefined;
+
+          if (input.managerStaffId !== undefined) {
+            if (input.managerStaffId === null) {
+              nextManagerStaffId = null;
+              selectedManagerSummary = null;
+            } else {
+              const verifiedManager = assertManagerSelectableByCaller(principal, lockedManagerRow);
+              if (input.managerStaffId !== existing.managerStaffId) {
+                await assertNoManagerCycle(tx, staffId, input.managerStaffId);
+              }
+              nextManagerStaffId = verifiedManager.id;
+              selectedManagerSummary = toManagerSummary(verifiedManager);
+            }
+          }
+
+          if (isBranchTransfer) {
             // Acquire FOR SHARE on the destination branch inside the same transaction
             // so concurrent branch deactivation (FOR UPDATE) cannot race with a transfer.
             await branchService.assertBranchActive(nextBranchId, tx, { forShare: true });
@@ -532,13 +966,36 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
               employeeCode: nextEmployeeCode ?? existing.employeeCode,
               firstName:
                 input.firstName !== undefined ? input.firstName.trim() : existing.firstName,
+              middleName:
+                input.middleName !== undefined ? input.middleName : existing.middleName,
               lastName: input.lastName !== undefined ? input.lastName.trim() : existing.lastName,
               email: nextEmail !== undefined ? nextEmail : existing.email,
               phone: input.phone !== undefined ? input.phone : existing.phone,
               jobTitle: input.jobTitle !== undefined ? input.jobTitle.trim() : existing.jobTitle,
               department:
                 input.department !== undefined ? input.department : existing.department,
-              hireDate: input.hireDate !== undefined ? input.hireDate : existing.hireDate,
+              employmentType:
+                input.employmentType !== undefined
+                  ? input.employmentType
+                  : existing.employmentType,
+              managerStaffId: nextManagerStaffId,
+              hireDate: mergedHireDate,
+              probationEndDate: mergedProbationEndDate,
+              emergencyContactName: mergedEmergencyName,
+              emergencyContactRelationship: mergedEmergencyRelationship,
+              emergencyContactPhone: mergedEmergencyPhone,
+              dateOfBirth: mergedDateOfBirth,
+              gender: input.gender !== undefined ? input.gender : existing.gender,
+              residentialAddress:
+                input.residentialAddress !== undefined
+                  ? input.residentialAddress
+                  : existing.residentialAddress,
+              personalEmail:
+                nextPersonalEmail !== undefined ? nextPersonalEmail : existing.personalEmail,
+              nationalIdNumber:
+                input.nationalIdNumber !== undefined
+                  ? input.nationalIdNumber
+                  : existing.nationalIdNumber,
               updatedAt: currentTime,
             })
             .where(eq(staff.id, staffId))
@@ -547,6 +1004,8 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
           if (!saved) {
             throw new Error('Failed to update staff record');
           }
+
+          const sensitiveFieldsChanged = listChangedSensitiveFields(existing, saved);
 
           await auditService.record(
             {
@@ -561,6 +1020,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
                 after: toStaffAuditSnapshot(saved),
                 transferred: isBranchTransfer,
                 invitedUserEmailSynced,
+                ...(sensitiveFieldsChanged.length > 0 ? { sensitiveFieldsChanged } : {}),
                 ...(isBranchTransfer
                   ? { fromBranchId: existing.branchId, toBranchId: saved.branchId }
                   : {}),
@@ -572,14 +1032,10 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
             tx,
           );
 
-          return saved;
+          return { updated: saved, managerSummary: selectedManagerSummary };
         });
 
-        const [summary] = await hydrateStaffRows([updated]);
-        if (!summary) {
-          throw new Error('Failed to hydrate updated staff summary');
-        }
-        return summary;
+        return hydrateSingleStaffDetail(principal, updated, managerSummary);
       } catch (error) {
         const constraint = extractPgUniqueConstraint(error);
         if (constraint !== null) {
@@ -701,10 +1157,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
           meta,
         });
 
-        const [summary] = await hydrateStaffRows([updated]);
-        if (!summary) {
-          throw new Error('Failed to hydrate staff summary');
-        }
+        const summary = await hydrateSingleStaffDetail(principal, updated);
         return {
           staff: summary,
           inviteExpiresAt: invited.inviteExpiresAt.toISOString(),
@@ -824,10 +1277,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         meta,
       });
 
-      const [summary] = await hydrateStaffRows([updated]);
-      if (!summary) {
-        throw new Error('Failed to hydrate staff summary');
-      }
+      const summary = await hydrateSingleStaffDetail(principal, updated);
       return {
         staff: summary,
         inviteExpiresAt: resent.inviteExpiresAt.toISOString(),
@@ -938,10 +1388,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         return { saved, ...userResult };
       });
 
-      const [summary] = await hydrateStaffRows([result.saved]);
-      if (!summary) {
-        throw new Error('Failed to hydrate deactivated staff summary');
-      }
+      const summary = await hydrateSingleStaffDetail(principal, result.saved);
 
       return {
         staff: summary,
@@ -1043,10 +1490,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         return { saved, reactivatedLogin, removedRoleCount };
       });
 
-      const [summary] = await hydrateStaffRows([result.saved]);
-      if (!summary) {
-        throw new Error('Failed to hydrate reactivated staff summary');
-      }
+      const summary = await hydrateSingleStaffDetail(principal, result.saved);
 
       return {
         staff: summary,
@@ -1171,10 +1615,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
           meta,
         });
 
-        const [summary] = await hydrateStaffRows([updated]);
-        if (!summary) {
-          throw new Error('Failed to hydrate staff summary after login reset');
-        }
+        const summary = await hydrateSingleStaffDetail(principal, updated);
 
         return {
           staff: summary,

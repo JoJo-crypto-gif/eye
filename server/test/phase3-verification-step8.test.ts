@@ -31,6 +31,7 @@ import {
 } from '../src/platform/db/index.js';
 import * as platformSchema from '../src/platform/db/schema/index.js';
 import { createDevCaptureEmailService } from '../src/platform/email/index.js';
+import { seedStartingRolesFromMigrations } from './helpers/seed-roles.js';
 
 const TEST_APP_DATABASE_URL = assertTestDatabaseUrl(
   process.env.TEST_DATABASE_URL ??
@@ -48,7 +49,6 @@ const TEST_CSRF_SECRET = 'phase3-step8-verification-csrf-secret-value-at-least-3
 const STRONG_PASSWORD = 'Clinic-Strong-Password-2026!';
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_SRC_DIR = path.resolve(TEST_DIR, '../src');
-const MIGRATION_0006_PATH = path.resolve(TEST_DIR, '../drizzle/0006_seed_starting_roles.sql');
 
 function makeConfig() {
   return parseConfig({
@@ -69,14 +69,7 @@ function extractCookiePair(setCookieHeader: string | string[] | undefined): stri
 }
 
 async function seedStartingRoles(ownerDb: Database<PlatformSchema>): Promise<void> {
-  const rawSql = await fs.readFile(MIGRATION_0006_PATH, 'utf8');
-  const statements = rawSql
-    .split('--> statement-breakpoint')
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-  for (const stmt of statements) {
-    await ownerDb.pool.query(stmt);
-  }
+  await seedStartingRolesFromMigrations(ownerDb);
 }
 
 async function waitForPostgresLockWaiter(

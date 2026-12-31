@@ -1,6 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   ALL_PERMISSIONS,
   PERMISSION_CATALOG,
@@ -28,6 +25,7 @@ import {
 } from '../src/platform/db/index.js';
 import * as platformSchema from '../src/platform/db/schema/index.js';
 import { createDevCaptureEmailService } from '../src/platform/email/index.js';
+import { seedStartingRolesFromMigrations } from './helpers/seed-roles.js';
 
 const TEST_APP_DATABASE_URL = assertTestDatabaseUrl(
   process.env.TEST_DATABASE_URL ??
@@ -42,10 +40,6 @@ const TEST_MIGRATION_DATABASE_URL = assertTestDatabaseUrl(
 
 const TEST_ORIGIN = 'http://localhost:5173';
 const STRONG_PASSWORD = 'Clinic-Strong-Password-2026!';
-const MIGRATION_0006_PATH = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../drizzle/0006_seed_starting_roles.sql',
-);
 
 function makeConfig() {
   return parseConfig({
@@ -66,14 +60,7 @@ function extractCookiePair(setCookieHeader: string | string[] | undefined): stri
 }
 
 async function applySeedMigration0006(ownerDb: Database<PlatformSchema>): Promise<void> {
-  const rawSql = await fs.readFile(MIGRATION_0006_PATH, 'utf8');
-  const statements = rawSql
-    .split('--> statement-breakpoint')
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-  for (const stmt of statements) {
-    await ownerDb.pool.query(stmt);
-  }
+  await seedStartingRolesFromMigrations(ownerDb);
 }
 
 describe('Phase 3 Step 1: seeded starting roles migration and permissions catalogue API', () => {

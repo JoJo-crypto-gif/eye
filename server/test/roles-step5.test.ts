@@ -39,6 +39,7 @@ import {
 } from '../src/platform/db/index.js';
 import * as platformSchema from '../src/platform/db/schema/index.js';
 import { createDevCaptureEmailService } from '../src/platform/email/index.js';
+import { seedStartingRolesFromMigrations } from './helpers/seed-roles.js';
 import { VirtualAuthenticator } from './helpers/virtual-authenticator.js';
 
 const TEST_APP_DATABASE_URL = assertTestDatabaseUrl(
@@ -84,14 +85,7 @@ function extractCookiePair(setCookieHeader: string | string[] | undefined): stri
 }
 
 async function seedStartingRoles(ownerDb: Database<PlatformSchema>): Promise<void> {
-  const rawSql = await fs.readFile(MIGRATION_0006_PATH, 'utf8');
-  const statements = rawSql
-    .split('--> statement-breakpoint')
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-  for (const stmt of statements) {
-    await ownerDb.pool.query(stmt);
-  }
+  await seedStartingRolesFromMigrations(ownerDb);
 }
 
 type SignedInActor = {

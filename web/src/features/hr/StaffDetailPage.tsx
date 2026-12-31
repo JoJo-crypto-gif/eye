@@ -1,8 +1,11 @@
 import {
+  EMPLOYMENT_TYPE_LABELS,
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
+  STAFF_GENDER_LABELS,
   type AuthMeResponse,
   type ResetStaffLoginResponse,
+  type StaffDetail,
   type StaffSummary,
 } from '@eye-clinic/shared';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -35,7 +38,7 @@ export type StaffDetailPageProps = {
   staffId: string;
   onNavigate: (path: string) => void;
   /** Optional initial staff record (used by render tests). */
-  initialStaff?: StaffSummary;
+  initialStaff?: StaffDetail;
   /** Optional initial writable branches (used by render tests). */
   initialBranches?: readonly StaffBranchOption[];
   /** Optional initial banner notice (used by render tests). */
@@ -114,7 +117,7 @@ export function StaffDetailPage({
 
   const toast = useToast();
   const inviteEmailInputId = useId();
-  const [record, setRecord] = useState<StaffSummary | null>(initialStaff ?? null);
+  const [record, setRecord] = useState<StaffDetail | null>(initialStaff ?? null);
   const [branches, setBranches] = useState<StaffBranchOption[]>(() =>
     initialBranches ? [...initialBranches] : [],
   );
@@ -404,7 +407,7 @@ export function StaffDetailPage({
       ) : record ? (
         <>
           <PageHeader
-            title={`${record.firstName} ${record.lastName}`}
+            title={[record.firstName, record.middleName, record.lastName].filter(Boolean).join(' ')}
             description={`${record.jobTitle} · ${record.branchName} (${record.employeeCode})`}
             actions={
               <>
@@ -451,7 +454,7 @@ export function StaffDetailPage({
           <div className="security-grid">
             <section className="security-card" aria-labelledby="staff-profile-heading">
               <div className="security-card-header">
-                <h2 id="staff-profile-heading">Employment &amp; contact</h2>
+                <h2 id="staff-profile-heading">Employment</h2>
                 <span className="status-badge" data-state={record.isActive ? 'ok' : 'neutral'}>
                   {record.isActive ? 'Active' : 'Inactive'}
                 </span>
@@ -479,19 +482,50 @@ export function StaffDetailPage({
                   <dd>{record.department ?? <span className="muted-dash">—</span>}</dd>
                 </div>
                 <div className="detail-dl-row">
-                  <dt>Work email</dt>
-                  <dd>{record.email ?? <span className="muted-dash">—</span>}</dd>
+                  <dt>Employment type</dt>
+                  <dd>
+                    {record.employmentType ? (
+                      EMPLOYMENT_TYPE_LABELS[record.employmentType]
+                    ) : (
+                      <span className="muted-dash">—</span>
+                    )}
+                  </dd>
                 </div>
                 <div className="detail-dl-row">
-                  <dt>Phone</dt>
-                  <dd className="tabular-nums">
-                    {record.phone ?? <span className="muted-dash">—</span>}
+                  <dt>Reporting manager</dt>
+                  <dd>
+                    {record.manager ? (
+                      <>
+                        <a
+                          href={`/staff/${record.manager.id}`}
+                          className="staff-manager-link t-focus-ring"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            onNavigate(`/staff/${record.manager!.id}`);
+                          }}
+                        >
+                          {record.manager.firstName} {record.manager.lastName}
+                        </a>{' '}
+                        <span className="field-hint">
+                          ({record.manager.jobTitle}
+                          {record.manager.isActive ? '' : ' · Inactive'})
+                        </span>
+                      </>
+                    ) : (
+                      <span className="muted-dash">—</span>
+                    )}
                   </dd>
                 </div>
                 <div className="detail-dl-row">
                   <dt>Hire date</dt>
                   <dd className="tabular-nums">
                     {record.hireDate ?? <span className="muted-dash">—</span>}
+                  </dd>
+                </div>
+                <div className="detail-dl-row">
+                  <dt>Probation end date</dt>
+                  <dd className="tabular-nums">
+                    {record.probationEndDate ?? <span className="muted-dash">—</span>}
                   </dd>
                 </div>
                 <div className="detail-dl-row">
@@ -509,6 +543,108 @@ export function StaffDetailPage({
                   </div>
                 ) : null}
               </dl>
+            </section>
+
+            <section className="security-card" aria-labelledby="staff-contact-heading">
+              <div className="security-card-header">
+                <h2 id="staff-contact-heading">Contact &amp; emergency contact</h2>
+              </div>
+
+              <dl className="detail-dl">
+                <div className="detail-dl-row">
+                  <dt>Work email</dt>
+                  <dd>{record.email ?? <span className="muted-dash">—</span>}</dd>
+                </div>
+                <div className="detail-dl-row">
+                  <dt>Work phone</dt>
+                  <dd className="tabular-nums">
+                    {record.phone ?? <span className="muted-dash">—</span>}
+                  </dd>
+                </div>
+                <div className="detail-dl-row">
+                  <dt>Emergency contact</dt>
+                  <dd>
+                    {record.emergencyContactName ? (
+                      <>
+                        {record.emergencyContactName}
+                        {record.emergencyContactRelationship ? (
+                          <span className="field-hint">
+                            {' '}
+                            ({record.emergencyContactRelationship})
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="muted-dash">—</span>
+                    )}
+                  </dd>
+                </div>
+                <div className="detail-dl-row">
+                  <dt>Emergency phone</dt>
+                  <dd className="tabular-nums">
+                    {record.emergencyContactPhone ?? <span className="muted-dash">—</span>}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+
+            <section className="security-card" aria-labelledby="staff-sensitive-heading">
+              <div className="security-card-header">
+                <h2 id="staff-sensitive-heading">Sensitive personal details</h2>
+                <span
+                  className="status-badge"
+                  data-state={record.canReadSensitive ? 'info' : 'neutral'}
+                >
+                  {record.canReadSensitive ? 'Permitted' : 'Restricted'}
+                </span>
+              </div>
+
+              {record.canReadSensitive ? (
+                <dl className="detail-dl">
+                  <div className="detail-dl-row">
+                    <dt>Date of birth</dt>
+                    <dd className="tabular-nums">
+                      {record.dateOfBirth ?? <span className="muted-dash">—</span>}
+                    </dd>
+                  </div>
+                  <div className="detail-dl-row">
+                    <dt>Gender</dt>
+                    <dd>
+                      {record.gender ? (
+                        STAFF_GENDER_LABELS[record.gender]
+                      ) : (
+                        <span className="muted-dash">—</span>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="detail-dl-row">
+                    <dt>Personal email</dt>
+                    <dd>{record.personalEmail ?? <span className="muted-dash">—</span>}</dd>
+                  </div>
+                  <div className="detail-dl-row">
+                    <dt>National ID</dt>
+                    <dd className="tabular-nums">
+                      {record.nationalIdNumber ? (
+                        <span className="code-pill tabular-nums">{record.nationalIdNumber}</span>
+                      ) : (
+                        <span className="muted-dash">—</span>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="detail-dl-row">
+                    <dt>Residential address</dt>
+                    <dd className="detail-dl-pre">
+                      {record.residentialAddress ?? <span className="muted-dash">—</span>}
+                    </dd>
+                  </div>
+                </dl>
+              ) : (
+                <p className="field-hint">
+                  Sensitive personal details (date of birth, gender, personal email, national ID,
+                  and residential address) require the <code>hr.staff.sensitive.read</code>{' '}
+                  permission for this branch.
+                </p>
+              )}
             </section>
 
             <section className="security-card" aria-labelledby="staff-login-heading">

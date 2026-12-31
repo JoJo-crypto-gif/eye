@@ -38,6 +38,7 @@ export const HR_PERMISSIONS = {
   STAFF_READ: 'hr.staff.read',
   STAFF_WRITE: 'hr.staff.write',
   STAFF_DEACTIVATE: 'hr.staff.deactivate',
+  STAFF_SENSITIVE_READ: 'hr.staff.sensitive.read',
 } as const;
 
 /**
@@ -50,6 +51,7 @@ export const ALL_PERMISSIONS = [
   HR_PERMISSIONS.STAFF_READ,
   HR_PERMISSIONS.STAFF_WRITE,
   HR_PERMISSIONS.STAFF_DEACTIVATE,
+  HR_PERMISSIONS.STAFF_SENSITIVE_READ,
   PLATFORM_PERMISSIONS.AUTH_USERS_READ,
   PLATFORM_PERMISSIONS.AUTH_USERS_WRITE,
   PLATFORM_PERMISSIONS.AUTH_ROLES_READ,
@@ -99,6 +101,13 @@ export const PERMISSION_CATALOG: readonly PermissionCatalogItem[] = [
     module: 'hr',
     label: 'Deactivate staff',
     description: 'Soft-deactivate staff at their home branch and revoke access.',
+  },
+  {
+    key: HR_PERMISSIONS.STAFF_SENSITIVE_READ,
+    module: 'hr',
+    label: 'Access sensitive staff details',
+    description:
+      'View sensitive personal staff details (national ID, date of birth, gender, residential address, personal email); combine with staff write to edit them.',
   },
   {
     key: PLATFORM_PERMISSIONS.AUTH_USERS_READ,
@@ -158,6 +167,7 @@ export const STARTING_ROLE_DEFINITIONS = [
       HR_PERMISSIONS.STAFF_READ,
       HR_PERMISSIONS.STAFF_WRITE,
       HR_PERMISSIONS.STAFF_DEACTIVATE,
+      HR_PERMISSIONS.STAFF_SENSITIVE_READ,
       PLATFORM_PERMISSIONS.AUTH_USERS_READ,
       PLATFORM_PERMISSIONS.AUTH_USERS_WRITE,
       PLATFORM_PERMISSIONS.AUTH_ROLES_READ,

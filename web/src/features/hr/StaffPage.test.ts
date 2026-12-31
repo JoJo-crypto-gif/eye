@@ -3,6 +3,7 @@ import {
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
   type AuthMeResponse,
+  type StaffDetail,
   type StaffListResponse,
   type StaffSummary,
 } from '@eye-clinic/shared';
@@ -37,17 +38,45 @@ const activeStaffRecord: StaffSummary = {
   userId: null,
   employeeCode: 'EMP-001',
   firstName: 'Ada',
+  middleName: 'Augusta',
   lastName: 'Lovelace',
   email: 'ada@clinic.example',
   phone: '+1 (555) 010-2001',
   jobTitle: 'Senior Optometrist',
   department: 'Clinical Optometry',
+  employmentType: 'full_time',
+  managerStaffId: null,
+  manager: null,
   hireDate: '2026-01-15',
+  probationEndDate: '2026-04-15',
+  emergencyContactName: 'Charles Babbage',
+  emergencyContactRelationship: 'Colleague',
+  emergencyContactPhone: '+1 (555) 010-9999',
   isActive: true,
   deactivatedAt: null,
   loginStatus: { state: 'none', userId: null, loginEmail: null },
   createdAt: '2026-12-29T10:00:00.000Z',
   updatedAt: '2026-12-29T10:00:00.000Z',
+};
+
+const activeStaffDetailPermitted: StaffDetail = {
+  ...activeStaffRecord,
+  canReadSensitive: true,
+  dateOfBirth: '1990-05-12',
+  gender: 'female',
+  residentialAddress: '12 Vision Avenue, Accra',
+  personalEmail: 'ada.personal@example.org',
+  nationalIdNumber: 'GHA-123456789-0',
+};
+
+const activeStaffDetailRestricted: StaffDetail = {
+  ...activeStaffRecord,
+  canReadSensitive: false,
+  dateOfBirth: null,
+  gender: null,
+  residentialAddress: null,
+  personalEmail: null,
+  nationalIdNumber: null,
 };
 
 const inactiveStaffRecord: StaffSummary = {
@@ -58,12 +87,20 @@ const inactiveStaffRecord: StaffSummary = {
   userId: '01950000-0000-7000-8000-000000000302',
   employeeCode: 'EMP-002',
   firstName: 'Grace',
+  middleName: null,
   lastName: 'Hopper',
   email: 'grace@clinic.example',
   phone: null,
   jobTitle: 'Clinic Coordinator',
   department: null,
+  employmentType: 'locum',
+  managerStaffId: null,
+  manager: null,
   hireDate: null,
+  probationEndDate: null,
+  emergencyContactName: null,
+  emergencyContactRelationship: null,
+  emergencyContactPhone: null,
   isActive: false,
   deactivatedAt: '2026-12-28T12:00:00.000Z',
   loginStatus: {
@@ -73,6 +110,16 @@ const inactiveStaffRecord: StaffSummary = {
   },
   createdAt: '2026-12-28T10:00:00.000Z',
   updatedAt: '2026-12-28T12:00:00.000Z',
+};
+
+const inactiveStaffDetail: StaffDetail = {
+  ...inactiveStaffRecord,
+  canReadSensitive: true,
+  dateOfBirth: null,
+  gender: null,
+  residentialAddress: null,
+  personalEmail: null,
+  nationalIdNumber: null,
 };
 
 const sampleStaffList: StaffListResponse = {
@@ -100,6 +147,7 @@ const hrBranchAMe: AuthMeResponse = {
         HR_PERMISSIONS.STAFF_READ,
         HR_PERMISSIONS.STAFF_WRITE,
         HR_PERMISSIONS.STAFF_DEACTIVATE,
+        HR_PERMISSIONS.STAFF_SENSITIVE_READ,
         PLATFORM_PERMISSIONS.AUTH_USERS_WRITE,
       ],
     },
@@ -125,6 +173,7 @@ const adminMe: AuthMeResponse = {
         HR_PERMISSIONS.STAFF_READ,
         HR_PERMISSIONS.STAFF_WRITE,
         HR_PERMISSIONS.STAFF_DEACTIVATE,
+        HR_PERMISSIONS.STAFF_SENSITIVE_READ,
         PLATFORM_PERMISSIONS.AUTH_USERS_READ,
         PLATFORM_PERMISSIONS.AUTH_USERS_WRITE,
         PLATFORM_PERMISSIONS.AUTH_ROLES_READ,
@@ -160,8 +209,8 @@ const hrClerkWithoutUsersWriteMe: AuthMeResponse = {
   csrfToken: 'test-csrf',
 };
 
-const invitedStaffRecord: StaffSummary = {
-  ...activeStaffRecord,
+const invitedStaffRecord: StaffDetail = {
+  ...activeStaffDetailPermitted,
   id: '01950000-0000-7000-8000-000000000203',
   userId: '01950000-0000-7000-8000-000000000303',
   employeeCode: 'EMP-003',
@@ -313,20 +362,27 @@ describe('Staff directory and detail UI', () => {
     const hrActiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
         me: hrBranchAMe,
-        staffId: activeStaffRecord.id,
+        staffId: activeStaffDetailPermitted.id,
         onNavigate: () => {},
-        initialStaff: activeStaffRecord,
+        initialStaff: activeStaffDetailPermitted,
         initialBranches: sampleBranches,
       }),
     );
-    expect(hrActiveHtml).toContain('Ada Lovelace');
+    expect(hrActiveHtml).toContain('Ada Augusta Lovelace');
     expect(hrActiveHtml).toContain('EMP-001');
     expect(hrActiveHtml).toContain('Main Eye Clinic');
+    expect(hrActiveHtml).toContain('Full-time');
+    expect(hrActiveHtml).toContain('Charles Babbage');
     expect(hrActiveHtml).toContain('2026-01-15');
+    expect(hrActiveHtml).toContain('2026-04-15');
+    expect(hrActiveHtml).toContain('GHA-123456789-0');
+    expect(hrActiveHtml).toContain('1990-05-12');
+    expect(hrActiveHtml).toContain('12 Vision Avenue, Accra');
     expect(hrActiveHtml).toContain('No login');
     expect(hrActiveHtml).toContain('Create login &amp; send invite');
     expect(hrActiveHtml).toContain('Edit details');
     expect(hrActiveHtml).toContain('<dialog');
+    expect(hrActiveHtml).toContain('Sensitive personal details (restricted)');
 
     const hrInvitedHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
@@ -350,35 +406,40 @@ describe('Staff directory and detail UI', () => {
     const clerkActiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
         me: hrClerkWithoutUsersWriteMe,
-        staffId: activeStaffRecord.id,
+        staffId: activeStaffDetailRestricted.id,
         onNavigate: () => {},
-        initialStaff: activeStaffRecord,
+        initialStaff: activeStaffDetailRestricted,
         initialBranches: sampleBranches,
       }),
     );
     expect(clerkActiveHtml).toContain('Edit details');
     expect(clerkActiveHtml).not.toContain('Create login &amp; send invite');
     expect(clerkActiveHtml).not.toContain('Resend invite');
+    expect(clerkActiveHtml).not.toContain('Sensitive personal details (restricted)');
+    expect(clerkActiveHtml).not.toContain('GHA-123456789-0');
 
     const bmActiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
         me: branchManagerMe,
-        staffId: activeStaffRecord.id,
+        staffId: activeStaffDetailRestricted.id,
         onNavigate: () => {},
-        initialStaff: activeStaffRecord,
+        initialStaff: activeStaffDetailRestricted,
         initialBranches: sampleBranches,
       }),
     );
-    expect(bmActiveHtml).toContain('Ada Lovelace');
+    expect(bmActiveHtml).toContain('Ada Augusta Lovelace');
+    expect(bmActiveHtml).toContain('Charles Babbage');
+    expect(bmActiveHtml).toContain('hr.staff.sensitive.read');
+    expect(bmActiveHtml).not.toContain('GHA-123456789-0');
     expect(bmActiveHtml).not.toContain('Edit details');
     expect(bmActiveHtml).not.toContain('<dialog');
 
     const hrInactiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
         me: hrBranchAMe,
-        staffId: inactiveStaffRecord.id,
+        staffId: inactiveStaffDetail.id,
         onNavigate: () => {},
-        initialStaff: inactiveStaffRecord,
+        initialStaff: inactiveStaffDetail,
         initialBranches: sampleBranches,
       }),
     );
@@ -394,9 +455,9 @@ describe('Staff directory and detail UI', () => {
     const adminInactiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
         me: adminMe,
-        staffId: inactiveStaffRecord.id,
+        staffId: inactiveStaffDetail.id,
         onNavigate: () => {},
-        initialStaff: inactiveStaffRecord,
+        initialStaff: inactiveStaffDetail,
         initialBranches: sampleBranches,
       }),
     );
@@ -429,7 +490,7 @@ describe('Staff directory and detail UI', () => {
       createElement(StaffFormDialog, {
         open: true,
         me: adminMe,
-        staff: activeStaffRecord,
+        staff: activeStaffDetailPermitted,
         writableBranches: sampleBranches,
         initialBranchId: BRANCH_B,
         onSaved: () => {},

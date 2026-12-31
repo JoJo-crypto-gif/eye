@@ -272,3 +272,88 @@ export function FloatingSelectField({
     </div>
   );
 }
+
+export type FloatingTextareaFieldProps = {
+  id?: string;
+  name: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  rows?: number;
+  required?: boolean;
+  hint?: string;
+  error?: string | null;
+  className?: string;
+  maxLength?: number;
+  autoComplete?: string;
+  disabled?: boolean;
+  readOnly?: boolean;
+};
+
+/**
+ * Transitions.dev `.t-float-field` resizable multiline `<textarea>` input for free-form
+ * fields like residential addresses (`autocomplete="street-address"`).
+ */
+export function FloatingTextareaField({
+  id: providedId,
+  name,
+  label,
+  value,
+  onChange,
+  rows = 2,
+  required = false,
+  hint,
+  error,
+  className,
+  maxLength,
+  autoComplete,
+  disabled,
+  readOnly,
+}: FloatingTextareaFieldProps) {
+  const generatedId = useId();
+  const id = providedId ?? generatedId;
+  const hintId = useId();
+  const errorId = useId();
+
+  const describedBy =
+    [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined;
+
+  return (
+    <div
+      className={`field t-float-field${error ? ' is-error' : ''}${className ? ` ${className}` : ''}`}
+    >
+      <div className="t-float-control">
+        <textarea
+          id={id}
+          name={name}
+          rows={rows}
+          className={`input-control t-float-input t-float-textarea t-focus-ring${error ? ' is-error' : ''}`}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder=" "
+          required={required}
+          maxLength={maxLength}
+          autoComplete={autoComplete}
+          disabled={disabled}
+          readOnly={readOnly}
+          aria-invalid={error ? 'true' : undefined}
+          aria-describedby={describedBy}
+        />
+        <label htmlFor={id} className="t-float-label">
+          {label}
+          {required ? <span aria-hidden="true"> *</span> : null}
+        </label>
+      </div>
+      {hint ? (
+        <p id={hintId} className="field-hint">
+          {hint}
+        </p>
+      ) : null}
+      {error ? (
+        <p id={errorId} className="field-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
