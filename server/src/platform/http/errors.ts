@@ -38,6 +38,14 @@ export class AppError extends Error {
     return new AppError(409, 'CONFLICT', message);
   }
 
+  static payloadTooLarge(message = 'Uploaded payload exceeds the maximum allowed size'): AppError {
+    return new AppError(413, 'VALIDATION_ERROR', message);
+  }
+
+  static unsupportedMediaType(message = 'Unsupported media type'): AppError {
+    return new AppError(415, 'VALIDATION_ERROR', message);
+  }
+
   static rateLimited(
     message = 'Too many requests. Please try again later.',
     details?: { retryAfterSeconds?: number },
@@ -122,7 +130,7 @@ export function registerErrorHandlers(app: FastifyInstance): void {
     }
 
     const code: ErrorCode =
-      statusCode === 400
+      statusCode === 400 || statusCode === 413 || statusCode === 415
         ? 'VALIDATION_ERROR'
         : statusCode === 401
           ? 'UNAUTHORIZED'

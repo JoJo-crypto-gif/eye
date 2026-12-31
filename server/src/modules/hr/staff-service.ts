@@ -8,18 +8,25 @@ import {
   type CreateStaffResponse,
   type DeactivateStaffRequest,
   type DeactivateStaffResponse,
+  type DeleteStaffPhotoResponse,
+  type EmploymentType,
   type ReactivateStaffRequest,
   type ReactivateStaffResponse,
   type ResetStaffLoginRequest,
   type ResetStaffLoginResponse,
+  type StaffDetail,
+  type StaffGender,
   type StaffListQuery,
   type StaffListResponse,
   type StaffLoginInviteResponse,
   type StaffLoginStatus,
+  type StaffManagerSummary,
+  type StaffPhotoMetadata,
   type StaffSummary,
   type UpdateStaffRequest,
 } from '@eye-clinic/shared';
 import { and, asc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { AuditService } from '../../platform/audit/index.js';
 import {
   getAuthorizedBranchScope,
@@ -33,9 +40,43 @@ import {
   type RateLimiter,
 } from '../../platform/auth/index.js';
 import type { BranchLookupInfo, BranchService } from '../../platform/branches/index.js';
-import type { PlatformDb } from '../../platform/db/index.js';
+import type { DbExecutor, PlatformDb } from '../../platform/db/index.js';
 import { AppError } from '../../platform/http/errors.js';
-import { staff, type StaffRow } from './schema.js';
+import { processStaffPhoto } from './photo-processor.js';
+import {
+  createPostgresStaffPhotoStore,
+  type StaffPhotoStore,
+  type StoredStaffPhoto,
+} from './photo-store.js';
+import { staff, staffPhotos, type StaffRow } from './schema.js';
+
+const managerStaff = alias(staff, 'manager_staff');
+
+/**
+ * Dedicated transaction-scoped PostgreSQL advisory lock key serializing reporting-manager
+ * edge changes across transactions (global lock order: advisory_lock -> roles -> staff ->
+ * branches -> users) so concurrent disjoint updates cannot commit multi-hop (e.g. 4-node)
+ * reporting cycles.
+ */
+export const STAFF_MANAGER_GRAPH_LOCK_NS = 4_544_837;
+export const STAFF_MANAGER_GRAPH_LOCK_KEY = 1001;
+
+class RetryWithManagerGraphLockError extends Error {
+  constructor() {
+    super('Retry transaction with reporting manager graph advisory lock');
+    this.name = 'RetryWithManagerGraphLockError';
+  }
+}
+
+const SENSITIVE_FIELD_KEYS = [
+  'dateOfBirth',
+  'gender',
+  'residentialAddress',
+  'personalEmail',
+  'nationalIdNumber',
+] as const;
+
+type SensitiveFieldKey = (typeof SENSITIVE_FIELD_KEYS)[number];
 
 export type StaffRequestMeta = {
   ipAddress?: string | null;
@@ -45,7 +86,7 @@ export type StaffRequestMeta = {
 
 export interface StaffService {
   listStaff(principal: AuthenticatedPrincipal, query: StaffListQuery): Promise<StaffListResponse>;
-  getStaffById(principal: AuthenticatedPrincipal, staffId: string): Promise<StaffSummary>;
+  getStaffById(principal: AuthenticatedPrincipal, staffId: string): Promise<StaffDetail>;
   createStaff(
     principal: AuthenticatedPrincipal,
     input: CreateStaffRequest,
@@ -56,7 +97,7 @@ export interface StaffService {
     staffId: string,
     input: UpdateStaffRequest,
     meta?: StaffRequestMeta,
-  ): Promise<StaffSummary>;
+  ): Promise<StaffDetail>;
   createStaffLogin(
     principal: AuthenticatedPrincipal,
     staffId: string,
@@ -86,6 +127,21 @@ export interface StaffService {
     input: ResetStaffLoginRequest,
     meta?: StaffRequestMeta,
   ): Promise<ResetStaffLoginResponse>;
+  getStaffPhoto(
+    principal: AuthenticatedPrincipal,
+    staffId: string,
+  ): Promise<StoredStaffPhoto>;
+  uploadStaffPhoto(
+    principal: AuthenticatedPrincipal,
+    staffId: string,
+    rawBuffer: Buffer,
+    meta?: StaffRequestMeta,
+  ): Promise<StaffPhotoMetadata>;
+  deleteStaffPhoto(
+    principal: AuthenticatedPrincipal,
+    staffId: string,
+    meta?: StaffRequestMeta,
+  ): Promise<DeleteStaffPhotoResponse>;
 }
 
 function escapeLikePattern(value: string): string {
@@ -131,10 +187,92 @@ function mapLoginStatus(
   };
 }
 
+function toManagerSummary(
+  principal: AuthenticatedPrincipal,
+  row:
+    | {
+        id: string;
+        branchId: string;
+        employeeCode: string;
+        firstName: string;
+        lastName: string;
+        jobTitle: string;
+        isActive: boolean;
+      }
+    | null
+    | undefined,
+): StaffManagerSummary | null {
+  if (!row || !row.id) {
+    return null;
+  }
+  return {
+    id: row.id,
+    employeeCode: row.employeeCode,
+    firstName: row.firstName,
+    lastName: row.lastName,
+    jobTitle: row.jobTitle,
+    isActive: row.isActive,
+    canView: hasPermission(principal, HR_PERMISSIONS.STAFF_READ, row.branchId),
+  };
+}
+
+function formatUtcDate(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function hasAnyNonNullSensitiveField(input: CreateStaffRequest): boolean {
+  return SENSITIVE_FIELD_KEYS.some((key) => input[key] !== undefined && input[key] !== null);
+}
+
+function hasAnyProvidedSensitiveField(input: UpdateStaffRequest): boolean {
+  return SENSITIVE_FIELD_KEYS.some((key) => input[key] !== undefined);
+}
+
+function listChangedSensitiveFields(before: StaffRow, after: StaffRow): SensitiveFieldKey[] {
+  return SENSITIVE_FIELD_KEYS.filter((key) => before[key] !== after[key]);
+}
+
+function validateStaffDatesAndEmergencyContact(values: {
+  hireDate: string | null;
+  probationEndDate: string | null;
+  dateOfBirth: string | null;
+  emergencyContactName: string | null;
+  emergencyContactRelationship: string | null;
+  emergencyContactPhone: string | null;
+  todayUtc: string;
+}): void {
+  if (values.dateOfBirth && values.dateOfBirth > values.todayUtc) {
+    throw AppError.validation('Date of birth cannot be in the future');
+  }
+  if (
+    values.hireDate &&
+    values.probationEndDate &&
+    values.probationEndDate < values.hireDate
+  ) {
+    throw AppError.validation('Probation end date cannot be earlier than hire date');
+  }
+  const hasAnyEmergency =
+    Boolean(values.emergencyContactName) ||
+    Boolean(values.emergencyContactRelationship) ||
+    Boolean(values.emergencyContactPhone);
+  if (hasAnyEmergency && (!values.emergencyContactName || !values.emergencyContactPhone)) {
+    throw AppError.validation(
+      'Emergency contact name and phone number are both required when setting an emergency contact',
+    );
+  }
+}
+
+function toPhotoVersion(sha256: string | null | undefined): string | null {
+  if (!sha256 || sha256.length === 0) return null;
+  return sha256.slice(0, 16);
+}
+
 function toStaffSummary(
   row: StaffRow,
   branchMap: Map<string, BranchLookupInfo>,
   loginMap: Map<string, PlatformUserLoginStatus>,
+  manager: StaffManagerSummary | null,
+  photoVersion: string | null,
 ): StaffSummary {
   const branch = branchMap.get(row.branchId);
   return {
@@ -145,12 +283,21 @@ function toStaffSummary(
     userId: row.userId,
     employeeCode: row.employeeCode,
     firstName: row.firstName,
+    middleName: row.middleName,
     lastName: row.lastName,
     email: row.email,
     phone: row.phone,
     jobTitle: row.jobTitle,
     department: row.department,
+    employmentType: (row.employmentType as EmploymentType | null) ?? null,
+    managerStaffId: row.managerStaffId,
+    manager,
     hireDate: row.hireDate,
+    probationEndDate: row.probationEndDate,
+    emergencyContactName: row.emergencyContactName,
+    emergencyContactRelationship: row.emergencyContactRelationship,
+    emergencyContactPhone: row.emergencyContactPhone,
+    photoVersion,
     isActive: row.isActive,
     deactivatedAt: row.deactivatedAt ? row.deactivatedAt.toISOString() : null,
     loginStatus: mapLoginStatus(row.userId, loginMap),
@@ -159,20 +306,94 @@ function toStaffSummary(
   };
 }
 
+function toStaffDetail(
+  row: StaffRow,
+  branchMap: Map<string, BranchLookupInfo>,
+  loginMap: Map<string, PlatformUserLoginStatus>,
+  manager: StaffManagerSummary | null,
+  photoVersion: string | null,
+  canReadSensitive: boolean,
+): StaffDetail {
+  return {
+    ...toStaffSummary(row, branchMap, loginMap, manager, photoVersion),
+    canReadSensitive,
+    dateOfBirth: canReadSensitive ? row.dateOfBirth : null,
+    gender: canReadSensitive ? ((row.gender as StaffGender | null) ?? null) : null,
+    residentialAddress: canReadSensitive ? row.residentialAddress : null,
+    personalEmail: canReadSensitive ? row.personalEmail : null,
+    nationalIdNumber: canReadSensitive ? row.nationalIdNumber : null,
+  };
+}
+
+/**
+ * Audit snapshots intentionally omit raw sensitive personal fields (`nationalIdNumber`,
+ * `dateOfBirth`, `gender`, `residentialAddress`, `personalEmail`) so `audit.logs.read`
+ * can never bypass `hr.staff.sensitive.read`. Presence/masked indicators preserve full
+ * auditability without exposing raw PII.
+ */
 function toStaffAuditSnapshot(row: StaffRow): Record<string, unknown> {
   return {
     branchId: row.branchId,
     employeeCode: row.employeeCode,
     firstName: row.firstName,
+    middleName: row.middleName,
     lastName: row.lastName,
     email: row.email,
     phone: row.phone,
     jobTitle: row.jobTitle,
     department: row.department,
+    employmentType: row.employmentType,
+    managerStaffId: row.managerStaffId,
     hireDate: row.hireDate,
+    probationEndDate: row.probationEndDate,
+    emergencyContactName: row.emergencyContactName,
+    emergencyContactRelationship: row.emergencyContactRelationship,
+    emergencyContactPhone: row.emergencyContactPhone,
+    hasDateOfBirth: row.dateOfBirth !== null,
+    hasGender: row.gender !== null,
+    hasResidentialAddress: row.residentialAddress !== null,
+    hasPersonalEmail: row.personalEmail !== null,
+    hasNationalId: row.nationalIdNumber !== null,
     isActive: row.isActive,
     hasLinkedUser: row.userId !== null,
   };
+}
+
+type StaffRowWithManager = {
+  staff: StaffRow;
+  manager: StaffManagerSummary | null;
+  photoVersion: string | null;
+};
+
+async function assertNoManagerCycle(
+  executor: DbExecutor,
+  staffId: string,
+  nextManagerStaffId: string,
+): Promise<void> {
+  const result = await executor.execute<{ found: number }>(sql`
+    WITH RECURSIVE manager_chain AS (
+      SELECT id, manager_staff_id, 1 AS depth
+      FROM staff
+      WHERE id = ${nextManagerStaffId}::uuid
+      UNION ALL
+      SELECT s.id, s.manager_staff_id, c.depth + 1
+      FROM staff s
+      INNER JOIN manager_chain c ON s.id = c.manager_staff_id
+      WHERE c.manager_staff_id IS NOT NULL
+        AND c.depth < 64
+        AND c.id <> ${staffId}::uuid
+    )
+    SELECT 1 AS found
+    FROM manager_chain
+    WHERE id = ${staffId}::uuid
+       OR manager_staff_id = ${staffId}::uuid
+       OR depth >= 64
+    LIMIT 1
+  `);
+
+  if (result.rows.length > 0) {
+    throw AppError.validation('Reporting manager cannot create a circular reporting chain');
+  }
 }
 
 export type CreateStaffServiceDeps = {
@@ -181,18 +402,20 @@ export type CreateStaffServiceDeps = {
   branchService: BranchService;
   platformUserService: PlatformUserService;
   rateLimiter: RateLimiter;
+  photoStore?: StaffPhotoStore;
   now?: () => Date;
 };
 
 export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
   const { db, auditService, branchService, platformUserService, rateLimiter } = deps;
+  const photoStore = deps.photoStore ?? createPostgresStaffPhotoStore(db);
   const now = deps.now ?? (() => new Date());
 
-  async function hydrateStaffRows(rows: StaffRow[]): Promise<StaffSummary[]> {
+  async function hydrateStaffListRows(rows: StaffRowWithManager[]): Promise<StaffSummary[]> {
     if (rows.length === 0) return [];
-    const branchIds = rows.map((row) => row.branchId);
+    const branchIds = rows.map((entry) => entry.staff.branchId);
     const userIds = rows
-      .map((row) => row.userId)
+      .map((entry) => entry.staff.userId)
       .filter((userId): userId is string => userId !== null);
 
     const [branchMap, loginMap] = await Promise.all([
@@ -200,7 +423,70 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
       platformUserService.getLoginStatusesByUserIds(userIds),
     ]);
 
-    return rows.map((row) => toStaffSummary(row, branchMap, loginMap));
+    return rows.map((entry) =>
+      toStaffSummary(entry.staff, branchMap, loginMap, entry.manager, entry.photoVersion),
+    );
+  }
+
+  async function hydrateSingleStaffDetail(
+    principal: AuthenticatedPrincipal,
+    row: StaffRow,
+    knownManager?: StaffManagerSummary | null,
+    knownPhotoVersion?: string | null,
+  ): Promise<StaffDetail> {
+    let manager: StaffManagerSummary | null = knownManager ?? null;
+    if (knownManager === undefined && row.managerStaffId !== null) {
+      const [managerRow] = await db
+        .select({
+          id: staff.id,
+          branchId: staff.branchId,
+          employeeCode: staff.employeeCode,
+          firstName: staff.firstName,
+          lastName: staff.lastName,
+          jobTitle: staff.jobTitle,
+          isActive: staff.isActive,
+        })
+        .from(staff)
+        .where(eq(staff.id, row.managerStaffId))
+        .limit(1);
+      manager = toManagerSummary(principal, managerRow);
+    }
+
+    const [branchMap, loginMap, photoSha256] = await Promise.all([
+      branchService.getBranchesByIds([row.branchId]),
+      platformUserService.getLoginStatusesByUserIds(row.userId ? [row.userId] : []),
+      knownPhotoVersion === undefined
+        ? photoStore.getPhotoSha256(row.id)
+        : Promise.resolve(knownPhotoVersion),
+    ]);
+
+    const photoVersion =
+      knownPhotoVersion === undefined ? toPhotoVersion(photoSha256) : knownPhotoVersion;
+
+    const canReadSensitive = hasPermission(
+      principal,
+      HR_PERMISSIONS.STAFF_SENSITIVE_READ,
+      row.branchId,
+    );
+    return toStaffDetail(row, branchMap, loginMap, manager, photoVersion, canReadSensitive);
+  }
+
+  function assertManagerSelectableByCaller(
+    principal: AuthenticatedPrincipal,
+    managerRow: StaffRow | undefined,
+  ): StaffRow {
+    if (!managerRow) {
+      throw AppError.validation('Selected reporting manager was not found');
+    }
+    if (!hasPermission(principal, HR_PERMISSIONS.STAFF_READ, managerRow.branchId)) {
+      throw AppError.forbidden(
+        'You do not have permission to assign a reporting manager from that branch',
+      );
+    }
+    if (!managerRow.isActive) {
+      throw AppError.conflict('Cannot assign a deactivated staff member as reporting manager');
+    }
+    return managerRow;
   }
 
   return {
@@ -227,11 +513,15 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
 
       if (query.search !== undefined) {
         const pattern = `%${escapeLikePattern(query.search)}%`;
+        // Intentionally never searches sensitive personal fields (nationalIdNumber,
+        // personalEmail, residentialAddress, dateOfBirth) to prevent probing via ?search=.
         const searchCondition = or(
           ilike(staff.employeeCode, pattern),
           ilike(staff.firstName, pattern),
+          ilike(staff.middleName, pattern),
           ilike(staff.lastName, pattern),
           sql`(${staff.firstName} || ' ' || ${staff.lastName}) ILIKE ${pattern}`,
+          sql`(${staff.firstName} || ' ' || COALESCE(${staff.middleName}, '') || ' ' || ${staff.lastName}) ILIKE ${pattern}`,
           ilike(staff.email, pattern),
           ilike(staff.phone, pattern),
           ilike(staff.jobTitle, pattern),
@@ -255,14 +545,34 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         total === 0
           ? []
           : await db
-              .select()
+              .select({
+                staff,
+                manager: {
+                  id: managerStaff.id,
+                  branchId: managerStaff.branchId,
+                  employeeCode: managerStaff.employeeCode,
+                  firstName: managerStaff.firstName,
+                  lastName: managerStaff.lastName,
+                  jobTitle: managerStaff.jobTitle,
+                  isActive: managerStaff.isActive,
+                },
+                photoSha256: staffPhotos.sha256,
+              })
               .from(staff)
+              .leftJoin(managerStaff, eq(staff.managerStaffId, managerStaff.id))
+              .leftJoin(staffPhotos, eq(staff.id, staffPhotos.staffId))
               .where(whereClause)
               .orderBy(asc(staff.lastName), asc(staff.firstName), asc(staff.id))
               .limit(query.pageSize)
               .offset(getPaginationOffset(query.page, query.pageSize));
 
-      const items = await hydrateStaffRows(rows);
+      const items = await hydrateStaffListRows(
+        rows.map((entry) => ({
+          staff: entry.staff,
+          manager: toManagerSummary(principal, entry.manager),
+          photoVersion: toPhotoVersion(entry.photoSha256),
+        })),
+      );
 
       return {
         items,
@@ -275,21 +585,40 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         throw AppError.forbidden();
       }
 
-      const [row] = await db.select().from(staff).where(eq(staff.id, staffId)).limit(1);
+      const [row] = await db
+        .select({
+          staff,
+          manager: {
+            id: managerStaff.id,
+            branchId: managerStaff.branchId,
+            employeeCode: managerStaff.employeeCode,
+            firstName: managerStaff.firstName,
+            lastName: managerStaff.lastName,
+            jobTitle: managerStaff.jobTitle,
+            isActive: managerStaff.isActive,
+          },
+          photoSha256: staffPhotos.sha256,
+        })
+        .from(staff)
+        .leftJoin(managerStaff, eq(staff.managerStaffId, managerStaff.id))
+        .leftJoin(staffPhotos, eq(staff.id, staffPhotos.staffId))
+        .where(eq(staff.id, staffId))
+        .limit(1);
       if (!row) {
         throw AppError.notFound('Staff member not found');
       }
 
       // Derive branch authorization strictly from the database record's home branch.
-      if (!hasPermission(principal, HR_PERMISSIONS.STAFF_READ, row.branchId)) {
+      if (!hasPermission(principal, HR_PERMISSIONS.STAFF_READ, row.staff.branchId)) {
         throw AppError.forbidden();
       }
 
-      const [summary] = await hydrateStaffRows([row]);
-      if (!summary) {
-        throw new Error('Failed to hydrate staff summary');
-      }
-      return summary;
+      return hydrateSingleStaffDetail(
+        principal,
+        row.staff,
+        toManagerSummary(principal, row.manager),
+        toPhotoVersion(row.photoSha256),
+      );
     },
 
     async createStaff(principal, input, meta) {
@@ -302,16 +631,51 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         throw AppError.forbidden('Creating a staff login requires auth.users.write permission');
       }
 
+      if (
+        hasAnyNonNullSensitiveField(input) &&
+        !hasPermission(principal, HR_PERMISSIONS.STAFF_SENSITIVE_READ, input.branchId)
+      ) {
+        throw AppError.forbidden(
+          'Setting sensitive staff details requires hr.staff.sensitive.read permission',
+        );
+      }
+
       const normalizedEmployeeCode = input.employeeCode.trim().toUpperCase();
       const normalizedEmail = input.email ? input.email.trim().toLowerCase() : null;
+      const normalizedPersonalEmail = input.personalEmail
+        ? input.personalEmail.trim().toLowerCase()
+        : null;
       if (wantsLogin && !normalizedEmail) {
         throw AppError.validation('Work email is required when creating a login');
       }
 
       const currentTime = now();
+      validateStaffDatesAndEmergencyContact({
+        hireDate: input.hireDate ?? null,
+        probationEndDate: input.probationEndDate ?? null,
+        dateOfBirth: input.dateOfBirth ?? null,
+        emergencyContactName: input.emergencyContactName ?? null,
+        emergencyContactRelationship: input.emergencyContactRelationship ?? null,
+        emergencyContactPhone: input.emergencyContactPhone ?? null,
+        todayUtc: formatUtcDate(currentTime),
+      });
 
       try {
-        const { created, branch, invited } = await db.transaction(async (tx) => {
+        const { created, branch, invited, managerSummary } = await db.transaction(async (tx) => {
+          // Global lock order: roles -> staff -> branches -> users.
+          // Lock the chosen reporting manager (FOR SHARE) before locking the branch so
+          // concurrent manager deactivation cannot race with staff creation.
+          let selectedManager: StaffManagerSummary | null = null;
+          if (input.managerStaffId) {
+            const [managerRow] = await tx
+              .select()
+              .from(staff)
+              .where(eq(staff.id, input.managerStaffId))
+              .for('share');
+            const verifiedManager = assertManagerSelectableByCaller(principal, managerRow);
+            selectedManager = toManagerSummary(principal, verifiedManager);
+          }
+
           // Acquire FOR SHARE on the home branch inside the same transaction so
           // concurrent branch deactivation (FOR UPDATE) cannot race with staff creation.
           const activeBranch = await branchService.assertBranchActive(input.branchId, tx, {
@@ -325,12 +689,24 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
               userId: null,
               employeeCode: normalizedEmployeeCode,
               firstName: input.firstName.trim(),
+              middleName: input.middleName ?? null,
               lastName: input.lastName.trim(),
               email: normalizedEmail,
               phone: input.phone ?? null,
               jobTitle: input.jobTitle.trim(),
               department: input.department ?? null,
+              employmentType: input.employmentType ?? null,
+              managerStaffId: input.managerStaffId ?? null,
               hireDate: input.hireDate ?? null,
+              probationEndDate: input.probationEndDate ?? null,
+              emergencyContactName: input.emergencyContactName ?? null,
+              emergencyContactRelationship: input.emergencyContactRelationship ?? null,
+              emergencyContactPhone: input.emergencyContactPhone ?? null,
+              dateOfBirth: input.dateOfBirth ?? null,
+              gender: input.gender ?? null,
+              residentialAddress: input.residentialAddress ?? null,
+              personalEmail: normalizedPersonalEmail,
+              nationalIdNumber: input.nationalIdNumber ?? null,
               isActive: true,
               deactivatedAt: null,
               createdAt: currentTime,
@@ -392,7 +768,12 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
             tx,
           );
 
-          return { created: finalStaff, branch: activeBranch, invited: invitedResult };
+          return {
+            created: finalStaff,
+            branch: activeBranch,
+            invited: invitedResult,
+            managerSummary: selectedManager,
+          };
         });
 
         let inviteEmailSent: boolean | undefined;
@@ -428,8 +809,20 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         const loginMap = new Map<string, PlatformUserLoginStatus>(
           invited ? [[invited.user.userId, invited.user]] : [],
         );
-        const summary = toStaffSummary(created, branchMap, loginMap);
-        return invited ? { ...summary, inviteEmailSent, warning } : summary;
+        const canReadSensitive = hasPermission(
+          principal,
+          HR_PERMISSIONS.STAFF_SENSITIVE_READ,
+          created.branchId,
+        );
+        const detail = toStaffDetail(
+          created,
+          branchMap,
+          loginMap,
+          managerSummary,
+          null,
+          canReadSensitive,
+        );
+        return invited ? { ...detail, inviteEmailSent, warning } : detail;
       } catch (error) {
         const constraint = extractPgUniqueConstraint(error);
         if (constraint !== null) {
@@ -449,6 +842,10 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         throw AppError.forbidden();
       }
 
+      if (input.managerStaffId === staffId) {
+        throw AppError.validation('A staff member cannot be their own reporting manager');
+      }
+
       const nextEmployeeCode =
         input.employeeCode !== undefined ? input.employeeCode.trim().toUpperCase() : undefined;
       const nextEmail =
@@ -457,129 +854,298 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
             ? input.email.trim().toLowerCase()
             : null
           : undefined;
+      const nextPersonalEmail =
+        input.personalEmail !== undefined
+          ? input.personalEmail
+            ? input.personalEmail.trim().toLowerCase()
+            : null
+          : undefined;
+      const wantsSensitiveWrite = hasAnyProvidedSensitiveField(input);
       const currentTime = now();
+      const todayUtc = formatUtcDate(currentTime);
 
       try {
-        const updated = await db.transaction(async (tx) => {
-          // Lock the staff row so edits, branch transfers, and deactivation serialize cleanly.
-          const [existing] = await tx
-            .select()
+        const requestedManagerId =
+          typeof input.managerStaffId === 'string' ? input.managerStaffId : null;
+
+        // Lock-free preflight so we acquire the reporting-manager graph advisory lock
+        // ONLY when `managerStaffId` is changing to a non-null UUID — while still always
+        // acquiring it BEFORE any `staff` row lock (advisory_lock -> roles -> staff ->
+        // branches -> users). If another transaction mutates `manager_staff_id` between
+        // preflight and `FOR UPDATE`, we roll back and retry once with the advisory lock.
+        let needManagerGraphLock = false;
+        if (requestedManagerId !== null && requestedManagerId !== staffId) {
+          const [preflight] = await db
+            .select({ managerStaffId: staff.managerStaffId })
             .from(staff)
             .where(eq(staff.id, staffId))
-            .for('update');
-
-          if (!existing) {
-            throw AppError.notFound('Staff member not found');
+            .limit(1);
+          if (preflight && preflight.managerStaffId !== requestedManagerId) {
+            needManagerGraphLock = true;
           }
+        }
 
-          // Always check write permission against the DB record's current home branch.
-          if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, existing.branchId)) {
-            throw AppError.forbidden();
-          }
-
-          if (!existing.isActive) {
-            throw AppError.conflict('Cannot edit a deactivated staff member');
-          }
-
-          const nextBranchId = input.branchId ?? existing.branchId;
-          const isBranchTransfer = nextBranchId !== existing.branchId;
-
-          if (isBranchTransfer) {
-            if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, nextBranchId)) {
-              throw AppError.forbidden(
-                'Staff write permission is required in both the current and destination branches to transfer staff',
+        const runUpdateTx = async (acquireManagerGraphLock: boolean) =>
+          db.transaction(async (tx) => {
+            if (acquireManagerGraphLock) {
+              await tx.execute(
+                sql`SELECT pg_advisory_xact_lock(${STAFF_MANAGER_GRAPH_LOCK_NS}::int4, ${STAFF_MANAGER_GRAPH_LOCK_KEY}::int4)`,
               );
             }
 
-            // Acquire FOR SHARE on the destination branch inside the same transaction
-            // so concurrent branch deactivation (FOR UPDATE) cannot race with a transfer.
-            await branchService.assertBranchActive(nextBranchId, tx, { forShare: true });
-          }
+            // Lock involved staff rows in deterministic ascending UUID order to eliminate
+            // deadlocks, while only locking the target manager when changing to it.
+            let existing: StaffRow | undefined;
+            let lockedManagerRow: StaffRow | undefined;
 
-          // Invited-user email edit rule:
-          // - If linked user has password_hash IS NULL, changing staff email requires auth.users.write,
-          //   updates users.email (409 on collision), and voids old set_password tokens.
-          // - Once password_hash IS NOT NULL, editing staff.email NEVER changes users.email.
-          const emailChanged = nextEmail !== undefined && nextEmail !== existing.email;
-          let invitedUserEmailSynced = false;
+            if (acquireManagerGraphLock && requestedManagerId !== null && requestedManagerId !== staffId) {
+              if (staffId < requestedManagerId) {
+                [existing] = await tx
+                  .select()
+                  .from(staff)
+                  .where(eq(staff.id, staffId))
+                  .for('update');
+                [lockedManagerRow] = await tx
+                  .select()
+                  .from(staff)
+                  .where(eq(staff.id, requestedManagerId))
+                  .for('share');
+              } else {
+                [lockedManagerRow] = await tx
+                  .select()
+                  .from(staff)
+                  .where(eq(staff.id, requestedManagerId))
+                  .for('share');
+                [existing] = await tx
+                  .select()
+                  .from(staff)
+                  .where(eq(staff.id, staffId))
+                  .for('update');
+              }
+            } else {
+              [existing] = await tx
+                .select()
+                .from(staff)
+                .where(eq(staff.id, staffId))
+                .for('update');
+            }
 
-          if (emailChanged && existing.userId !== null) {
-            const canWriteUsers =
-              hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, existing.branchId) &&
-              (!isBranchTransfer ||
-                hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, nextBranchId));
+            if (!existing) {
+              throw AppError.notFound('Staff member not found');
+            }
 
-            const syncResult = await platformUserService.syncInvitedUserEmailIfUnactivated(
-              {
-                userId: existing.userId,
-                nextEmail: nextEmail ?? null,
-                canWriteUsers,
-                actor: principal,
+            // If another concurrent transaction changed `manager_staff_id` away from
+            // `requestedManagerId` after our lock-free preflight, roll back and retry
+            // with the advisory lock acquired BEFORE any staff row locks.
+            const isChangingToNonNullManager =
+              requestedManagerId !== null && requestedManagerId !== existing.managerStaffId;
+            if (isChangingToNonNullManager && !acquireManagerGraphLock) {
+              throw new RetryWithManagerGraphLockError();
+            }
+
+            // Always check write permission against the DB record's current home branch.
+            if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, existing.branchId)) {
+              throw AppError.forbidden();
+            }
+
+            if (!existing.isActive) {
+              throw AppError.conflict('Cannot edit a deactivated staff member');
+            }
+
+            const nextBranchId = input.branchId ?? existing.branchId;
+            const isBranchTransfer = nextBranchId !== existing.branchId;
+
+            if (isBranchTransfer) {
+              if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, nextBranchId)) {
+                throw AppError.forbidden(
+                  'Staff write permission is required in both the current and destination branches to transfer staff',
+                );
+              }
+            }
+
+            if (wantsSensitiveWrite) {
+              const canEditSensitive =
+                hasPermission(principal, HR_PERMISSIONS.STAFF_SENSITIVE_READ, existing.branchId) &&
+                (!isBranchTransfer ||
+                  hasPermission(principal, HR_PERMISSIONS.STAFF_SENSITIVE_READ, nextBranchId));
+              if (!canEditSensitive) {
+                throw AppError.forbidden(
+                  'Modifying sensitive staff details requires hr.staff.sensitive.read permission',
+                );
+              }
+            }
+
+            const mergedHireDate = input.hireDate !== undefined ? input.hireDate : existing.hireDate;
+            const mergedProbationEndDate =
+              input.probationEndDate !== undefined
+                ? input.probationEndDate
+                : existing.probationEndDate;
+            const mergedDateOfBirth =
+              input.dateOfBirth !== undefined ? input.dateOfBirth : existing.dateOfBirth;
+            const mergedEmergencyName =
+              input.emergencyContactName !== undefined
+                ? input.emergencyContactName
+                : existing.emergencyContactName;
+            const mergedEmergencyRelationship =
+              input.emergencyContactRelationship !== undefined
+                ? input.emergencyContactRelationship
+                : existing.emergencyContactRelationship;
+            const mergedEmergencyPhone =
+              input.emergencyContactPhone !== undefined
+                ? input.emergencyContactPhone
+                : existing.emergencyContactPhone;
+
+            validateStaffDatesAndEmergencyContact({
+              hireDate: mergedHireDate,
+              probationEndDate: mergedProbationEndDate,
+              dateOfBirth: mergedDateOfBirth,
+              emergencyContactName: mergedEmergencyName,
+              emergencyContactRelationship: mergedEmergencyRelationship,
+              emergencyContactPhone: mergedEmergencyPhone,
+              todayUtc,
+            });
+
+            let nextManagerStaffId = existing.managerStaffId;
+            let selectedManagerSummary: StaffManagerSummary | null | undefined = undefined;
+
+            // Only validate selectability and cycles when `managerStaffId` actually changes
+            // so editing unrelated fields on staff whose existing manager is deactivated or
+            // in another branch continues to succeed.
+            if (input.managerStaffId !== undefined && input.managerStaffId !== existing.managerStaffId) {
+              if (input.managerStaffId === null) {
+                nextManagerStaffId = null;
+                selectedManagerSummary = null;
+              } else {
+                const verifiedManager = assertManagerSelectableByCaller(principal, lockedManagerRow);
+                await assertNoManagerCycle(tx, staffId, input.managerStaffId);
+                nextManagerStaffId = verifiedManager.id;
+                selectedManagerSummary = toManagerSummary(principal, verifiedManager);
+              }
+            }
+
+            if (isBranchTransfer) {
+              // Acquire FOR SHARE on the destination branch inside the same transaction
+              // so concurrent branch deactivation (FOR UPDATE) cannot race with a transfer.
+              await branchService.assertBranchActive(nextBranchId, tx, { forShare: true });
+            }
+
+            // Invited-user email edit rule:
+            // - If linked user has password_hash IS NULL, changing staff email requires auth.users.write,
+            //   updates users.email (409 on collision), and voids old set_password tokens.
+            // - Once password_hash IS NOT NULL, editing staff.email NEVER changes users.email.
+            const emailChanged = nextEmail !== undefined && nextEmail !== existing.email;
+            let invitedUserEmailSynced = false;
+
+            if (emailChanged && existing.userId !== null) {
+              const canWriteUsers =
+                hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, existing.branchId) &&
+                (!isBranchTransfer ||
+                  hasPermission(principal, PLATFORM_PERMISSIONS.AUTH_USERS_WRITE, nextBranchId));
+
+              const syncResult = await platformUserService.syncInvitedUserEmailIfUnactivated(
+                {
+                  userId: existing.userId,
+                  nextEmail: nextEmail ?? null,
+                  canWriteUsers,
+                  actor: principal,
+                  branchId: nextBranchId,
+                  staffId: existing.id,
+                  now: currentTime,
+                  meta,
+                },
+                tx,
+              );
+              invitedUserEmailSynced = syncResult.synced;
+            }
+
+            const [saved] = await tx
+              .update(staff)
+              .set({
                 branchId: nextBranchId,
-                staffId: existing.id,
-                now: currentTime,
-                meta,
+                employeeCode: nextEmployeeCode ?? existing.employeeCode,
+                firstName:
+                  input.firstName !== undefined ? input.firstName.trim() : existing.firstName,
+                middleName:
+                  input.middleName !== undefined ? input.middleName : existing.middleName,
+                lastName: input.lastName !== undefined ? input.lastName.trim() : existing.lastName,
+                email: nextEmail !== undefined ? nextEmail : existing.email,
+                phone: input.phone !== undefined ? input.phone : existing.phone,
+                jobTitle: input.jobTitle !== undefined ? input.jobTitle.trim() : existing.jobTitle,
+                department:
+                  input.department !== undefined ? input.department : existing.department,
+                employmentType:
+                  input.employmentType !== undefined
+                    ? input.employmentType
+                    : existing.employmentType,
+                managerStaffId: nextManagerStaffId,
+                hireDate: mergedHireDate,
+                probationEndDate: mergedProbationEndDate,
+                emergencyContactName: mergedEmergencyName,
+                emergencyContactRelationship: mergedEmergencyRelationship,
+                emergencyContactPhone: mergedEmergencyPhone,
+                dateOfBirth: mergedDateOfBirth,
+                gender: input.gender !== undefined ? input.gender : existing.gender,
+                residentialAddress:
+                  input.residentialAddress !== undefined
+                    ? input.residentialAddress
+                    : existing.residentialAddress,
+                personalEmail:
+                  nextPersonalEmail !== undefined ? nextPersonalEmail : existing.personalEmail,
+                nationalIdNumber:
+                  input.nationalIdNumber !== undefined
+                    ? input.nationalIdNumber
+                    : existing.nationalIdNumber,
+                updatedAt: currentTime,
+              })
+              .where(eq(staff.id, staffId))
+              .returning();
+
+            if (!saved) {
+              throw new Error('Failed to update staff record');
+            }
+
+            const sensitiveFieldsChanged = listChangedSensitiveFields(existing, saved);
+
+            await auditService.record(
+              {
+                actorUserId: principal.userId,
+                branchId: saved.branchId,
+                action: 'hr.staff.updated',
+                targetType: 'staff',
+                targetId: saved.id,
+                outcome: 'success',
+                metadata: {
+                  before: toStaffAuditSnapshot(existing),
+                  after: toStaffAuditSnapshot(saved),
+                  transferred: isBranchTransfer,
+                  invitedUserEmailSynced,
+                  ...(sensitiveFieldsChanged.length > 0 ? { sensitiveFieldsChanged } : {}),
+                  ...(isBranchTransfer
+                    ? { fromBranchId: existing.branchId, toBranchId: saved.branchId }
+                    : {}),
+                },
+                ipAddress: meta?.ipAddress ?? null,
+                userAgent: meta?.userAgent ?? null,
+                requestId: meta?.requestId ?? null,
               },
               tx,
             );
-            invitedUserEmailSynced = syncResult.synced;
+
+            return { updated: saved, managerSummary: selectedManagerSummary };
+          });
+
+        let result: { updated: StaffRow; managerSummary: StaffManagerSummary | null | undefined };
+        try {
+          result = await runUpdateTx(needManagerGraphLock);
+        } catch (err) {
+          if (err instanceof RetryWithManagerGraphLockError) {
+            result = await runUpdateTx(true);
+          } else {
+            throw err;
           }
-
-          const [saved] = await tx
-            .update(staff)
-            .set({
-              branchId: nextBranchId,
-              employeeCode: nextEmployeeCode ?? existing.employeeCode,
-              firstName:
-                input.firstName !== undefined ? input.firstName.trim() : existing.firstName,
-              lastName: input.lastName !== undefined ? input.lastName.trim() : existing.lastName,
-              email: nextEmail !== undefined ? nextEmail : existing.email,
-              phone: input.phone !== undefined ? input.phone : existing.phone,
-              jobTitle: input.jobTitle !== undefined ? input.jobTitle.trim() : existing.jobTitle,
-              department:
-                input.department !== undefined ? input.department : existing.department,
-              hireDate: input.hireDate !== undefined ? input.hireDate : existing.hireDate,
-              updatedAt: currentTime,
-            })
-            .where(eq(staff.id, staffId))
-            .returning();
-
-          if (!saved) {
-            throw new Error('Failed to update staff record');
-          }
-
-          await auditService.record(
-            {
-              actorUserId: principal.userId,
-              branchId: saved.branchId,
-              action: 'hr.staff.updated',
-              targetType: 'staff',
-              targetId: saved.id,
-              outcome: 'success',
-              metadata: {
-                before: toStaffAuditSnapshot(existing),
-                after: toStaffAuditSnapshot(saved),
-                transferred: isBranchTransfer,
-                invitedUserEmailSynced,
-                ...(isBranchTransfer
-                  ? { fromBranchId: existing.branchId, toBranchId: saved.branchId }
-                  : {}),
-              },
-              ipAddress: meta?.ipAddress ?? null,
-              userAgent: meta?.userAgent ?? null,
-              requestId: meta?.requestId ?? null,
-            },
-            tx,
-          );
-
-          return saved;
-        });
-
-        const [summary] = await hydrateStaffRows([updated]);
-        if (!summary) {
-          throw new Error('Failed to hydrate updated staff summary');
         }
-        return summary;
+
+        return hydrateSingleStaffDetail(principal, result.updated, result.managerSummary);
       } catch (error) {
         const constraint = extractPgUniqueConstraint(error);
         if (constraint !== null) {
@@ -701,10 +1267,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
           meta,
         });
 
-        const [summary] = await hydrateStaffRows([updated]);
-        if (!summary) {
-          throw new Error('Failed to hydrate staff summary');
-        }
+        const summary = await hydrateSingleStaffDetail(principal, updated);
         return {
           staff: summary,
           inviteExpiresAt: invited.inviteExpiresAt.toISOString(),
@@ -824,10 +1387,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         meta,
       });
 
-      const [summary] = await hydrateStaffRows([updated]);
-      if (!summary) {
-        throw new Error('Failed to hydrate staff summary');
-      }
+      const summary = await hydrateSingleStaffDetail(principal, updated);
       return {
         staff: summary,
         inviteExpiresAt: resent.inviteExpiresAt.toISOString(),
@@ -938,10 +1498,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         return { saved, ...userResult };
       });
 
-      const [summary] = await hydrateStaffRows([result.saved]);
-      if (!summary) {
-        throw new Error('Failed to hydrate deactivated staff summary');
-      }
+      const summary = await hydrateSingleStaffDetail(principal, result.saved);
 
       return {
         staff: summary,
@@ -1043,10 +1600,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         return { saved, reactivatedLogin, removedRoleCount };
       });
 
-      const [summary] = await hydrateStaffRows([result.saved]);
-      if (!summary) {
-        throw new Error('Failed to hydrate reactivated staff summary');
-      }
+      const summary = await hydrateSingleStaffDetail(principal, result.saved);
 
       return {
         staff: summary,
@@ -1171,10 +1725,7 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
           meta,
         });
 
-        const [summary] = await hydrateStaffRows([updated]);
-        if (!summary) {
-          throw new Error('Failed to hydrate staff summary after login reset');
-        }
+        const summary = await hydrateSingleStaffDetail(principal, updated);
 
         return {
           staff: summary,
@@ -1200,6 +1751,208 @@ export function createStaffService(deps: CreateStaffServiceDeps): StaffService {
         }
         throw error;
       }
+    },
+
+    async getStaffPhoto(principal, staffId) {
+      const [row] = await db
+        .select({
+          id: staff.id,
+          branchId: staff.branchId,
+          userId: staff.userId,
+        })
+        .from(staff)
+        .where(eq(staff.id, staffId))
+        .limit(1);
+
+      if (!row) {
+        // Deny callers without any staff read permission before disclosing existence.
+        if (!hasPermission(principal, HR_PERMISSIONS.STAFF_READ, 'any')) {
+          throw AppError.forbidden();
+        }
+        throw AppError.notFound('Staff member not found');
+      }
+
+      const isOwnRecord = row.userId !== null && row.userId === principal.userId;
+      const canReadBranch = hasPermission(principal, HR_PERMISSIONS.STAFF_READ, row.branchId);
+      if (!isOwnRecord && !canReadBranch) {
+        throw AppError.forbidden();
+      }
+
+      const photo = await photoStore.getPhoto(row.id);
+      if (!photo) {
+        throw AppError.notFound('Staff profile photo not found');
+      }
+      return photo;
+    },
+
+    async uploadStaffPhoto(principal, staffId, rawBuffer, meta) {
+      if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, 'any')) {
+        throw AppError.forbidden();
+      }
+
+      // Preflight authorization and active check BEFORE consuming upload quota or CPU on sharp.
+      const [preflight] = await db
+        .select({
+          id: staff.id,
+          branchId: staff.branchId,
+          isActive: staff.isActive,
+        })
+        .from(staff)
+        .where(eq(staff.id, staffId))
+        .limit(1);
+
+      if (!preflight) {
+        throw AppError.notFound('Staff member not found');
+      }
+      if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, preflight.branchId)) {
+        throw AppError.forbidden();
+      }
+      if (!preflight.isActive) {
+        throw AppError.conflict('Cannot upload a profile photo for a deactivated staff member');
+      }
+
+      const currentTime = now();
+      await rateLimiter.consume(
+        RATE_LIMIT_POLICIES.staffPhotoUpload,
+        { ip: meta?.ipAddress ?? 'unknown', accountKey: principal.userId },
+        currentTime,
+      );
+
+      // Validate magic bytes, decode, strip EXIF/GPS, crop/resize 512x512, re-encode WebP.
+      const processed = await processStaffPhoto(rawBuffer);
+
+      return db.transaction(async (tx) => {
+        const [locked] = await tx
+          .select({
+            id: staff.id,
+            branchId: staff.branchId,
+            isActive: staff.isActive,
+          })
+          .from(staff)
+          .where(eq(staff.id, staffId))
+          .for('update');
+
+        if (!locked) {
+          throw AppError.notFound('Staff member not found');
+        }
+        if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, locked.branchId)) {
+          throw AppError.forbidden();
+        }
+        if (!locked.isActive) {
+          throw AppError.conflict('Cannot upload a profile photo for a deactivated staff member');
+        }
+
+        const { previousSha256 } = await photoStore.upsertPhoto(
+          {
+            staffId: locked.id,
+            contentType: processed.contentType,
+            byteSize: processed.byteSize,
+            sha256: processed.sha256,
+            data: processed.data,
+            now: currentTime,
+          },
+          tx,
+        );
+
+        await tx
+          .update(staff)
+          .set({ updatedAt: currentTime })
+          .where(eq(staff.id, locked.id));
+
+        await auditService.record(
+          {
+            actorUserId: principal.userId,
+            branchId: locked.branchId,
+            action: 'hr.staff.photo_updated',
+            targetType: 'staff',
+            targetId: locked.id,
+            outcome: 'success',
+            metadata: {
+              contentType: processed.contentType,
+              byteSize: processed.byteSize,
+              sha256: processed.sha256,
+              previousSha256,
+              replaced: previousSha256 !== null,
+            },
+            ipAddress: meta?.ipAddress ?? null,
+            userAgent: meta?.userAgent ?? null,
+            requestId: meta?.requestId ?? null,
+          },
+          tx,
+        );
+
+        return {
+          staffId: locked.id,
+          photoVersion: processed.photoVersion,
+          contentType: processed.contentType,
+          byteSize: processed.byteSize,
+          updatedAt: currentTime.toISOString(),
+        };
+      });
+    },
+
+    async deleteStaffPhoto(principal, staffId, meta) {
+      if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, 'any')) {
+        throw AppError.forbidden();
+      }
+
+      const currentTime = now();
+
+      return db.transaction(async (tx) => {
+        const [locked] = await tx
+          .select({
+            id: staff.id,
+            branchId: staff.branchId,
+            isActive: staff.isActive,
+          })
+          .from(staff)
+          .where(eq(staff.id, staffId))
+          .for('update');
+
+        if (!locked) {
+          throw AppError.notFound('Staff member not found');
+        }
+        if (!hasPermission(principal, HR_PERMISSIONS.STAFF_WRITE, locked.branchId)) {
+          throw AppError.forbidden();
+        }
+        if (!locked.isActive) {
+          throw AppError.conflict('Cannot remove a profile photo for a deactivated staff member');
+        }
+
+        const { previousSha256 } = await photoStore.deletePhoto(locked.id, tx);
+        if (previousSha256 === null) {
+          throw AppError.notFound('Staff profile photo not found');
+        }
+
+        await tx
+          .update(staff)
+          .set({ updatedAt: currentTime })
+          .where(eq(staff.id, locked.id));
+
+        await auditService.record(
+          {
+            actorUserId: principal.userId,
+            branchId: locked.branchId,
+            action: 'hr.staff.photo_removed',
+            targetType: 'staff',
+            targetId: locked.id,
+            outcome: 'success',
+            metadata: {
+              previousSha256,
+            },
+            ipAddress: meta?.ipAddress ?? null,
+            userAgent: meta?.userAgent ?? null,
+            requestId: meta?.requestId ?? null,
+          },
+          tx,
+        );
+
+        return {
+          staffId: locked.id,
+          photoVersion: null,
+          deleted: true,
+        };
+      });
     },
   };
 }

@@ -1,17 +1,23 @@
 import {
+  EMPLOYMENT_TYPE_LABELS,
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
+  STAFF_GENDER_LABELS,
+  STAFF_PHOTO_ALLOWED_MIME_TYPES,
   type AuthMeResponse,
   type ResetStaffLoginResponse,
+  type StaffDetail,
   type StaffSummary,
 } from '@eye-clinic/shared';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { fetchBranches } from '../../api/branches.js';
 import {
   createStaffLogin,
+  deleteStaffPhoto,
   fetchStaffById,
   resendStaffInvite,
   resetStaffLogin,
+  uploadStaffPhoto,
 } from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { FloatingField } from '../../components/FloatingField.js';
@@ -22,24 +28,28 @@ import { hasAnyPermission, hasPermissionForBranch, isGlobalAdminUser } from '../
 import { ReauthDialog } from '../auth/components/ReauthDialog.js';
 import { formatAuthError, isReauthRequiredError } from '../auth/errors.js';
 import { StaffRolesCard } from '../roles/StaffRolesCard.js';
+import { StaffAvatar } from './StaffAvatar.js';
 import { StaffFormDialog, type StaffBranchOption } from './StaffFormDialog.js';
 import {
   DeactivateStaffDialog,
   ReactivateStaffDialog,
   ResetStaffLoginDialog,
 } from './StaffLifecycleDialogs.js';
-import { formatLoginStatusBadge } from './StaffPage.js';
+import { combineStaffWarnings, formatLoginStatusBadge } from './StaffPage.js';
+import { validateStaffPhotoFile } from './StaffPhotoPicker.js';
 
 export type StaffDetailPageProps = {
   me: AuthMeResponse;
   staffId: string;
   onNavigate: (path: string) => void;
   /** Optional initial staff record (used by render tests). */
-  initialStaff?: StaffSummary;
+  initialStaff?: StaffDetail;
   /** Optional initial writable branches (used by render tests). */
   initialBranches?: readonly StaffBranchOption[];
   /** Optional initial banner notice (used by render tests). */
   initialBanner?: { kind: 'success' | 'warn'; text: string } | null;
+  /** Optional initial load error (used by render tests). */
+  initialError?: string | null;
 };
 
 function formatDateTime(iso: string | null): string {
@@ -52,6 +62,7 @@ function formatDateTime(iso: string | null): string {
 export function resolveStaffDetailEditFeedback(
   previousStaff: Pick<StaffSummary, 'branchId' | 'email' | 'loginStatus'>,
   saved: Pick<StaffSummary, 'branchId' | 'firstName' | 'lastName' | 'email' | 'loginStatus'>,
+  photoWarning?: string | null,
 ): { kind: 'warn' | 'toast'; text: string } {
   const invitedEmailChanged =
     previousStaff.loginStatus.state === 'invited' && saved.email !== previousStaff.email;
@@ -60,17 +71,18 @@ export function resolveStaffDetailEditFeedback(
     ? ' Role assignments do not move automatically — review their branch roles below.'
     : '';
 
+  let editWarn: string | null = null;
   if (invitedEmailChanged) {
-    return {
-      kind: 'warn',
-      text: `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — click Resend invite to email a fresh link.${transferNote}`,
-    };
+    editWarn = `Updated staff record and login email to ${saved.loginStatus.loginEmail ?? saved.email}. Any pending invite or reset links were voided — click Resend invite to email a fresh link.${transferNote}`;
+  } else if (transferred) {
+    editWarn = `Updated staff record for ${saved.firstName} ${saved.lastName}.${transferNote}`;
   }
 
-  if (transferred) {
+  const combinedWarn = combineStaffWarnings(editWarn, photoWarning);
+  if (combinedWarn) {
     return {
       kind: 'warn',
-      text: `Updated staff record for ${saved.firstName} ${saved.lastName}.${transferNote}`,
+      text: combinedWarn,
     };
   }
 
@@ -108,18 +120,28 @@ export function StaffDetailPage({
   initialStaff,
   initialBranches,
   initialBanner = null,
+  initialError = null,
 }: StaffDetailPageProps) {
   const canReadStaff = hasAnyPermission(me, HR_PERMISSIONS.STAFF_READ);
   const canReadBranches = hasAnyPermission(me, PLATFORM_PERMISSIONS.BRANCHES_READ);
 
   const toast = useToast();
   const inviteEmailInputId = useId();
-  const [record, setRecord] = useState<StaffSummary | null>(initialStaff ?? null);
+  const [rawRecord, setRecord] = useState<StaffDetail | null>(() =>
+    initialStaff && initialStaff.id === staffId ? initialStaff : null,
+  );
+  // Structurally guarantee a stale staff profile from a previous route `staffId`
+  // can never be rendered while loading or after a failed fetch.
+  const record = rawRecord && rawRecord.id === staffId ? rawRecord : null;
   const [branches, setBranches] = useState<StaffBranchOption[]>(() =>
     initialBranches ? [...initialBranches] : [],
   );
-  const [loading, setLoading] = useState(initialStaff === undefined && canReadStaff);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(
+    (initialStaff === undefined || initialStaff.id !== staffId) &&
+      initialError === null &&
+      canReadStaff,
+  );
+  const [error, setError] = useState<string | null>(initialError);
   const [banner, setBanner] = useState<{ kind: 'success' | 'warn'; text: string } | null>(
     initialBanner,
   );
@@ -137,6 +159,9 @@ export function StaffDetailPage({
   const [rolesRefreshKey, setRolesRefreshKey] = useState(0);
   const [inviteEmailInput, setInviteEmailInput] = useState('');
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputId = useId();
 
   useEffect(() => {
     setReauthenticatedUntil(me.reauthenticatedUntil);
@@ -153,6 +178,7 @@ export function StaffDetailPage({
         setRecord(res);
       } catch (err: unknown) {
         if (signal?.aborted) return;
+        setRecord(null);
         setError(formatAuthError(err, 'Could not load staff details.'));
       } finally {
         if (!signal?.aborted) {
@@ -165,6 +191,14 @@ export function StaffDetailPage({
 
   useEffect(() => {
     if (!canReadStaff) return;
+    // Clear any previously loaded staff record and transient UI state before fetching the new staffId.
+    setRecord(null);
+    setBanner(null);
+    setError(null);
+    setEditOpen(false);
+    setDeactivateOpen(false);
+    setReactivateOpen(false);
+    setResetLoginOpen(false);
     const controller = new AbortController();
     void loadRecord(controller.signal);
     return () => controller.abort();
@@ -370,6 +404,47 @@ export function StaffDetailPage({
     }
   }
 
+  async function handleDirectPhotoSelect(file: File | undefined) {
+    if (!record || !file) return;
+    const validationError = validateStaffPhotoFile(file);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setError(null);
+    setBanner(null);
+    setPhotoBusy(true);
+    try {
+      const saved = await uploadStaffPhoto(record.id, file);
+      setRecord((prev) =>
+        prev
+          ? { ...prev, photoVersion: saved.photoVersion, updatedAt: saved.updatedAt }
+          : prev,
+      );
+      toast.success('Profile photo updated.');
+    } catch (err: unknown) {
+      setError(formatAuthError(err, 'Could not upload profile photo.'));
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  async function handleDirectPhotoRemove() {
+    if (!record || !record.photoVersion) return;
+    setError(null);
+    setBanner(null);
+    setPhotoBusy(true);
+    try {
+      await deleteStaffPhoto(record.id);
+      setRecord((prev) => (prev ? { ...prev, photoVersion: null } : prev));
+      toast.success('Profile photo removed.');
+    } catch (err: unknown) {
+      setError(formatAuthError(err, 'Could not remove profile photo.'));
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
   return (
     <div className="dashboard-stack">
       <div className="detail-breadcrumb">
@@ -404,7 +479,7 @@ export function StaffDetailPage({
       ) : record ? (
         <>
           <PageHeader
-            title={`${record.firstName} ${record.lastName}`}
+            title={[record.firstName, record.middleName, record.lastName].filter(Boolean).join(' ')}
             description={`${record.jobTitle} · ${record.branchName} (${record.employeeCode})`}
             actions={
               <>
@@ -448,10 +523,85 @@ export function StaffDetailPage({
             }
           />
 
+          <section className="security-card staff-detail-photo-card" aria-label="Profile photo">
+            <div className="staff-detail-identity">
+              <StaffAvatar
+                staffId={record.id}
+                photoVersion={record.photoVersion}
+                firstName={record.firstName}
+                lastName={record.lastName}
+                size="lg"
+                tone={
+                  !record.isActive
+                    ? 'inactive'
+                    : record.loginStatus.state === 'active'
+                      ? 'brand'
+                      : 'default'
+                }
+              />
+              <div className="staff-detail-identity-meta">
+                <p className="staff-detail-identity-label">
+                  {record.photoVersion ? 'Profile photo on file' : 'No profile photo uploaded'}
+                </p>
+                <p className="field-hint">
+                  {canEditRecord
+                    ? 'JPEG, PNG, or WebP up to 2 MB. Automatically cropped to 512×512 WebP with metadata stripped.'
+                    : 'Staff profile photo (managed by authorized HR staff).'}
+                </p>
+                {canEditRecord ? (
+                  <div className="btn-row" style={{ marginBlockStart: '0.5rem' }}>
+                    <input
+                      ref={photoInputRef}
+                      id={photoInputId}
+                      type="file"
+                      accept={STAFF_PHOTO_ALLOWED_MIME_TYPES.join(',')}
+                      className="visually-hidden"
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      disabled={photoBusy}
+                      onChange={(event) => {
+                        void handleDirectPhotoSelect(event.target.files?.[0]);
+                        event.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm t-press t-focus-ring"
+                      disabled={photoBusy}
+                      aria-busy={photoBusy || undefined}
+                      onClick={() => photoInputRef.current?.click()}
+                    >
+                      {photoBusy ? (
+                        <>
+                          <Spinner size={14} decorative />
+                          <span>Updating…</span>
+                        </>
+                      ) : record.photoVersion ? (
+                        'Change photo'
+                      ) : (
+                        'Upload photo'
+                      )}
+                    </button>
+                    {record.photoVersion ? (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm t-press t-focus-ring"
+                        disabled={photoBusy}
+                        onClick={() => void handleDirectPhotoRemove()}
+                      >
+                        Remove photo
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </section>
+
           <div className="security-grid">
             <section className="security-card" aria-labelledby="staff-profile-heading">
               <div className="security-card-header">
-                <h2 id="staff-profile-heading">Employment &amp; contact</h2>
+                <h2 id="staff-profile-heading">Employment</h2>
                 <span className="status-badge" data-state={record.isActive ? 'ok' : 'neutral'}>
                   {record.isActive ? 'Active' : 'Inactive'}
                 </span>
@@ -479,19 +629,56 @@ export function StaffDetailPage({
                   <dd>{record.department ?? <span className="muted-dash">—</span>}</dd>
                 </div>
                 <div className="detail-dl-row">
-                  <dt>Work email</dt>
-                  <dd>{record.email ?? <span className="muted-dash">—</span>}</dd>
+                  <dt>Employment type</dt>
+                  <dd>
+                    {record.employmentType ? (
+                      EMPLOYMENT_TYPE_LABELS[record.employmentType]
+                    ) : (
+                      <span className="muted-dash">—</span>
+                    )}
+                  </dd>
                 </div>
                 <div className="detail-dl-row">
-                  <dt>Phone</dt>
-                  <dd className="tabular-nums">
-                    {record.phone ?? <span className="muted-dash">—</span>}
+                  <dt>Reporting manager</dt>
+                  <dd>
+                    {record.manager ? (
+                      <>
+                        {record.manager.canView ? (
+                          <a
+                            href={`/staff/${record.manager.id}`}
+                            className="staff-manager-link t-focus-ring"
+                            onClick={(event) => {
+                              event.preventDefault();
+                              onNavigate(`/staff/${record.manager!.id}`);
+                            }}
+                          >
+                            {record.manager.firstName} {record.manager.lastName}
+                          </a>
+                        ) : (
+                          <span>
+                            {record.manager.firstName} {record.manager.lastName}
+                          </span>
+                        )}{' '}
+                        <span className="field-hint">
+                          ({record.manager.jobTitle}
+                          {record.manager.isActive ? '' : ' · Inactive'})
+                        </span>
+                      </>
+                    ) : (
+                      <span className="muted-dash">—</span>
+                    )}
                   </dd>
                 </div>
                 <div className="detail-dl-row">
                   <dt>Hire date</dt>
                   <dd className="tabular-nums">
                     {record.hireDate ?? <span className="muted-dash">—</span>}
+                  </dd>
+                </div>
+                <div className="detail-dl-row">
+                  <dt>Probation end date</dt>
+                  <dd className="tabular-nums">
+                    {record.probationEndDate ?? <span className="muted-dash">—</span>}
                   </dd>
                 </div>
                 <div className="detail-dl-row">
@@ -509,6 +696,108 @@ export function StaffDetailPage({
                   </div>
                 ) : null}
               </dl>
+            </section>
+
+            <section className="security-card" aria-labelledby="staff-contact-heading">
+              <div className="security-card-header">
+                <h2 id="staff-contact-heading">Contact &amp; emergency contact</h2>
+              </div>
+
+              <dl className="detail-dl">
+                <div className="detail-dl-row">
+                  <dt>Work email</dt>
+                  <dd>{record.email ?? <span className="muted-dash">—</span>}</dd>
+                </div>
+                <div className="detail-dl-row">
+                  <dt>Work phone</dt>
+                  <dd className="tabular-nums">
+                    {record.phone ?? <span className="muted-dash">—</span>}
+                  </dd>
+                </div>
+                <div className="detail-dl-row">
+                  <dt>Emergency contact</dt>
+                  <dd>
+                    {record.emergencyContactName ? (
+                      <>
+                        {record.emergencyContactName}
+                        {record.emergencyContactRelationship ? (
+                          <span className="field-hint">
+                            {' '}
+                            ({record.emergencyContactRelationship})
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="muted-dash">—</span>
+                    )}
+                  </dd>
+                </div>
+                <div className="detail-dl-row">
+                  <dt>Emergency phone</dt>
+                  <dd className="tabular-nums">
+                    {record.emergencyContactPhone ?? <span className="muted-dash">—</span>}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+
+            <section className="security-card" aria-labelledby="staff-sensitive-heading">
+              <div className="security-card-header">
+                <h2 id="staff-sensitive-heading">Sensitive personal details</h2>
+                <span
+                  className="status-badge"
+                  data-state={record.canReadSensitive ? 'info' : 'neutral'}
+                >
+                  {record.canReadSensitive ? 'Permitted' : 'Restricted'}
+                </span>
+              </div>
+
+              {record.canReadSensitive ? (
+                <dl className="detail-dl">
+                  <div className="detail-dl-row">
+                    <dt>Date of birth</dt>
+                    <dd className="tabular-nums">
+                      {record.dateOfBirth ?? <span className="muted-dash">—</span>}
+                    </dd>
+                  </div>
+                  <div className="detail-dl-row">
+                    <dt>Gender</dt>
+                    <dd>
+                      {record.gender ? (
+                        STAFF_GENDER_LABELS[record.gender]
+                      ) : (
+                        <span className="muted-dash">—</span>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="detail-dl-row">
+                    <dt>Personal email</dt>
+                    <dd>{record.personalEmail ?? <span className="muted-dash">—</span>}</dd>
+                  </div>
+                  <div className="detail-dl-row">
+                    <dt>National ID</dt>
+                    <dd className="tabular-nums">
+                      {record.nationalIdNumber ? (
+                        <span className="code-pill tabular-nums">{record.nationalIdNumber}</span>
+                      ) : (
+                        <span className="muted-dash">—</span>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="detail-dl-row">
+                    <dt>Residential address</dt>
+                    <dd className="detail-dl-pre">
+                      {record.residentialAddress ?? <span className="muted-dash">—</span>}
+                    </dd>
+                  </div>
+                </dl>
+              ) : (
+                <p className="field-hint">
+                  Sensitive personal details (date of birth, gender, personal email, national ID,
+                  and residential address) require the <code>hr.staff.sensitive.read</code>{' '}
+                  permission for this branch.
+                </p>
+              )}
             </section>
 
             <section className="security-card" aria-labelledby="staff-login-heading">
@@ -647,8 +936,12 @@ export function StaffDetailPage({
               me={me}
               staff={record}
               writableBranches={writableBranches}
-              onSaved={(saved) => {
-                const feedback = resolveStaffDetailEditFeedback(record, saved);
+              onSaved={(saved, saveMeta) => {
+                const feedback = resolveStaffDetailEditFeedback(
+                  record,
+                  saved,
+                  saveMeta?.photoWarning,
+                );
                 setEditOpen(false);
                 setRecord(saved);
                 if (feedback.kind === 'warn') {

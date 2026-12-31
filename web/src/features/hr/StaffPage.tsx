@@ -1,15 +1,17 @@
 import {
+  EMPLOYMENT_TYPE_LABELS,
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
   type AuthMeResponse,
   type CreateStaffResponse,
+  type StaffDetail,
   type StaffListResponse,
   type StaffLoginState,
   type StaffSummary,
 } from '@eye-clinic/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchBranches } from '../../api/branches.js';
-import { fetchStaffList } from '../../api/staff.js';
+import { fetchStaffById, fetchStaffList } from '../../api/staff.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
 import { RowActionsMenu, type RowActionItem } from '../../components/RowActionsMenu.js';
@@ -21,7 +23,14 @@ import {
   hasPermissionForBranch,
 } from '../auth/access.js';
 import { formatAuthError } from '../auth/errors.js';
-import { StaffFormDialog, type StaffBranchOption } from './StaffFormDialog.js';
+import { getStaffInitials, StaffAvatar } from './StaffAvatar.js';
+import {
+  StaffFormDialog,
+  type StaffBranchOption,
+  type StaffSaveMeta,
+} from './StaffFormDialog.js';
+
+export { getStaffInitials };
 
 type StatusFilter = 'all' | 'active' | 'inactive';
 
@@ -37,6 +46,80 @@ export type StaffPageProps = {
   /** Optional initial warning banner text (used by render tests). */
   initialWarnBanner?: string | null;
 };
+
+export function combineStaffWarnings(
+  ...warnings: ReadonlyArray<string | null | undefined>
+): string | null {
+  const parts = warnings
+    .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+    .filter((entry) => entry.length > 0);
+  return parts.length > 0 ? parts.join(' ') : null;
+}
+
+export function resolveStaffSaveFeedback(params: {
+  previousStaff: Pick<StaffSummary, 'branchId' | 'email' | 'loginStatus'> | null;
+  saved: Pick<
+    CreateStaffResponse,
+    | 'branchId'
+    | 'branchName'
+    | 'employeeCode'
+    | 'firstName'
+    | 'lastName'
+    | 'email'
+    | 'loginStatus'
+    | 'inviteEmailSent'
+    | 'warning'
+  >;
+  photoWarning?: string | null;
+}): { warnBanner: string | null; toast: { text: string; durationMs?: number } | null } {
+  const { previousStaff, saved, photoWarning } = params;
+
+  if (previousStaff !== null) {
+    const editFeedback = resolveStaffEditFeedback(previousStaff, saved);
+    const combinedWarn = combineStaffWarnings(
+      editFeedback.kind === 'warn' ? editFeedback.text : null,
+      photoWarning,
+    );
+    if (combinedWarn) {
+      return { warnBanner: combinedWarn, toast: null };
+    }
+    return { warnBanner: null, toast: { text: editFeedback.text } };
+  }
+
+  const inviteWarn =
+    saved.inviteEmailSent === false
+      ? `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}), but ${saved.warning ?? 'the invite email was not sent — open their profile and use Resend invite.'}`
+      : null;
+
+  const combinedCreateWarn = combineStaffWarnings(inviteWarn, photoWarning);
+  if (combinedCreateWarn) {
+    const inviteSuccessToast =
+      !inviteWarn && saved.loginStatus.state === 'invited' && saved.loginStatus.loginEmail
+        ? {
+            text: `Emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`,
+            durationMs: 6500,
+          }
+        : null;
+    return { warnBanner: combinedCreateWarn, toast: inviteSuccessToast };
+  }
+
+  if (saved.loginStatus.state === 'invited' && saved.loginStatus.loginEmail) {
+    return {
+      warnBanner: null,
+      toast: {
+        text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`,
+        durationMs: 6500,
+      },
+    };
+  }
+
+  return {
+    warnBanner: null,
+    toast: {
+      text: `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
+    },
+  };
+}
 
 export function resolveStaffEditFeedback(
   previousStaff: Pick<StaffSummary, 'branchId' | 'email' | 'loginStatus'>,
@@ -73,12 +156,6 @@ export function resolveStaffEditFeedback(
 }
 
 const PAGE_SIZE = 20;
-
-export function getStaffInitials(firstName: string, lastName: string): string {
-  const first = firstName.trim().charAt(0);
-  const last = lastName.trim().charAt(0);
-  return `${first}${last}`.toUpperCase() || 'ST';
-}
 
 export function formatLoginStatusBadge(state: StaffLoginState): {
   label: string;
@@ -145,7 +222,8 @@ export function StaffPage({
   const [appliedSearch, setAppliedSearch] = useState('');
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingStaff, setEditingStaff] = useState<StaffSummary | null>(null);
+  const [editingStaff, setEditingStaff] = useState<StaffDetail | null>(null);
+  const [loadingEditId, setLoadingEditId] = useState<string | null>(null);
 
   const readableBranches = useMemo(
     () =>
@@ -247,37 +325,34 @@ export function StaffPage({
     setDialogOpen(true);
   }
 
-  function openEditDialog(record: StaffSummary) {
+  async function openEditDialog(record: StaffSummary) {
+    if (loadingEditId !== null) return;
     setWarnBanner(null);
-    setEditingStaff(record);
-    setDialogOpen(true);
+    setError(null);
+    setLoadingEditId(record.id);
+    try {
+      const detail = await fetchStaffById(record.id);
+      setEditingStaff(detail);
+      setDialogOpen(true);
+    } catch (err: unknown) {
+      setError(formatAuthError(err, 'Could not load staff details for editing.'));
+    } finally {
+      setLoadingEditId(null);
+    }
   }
 
-  async function handleSaved(saved: CreateStaffResponse) {
+  async function handleSaved(saved: CreateStaffResponse, saveMeta?: StaffSaveMeta) {
     const previousStaff = editingStaff;
     setDialogOpen(false);
     setEditingStaff(null);
-    if (previousStaff !== null) {
-      const feedback = resolveStaffEditFeedback(previousStaff, saved);
-      if (feedback.kind === 'warn') {
-        setWarnBanner(feedback.text);
-      } else {
-        setWarnBanner(null);
-        toast.success(feedback.text);
-      }
-    } else if (saved.inviteEmailSent === false) {
-      setWarnBanner(
-        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}), but ${saved.warning ?? 'the invite email was not sent — open their profile and use Resend invite.'}`,
-      );
-    } else if (saved.loginStatus.state === 'invited' && saved.loginStatus.loginEmail) {
-      toast.success(
-        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}) and emailed a 72-hour invite to ${saved.loginStatus.loginEmail}.`,
-        6500,
-      );
-    } else {
-      toast.success(
-        `Created staff record for ${saved.firstName} ${saved.lastName} (${saved.employeeCode}).`,
-      );
+    const outcome = resolveStaffSaveFeedback({
+      previousStaff,
+      saved,
+      photoWarning: saveMeta?.photoWarning,
+    });
+    setWarnBanner(outcome.warnBanner);
+    if (outcome.toast) {
+      toast.success(outcome.toast.text, outcome.toast.durationMs);
     }
     await loadStaff();
   }
@@ -574,12 +649,21 @@ export function StaffPage({
                       <tr key={record.id}>
                         <th scope="row">
                           <div className="staff-identity">
-                            <span
-                              className={`staff-avatar${!record.isActive ? ' staff-avatar--inactive' : record.loginStatus.state === 'active' ? ' staff-avatar--brand' : ''}`}
-                              aria-hidden="true"
-                            >
-                              {getStaffInitials(record.firstName, record.lastName)}
-                            </span>
+                            <StaffAvatar
+                              staffId={record.id}
+                              photoVersion={record.photoVersion}
+                              firstName={record.firstName}
+                              lastName={record.lastName}
+                              size="sm"
+                              tone={
+                                !record.isActive
+                                  ? 'inactive'
+                                  : record.loginStatus.state === 'active'
+                                    ? 'brand'
+                                    : 'default'
+                              }
+                              decorative
+                            />
                             <div className="staff-name-cell">
                               <a
                                 href={`/staff/${record.id}`}
@@ -601,8 +685,17 @@ export function StaffPage({
                         <td>
                           <div className="staff-job-cell">
                             <div>{record.jobTitle}</div>
-                            {record.department ? (
-                              <div className="field-hint">{record.department}</div>
+                            {record.department || record.employmentType ? (
+                              <div className="field-hint">
+                                {[
+                                  record.department,
+                                  record.employmentType
+                                    ? EMPLOYMENT_TYPE_LABELS[record.employmentType]
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </div>
                             ) : null}
                           </div>
                         </td>
@@ -635,9 +728,10 @@ export function StaffPage({
                                   ? [
                                       {
                                         id: 'edit',
-                                        label: 'Edit',
+                                        label: loadingEditId === record.id ? 'Loading…' : 'Edit',
                                         icon: 'edit',
-                                        onSelect: () => openEditDialog(record),
+                                        disabled: loadingEditId !== null,
+                                        onSelect: () => void openEditDialog(record),
                                       } satisfies RowActionItem,
                                     ]
                                   : []),
@@ -687,7 +781,7 @@ export function StaffPage({
           me={me}
           staff={editingStaff}
           writableBranches={writableBranches}
-          onSaved={(saved) => void handleSaved(saved)}
+          onSaved={(saved, saveMeta) => void handleSaved(saved, saveMeta)}
           onCancel={() => {
             setDialogOpen(false);
             setEditingStaff(null);

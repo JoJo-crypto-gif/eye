@@ -98,9 +98,11 @@ describe('@eye-clinic/shared', () => {
     const staff = bySlug.get(STARTING_ROLE_SLUGS.STAFF)!;
 
     expect(admin.permissions).toEqual([...ALL_PERMISSIONS]);
+    expect(hr.permissions).toContain(HR_PERMISSIONS.STAFF_SENSITIVE_READ);
     expect(hr.permissions).not.toContain(PLATFORM_PERMISSIONS.BRANCHES_MANAGE);
     expect(branchManager.permissions).not.toContain(PLATFORM_PERMISSIONS.AUDIT_LOGS_READ);
     expect(branchManager.permissions).not.toContain(HR_PERMISSIONS.STAFF_WRITE);
+    expect(branchManager.permissions).not.toContain(HR_PERMISSIONS.STAFF_SENSITIVE_READ);
     expect(staff.permissions).toEqual([]);
 
     // HR must hold every permission of Branch Manager and Staff Member

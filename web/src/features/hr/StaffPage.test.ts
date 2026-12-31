@@ -3,6 +3,7 @@ import {
   HR_PERMISSIONS,
   PLATFORM_PERMISSIONS,
   type AuthMeResponse,
+  type StaffDetail,
   type StaffListResponse,
   type StaffSummary,
 } from '@eye-clinic/shared';
@@ -16,6 +17,7 @@ import {
 } from './StaffDetailPage.js';
 import {
   BRANCH_TRANSFER_ROLES_NOTICE,
+  buildUpdateStaffManagerField,
   isBranchTransferSelection,
   StaffFormDialog,
 } from './StaffFormDialog.js';
@@ -24,7 +26,14 @@ import {
   ReactivateStaffDialog,
   ResetStaffLoginDialog,
 } from './StaffLifecycleDialogs.js';
-import { getStaffInitials, resolveStaffEditFeedback, StaffPage } from './StaffPage.js';
+import {
+  combineStaffWarnings,
+  getStaffInitials,
+  resolveStaffEditFeedback,
+  resolveStaffSaveFeedback,
+  StaffPage,
+} from './StaffPage.js';
+import { validateStaffPhotoFile } from './StaffPhotoPicker.js';
 
 const BRANCH_A = '01950000-0000-7000-8000-000000000101';
 const BRANCH_B = '01950000-0000-7000-8000-000000000102';
@@ -37,17 +46,46 @@ const activeStaffRecord: StaffSummary = {
   userId: null,
   employeeCode: 'EMP-001',
   firstName: 'Ada',
+  middleName: 'Augusta',
   lastName: 'Lovelace',
   email: 'ada@clinic.example',
   phone: '+1 (555) 010-2001',
   jobTitle: 'Senior Optometrist',
   department: 'Clinical Optometry',
+  employmentType: 'full_time',
+  managerStaffId: null,
+  manager: null,
   hireDate: '2026-01-15',
+  probationEndDate: '2026-04-15',
+  emergencyContactName: 'Charles Babbage',
+  emergencyContactRelationship: 'Colleague',
+  emergencyContactPhone: '+1 (555) 010-9999',
+  photoVersion: 'a1b2c3d4e5f60718',
   isActive: true,
   deactivatedAt: null,
   loginStatus: { state: 'none', userId: null, loginEmail: null },
   createdAt: '2026-12-29T10:00:00.000Z',
   updatedAt: '2026-12-29T10:00:00.000Z',
+};
+
+const activeStaffDetailPermitted: StaffDetail = {
+  ...activeStaffRecord,
+  canReadSensitive: true,
+  dateOfBirth: '1990-05-12',
+  gender: 'female',
+  residentialAddress: '12 Vision Avenue, Accra',
+  personalEmail: 'ada.personal@example.org',
+  nationalIdNumber: 'GHA-123456789-0',
+};
+
+const activeStaffDetailRestricted: StaffDetail = {
+  ...activeStaffRecord,
+  canReadSensitive: false,
+  dateOfBirth: null,
+  gender: null,
+  residentialAddress: null,
+  personalEmail: null,
+  nationalIdNumber: null,
 };
 
 const inactiveStaffRecord: StaffSummary = {
@@ -58,12 +96,21 @@ const inactiveStaffRecord: StaffSummary = {
   userId: '01950000-0000-7000-8000-000000000302',
   employeeCode: 'EMP-002',
   firstName: 'Grace',
+  middleName: null,
   lastName: 'Hopper',
   email: 'grace@clinic.example',
   phone: null,
   jobTitle: 'Clinic Coordinator',
   department: null,
+  employmentType: 'locum',
+  managerStaffId: null,
+  manager: null,
   hireDate: null,
+  probationEndDate: null,
+  emergencyContactName: null,
+  emergencyContactRelationship: null,
+  emergencyContactPhone: null,
+  photoVersion: null,
   isActive: false,
   deactivatedAt: '2026-12-28T12:00:00.000Z',
   loginStatus: {
@@ -73,6 +120,16 @@ const inactiveStaffRecord: StaffSummary = {
   },
   createdAt: '2026-12-28T10:00:00.000Z',
   updatedAt: '2026-12-28T12:00:00.000Z',
+};
+
+const inactiveStaffDetail: StaffDetail = {
+  ...inactiveStaffRecord,
+  canReadSensitive: true,
+  dateOfBirth: null,
+  gender: null,
+  residentialAddress: null,
+  personalEmail: null,
+  nationalIdNumber: null,
 };
 
 const sampleStaffList: StaffListResponse = {
@@ -100,6 +157,7 @@ const hrBranchAMe: AuthMeResponse = {
         HR_PERMISSIONS.STAFF_READ,
         HR_PERMISSIONS.STAFF_WRITE,
         HR_PERMISSIONS.STAFF_DEACTIVATE,
+        HR_PERMISSIONS.STAFF_SENSITIVE_READ,
         PLATFORM_PERMISSIONS.AUTH_USERS_WRITE,
       ],
     },
@@ -125,6 +183,7 @@ const adminMe: AuthMeResponse = {
         HR_PERMISSIONS.STAFF_READ,
         HR_PERMISSIONS.STAFF_WRITE,
         HR_PERMISSIONS.STAFF_DEACTIVATE,
+        HR_PERMISSIONS.STAFF_SENSITIVE_READ,
         PLATFORM_PERMISSIONS.AUTH_USERS_READ,
         PLATFORM_PERMISSIONS.AUTH_USERS_WRITE,
         PLATFORM_PERMISSIONS.AUTH_ROLES_READ,
@@ -160,8 +219,8 @@ const hrClerkWithoutUsersWriteMe: AuthMeResponse = {
   csrfToken: 'test-csrf',
 };
 
-const invitedStaffRecord: StaffSummary = {
-  ...activeStaffRecord,
+const invitedStaffRecord: StaffDetail = {
+  ...activeStaffDetailPermitted,
   id: '01950000-0000-7000-8000-000000000203',
   userId: '01950000-0000-7000-8000-000000000303',
   employeeCode: 'EMP-003',
@@ -226,6 +285,9 @@ describe('Staff directory and detail UI', () => {
     expect(html).toContain('<th scope="col">Staff member</th>');
     expect(html).toContain('Ada Lovelace');
     expect(html).toContain('staff-avatar');
+    expect(html).toContain('/api/v1/staff/01950000-0000-7000-8000-000000000201/photo?v=a1b2c3d4e5f60718');
+    expect(html).toContain('Profile photo (optional)');
+    expect(html).toContain('t-dropzone');
     expect(html).toContain('directory-toolbar');
     expect(html).toContain('row-actions-trigger');
     expect(html).toContain('aria-haspopup="menu"');
@@ -313,20 +375,30 @@ describe('Staff directory and detail UI', () => {
     const hrActiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
         me: hrBranchAMe,
-        staffId: activeStaffRecord.id,
+        staffId: activeStaffDetailPermitted.id,
         onNavigate: () => {},
-        initialStaff: activeStaffRecord,
+        initialStaff: activeStaffDetailPermitted,
         initialBranches: sampleBranches,
       }),
     );
-    expect(hrActiveHtml).toContain('Ada Lovelace');
+    expect(hrActiveHtml).toContain('Ada Augusta Lovelace');
+    expect(hrActiveHtml).toContain('Profile photo on file');
+    expect(hrActiveHtml).toContain('Change photo');
+    expect(hrActiveHtml).toContain('Remove photo');
     expect(hrActiveHtml).toContain('EMP-001');
     expect(hrActiveHtml).toContain('Main Eye Clinic');
+    expect(hrActiveHtml).toContain('Full-time');
+    expect(hrActiveHtml).toContain('Charles Babbage');
     expect(hrActiveHtml).toContain('2026-01-15');
+    expect(hrActiveHtml).toContain('2026-04-15');
+    expect(hrActiveHtml).toContain('GHA-123456789-0');
+    expect(hrActiveHtml).toContain('1990-05-12');
+    expect(hrActiveHtml).toContain('12 Vision Avenue, Accra');
     expect(hrActiveHtml).toContain('No login');
     expect(hrActiveHtml).toContain('Create login &amp; send invite');
     expect(hrActiveHtml).toContain('Edit details');
     expect(hrActiveHtml).toContain('<dialog');
+    expect(hrActiveHtml).toContain('Sensitive personal details (restricted)');
 
     const hrInvitedHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
@@ -350,35 +422,43 @@ describe('Staff directory and detail UI', () => {
     const clerkActiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
         me: hrClerkWithoutUsersWriteMe,
-        staffId: activeStaffRecord.id,
+        staffId: activeStaffDetailRestricted.id,
         onNavigate: () => {},
-        initialStaff: activeStaffRecord,
+        initialStaff: activeStaffDetailRestricted,
         initialBranches: sampleBranches,
       }),
     );
     expect(clerkActiveHtml).toContain('Edit details');
     expect(clerkActiveHtml).not.toContain('Create login &amp; send invite');
     expect(clerkActiveHtml).not.toContain('Resend invite');
+    expect(clerkActiveHtml).not.toContain('Sensitive personal details (restricted)');
+    expect(clerkActiveHtml).not.toContain('GHA-123456789-0');
 
     const bmActiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
         me: branchManagerMe,
-        staffId: activeStaffRecord.id,
+        staffId: activeStaffDetailRestricted.id,
         onNavigate: () => {},
-        initialStaff: activeStaffRecord,
+        initialStaff: activeStaffDetailRestricted,
         initialBranches: sampleBranches,
       }),
     );
-    expect(bmActiveHtml).toContain('Ada Lovelace');
+    expect(bmActiveHtml).toContain('Ada Augusta Lovelace');
+    expect(bmActiveHtml).toContain('Profile photo on file');
+    expect(bmActiveHtml).not.toContain('Change photo');
+    expect(bmActiveHtml).not.toContain('Remove photo');
+    expect(bmActiveHtml).toContain('Charles Babbage');
+    expect(bmActiveHtml).toContain('hr.staff.sensitive.read');
+    expect(bmActiveHtml).not.toContain('GHA-123456789-0');
     expect(bmActiveHtml).not.toContain('Edit details');
     expect(bmActiveHtml).not.toContain('<dialog');
 
     const hrInactiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
         me: hrBranchAMe,
-        staffId: inactiveStaffRecord.id,
+        staffId: inactiveStaffDetail.id,
         onNavigate: () => {},
-        initialStaff: inactiveStaffRecord,
+        initialStaff: inactiveStaffDetail,
         initialBranches: sampleBranches,
       }),
     );
@@ -394,9 +474,9 @@ describe('Staff directory and detail UI', () => {
     const adminInactiveHtml = renderToStaticMarkup(
       createElement(StaffDetailPage, {
         me: adminMe,
-        staffId: inactiveStaffRecord.id,
+        staffId: inactiveStaffDetail.id,
         onNavigate: () => {},
-        initialStaff: inactiveStaffRecord,
+        initialStaff: inactiveStaffDetail,
         initialBranches: sampleBranches,
       }),
     );
@@ -429,7 +509,7 @@ describe('Staff directory and detail UI', () => {
       createElement(StaffFormDialog, {
         open: true,
         me: adminMe,
-        staff: activeStaffRecord,
+        staff: activeStaffDetailPermitted,
         writableBranches: sampleBranches,
         initialBranchId: BRANCH_B,
         onSaved: () => {},
@@ -566,5 +646,173 @@ describe('Staff directory and detail UI', () => {
       text: 'Invite email was not sent — click Resend invite to try again.',
     });
     expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('validates staff photo file MIME type and size client-side', () => {
+    expect(validateStaffPhotoFile({ type: 'image/jpeg', size: 1024 })).toBeNull();
+    expect(validateStaffPhotoFile({ type: 'image/png', size: 2 * 1024 * 1024 })).toBeNull();
+    expect(validateStaffPhotoFile({ type: 'image/webp', size: 50_000 })).toBeNull();
+    expect(validateStaffPhotoFile({ type: 'image/svg+xml', size: 500 })).toMatch(/JPEG, PNG, or WebP/i);
+    expect(validateStaffPhotoFile({ type: 'application/pdf', size: 500 })).toMatch(/JPEG, PNG, or WebP/i);
+    expect(validateStaffPhotoFile({ type: 'image/png', size: 0 })).toMatch(/empty/i);
+    expect(validateStaffPhotoFile({ type: 'image/jpeg', size: 2 * 1024 * 1024 + 1 })).toMatch(/2 MB/i);
+  });
+
+  it('omits unchanged managerStaffId on edit, renders valid /v pattern, hides file inputs from tab order, handles cross-branch manager canView, clears stale profiles, and combines warnings', () => {
+    const managerIdA = '01950000-0000-7000-8000-000000000901';
+    const managerIdB = '01950000-0000-7000-8000-000000000902';
+
+    // 1. Unchanged managerStaffId is omitted on edit PATCH; changed or cleared values are sent
+    expect(buildUpdateStaffManagerField(managerIdA, managerIdA)).toEqual({});
+    expect(buildUpdateStaffManagerField(null, '')).toEqual({});
+    expect(buildUpdateStaffManagerField(managerIdA, managerIdB)).toEqual({
+      managerStaffId: managerIdB,
+    });
+    expect(buildUpdateStaffManagerField(managerIdA, '')).toEqual({
+      managerStaffId: null,
+    });
+
+    // 2. StaffFormDialog employeeCode pattern is valid under browser RegExp `/v` mode, and hidden file input is removed from Tab order
+    const formHtml = renderToStaticMarkup(
+      createElement(StaffFormDialog, {
+        open: true,
+        me: adminMe,
+        staff: activeStaffDetailPermitted,
+        writableBranches: sampleBranches,
+        onSaved: () => {},
+        onCancel: () => {},
+      }),
+    );
+    const employeeCodeInputMatch = formHtml.match(/<input[^>]*name="employeeCode"[^>]*>/);
+    expect(employeeCodeInputMatch).not.toBeNull();
+    const patternMatch = employeeCodeInputMatch![0].match(/pattern="([^"]+)"/);
+    expect(patternMatch).not.toBeNull();
+    expect(patternMatch![1]).toBe('[A-Za-z0-9_\\-]+');
+    const compiledV = new RegExp(`^(?:${patternMatch![1]})$`, 'v');
+    expect(compiledV.test('EMP-001_A')).toBe(true);
+    expect(compiledV.test('EMP 001')).toBe(false);
+
+    const formFileInputMatch = formHtml.match(/<input[^>]*type="file"[^>]*>/);
+    expect(formFileInputMatch).not.toBeNull();
+    expect(formFileInputMatch![0]).toContain('tabindex="-1"');
+    expect(formFileInputMatch![0]).toContain('aria-hidden="true"');
+
+    // 3. Cross-branch manager (canView: false) renders as plain text, not a dead link;
+    //    viewable manager (canView: true) renders as a link; hidden profile file input has tabindex=-1 & aria-hidden=true
+    const withViewableManager: StaffDetail = {
+      ...activeStaffDetailPermitted,
+      managerStaffId: managerIdA,
+      manager: {
+        id: managerIdA,
+        employeeCode: 'EMP-MGR-A',
+        firstName: 'Main',
+        lastName: 'Director',
+        jobTitle: 'Medical Director',
+        isActive: true,
+        canView: true,
+      },
+    };
+    const viewableMgrHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: hrBranchAMe,
+        staffId: withViewableManager.id,
+        onNavigate: () => {},
+        initialStaff: withViewableManager,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(viewableMgrHtml).toContain(`href="/staff/${managerIdA}"`);
+    expect(viewableMgrHtml).toContain('staff-manager-link');
+    const detailFileInputMatch = viewableMgrHtml.match(/<input[^>]*type="file"[^>]*>/);
+    expect(detailFileInputMatch).not.toBeNull();
+    expect(detailFileInputMatch![0]).toContain('tabindex="-1"');
+    expect(detailFileInputMatch![0]).toContain('aria-hidden="true"');
+
+    const withCrossBranchManager: StaffDetail = {
+      ...activeStaffDetailPermitted,
+      managerStaffId: managerIdB,
+      manager: {
+        id: managerIdB,
+        employeeCode: 'EMP-MGR-B',
+        firstName: 'North',
+        lastName: 'Director',
+        jobTitle: 'Regional Director',
+        isActive: true,
+        canView: false,
+      },
+    };
+    const hiddenMgrHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: hrBranchAMe,
+        staffId: withCrossBranchManager.id,
+        onNavigate: () => {},
+        initialStaff: withCrossBranchManager,
+        initialBranches: sampleBranches,
+      }),
+    );
+    expect(hiddenMgrHtml).toContain('North Director');
+    expect(hiddenMgrHtml).not.toContain(`href="/staff/${managerIdB}"`);
+    expect(hiddenMgrHtml).not.toContain('staff-manager-link');
+
+    // 4. Stale staff record from a different staffId NEVER renders below a load error
+    const failedNavHtml = renderToStaticMarkup(
+      createElement(StaffDetailPage, {
+        me: hrBranchAMe,
+        staffId: managerIdB,
+        onNavigate: () => {},
+        initialStaff: activeStaffDetailPermitted,
+        initialBranches: sampleBranches,
+        initialError: 'You do not have permission to perform this action',
+      }),
+    );
+    expect(failedNavHtml).toContain('You do not have permission to perform this action');
+    expect(failedNavHtml).not.toContain('Ada Augusta Lovelace');
+    expect(failedNavHtml).not.toContain('EMP-001');
+
+    // 5. Warnings combine photoWarning with invite-email, voided-invite, and branch-transfer warnings
+    expect(combineStaffWarnings('First warning.', 'Second warning.')).toBe(
+      'First warning. Second warning.',
+    );
+
+    const transferredAndPhoto = resolveStaffSaveFeedback({
+      previousStaff: activeStaffRecord,
+      saved: {
+        ...activeStaffDetailPermitted,
+        branchId: BRANCH_B,
+        branchName: 'North Clinic',
+      },
+      photoWarning: 'Photo could not be uploaded.',
+    });
+    expect(transferredAndPhoto.warnBanner).toContain('Role assignments do not move automatically');
+    expect(transferredAndPhoto.warnBanner).toContain('Photo could not be uploaded.');
+    expect(transferredAndPhoto.toast).toBeNull();
+
+    const failedInviteAndPhoto = resolveStaffSaveFeedback({
+      previousStaff: null,
+      saved: {
+        ...invitedStaffRecord,
+        inviteEmailSent: false,
+        warning: 'Invite email failed — use Resend invite.',
+      },
+      photoWarning: 'Photo could not be uploaded.',
+    });
+    expect(failedInviteAndPhoto.warnBanner).toContain('Invite email failed');
+    expect(failedInviteAndPhoto.warnBanner).toContain('Photo could not be uploaded.');
+
+    const detailVoidedAndPhoto = resolveStaffDetailEditFeedback(
+      invitedStaffRecord,
+      {
+        ...invitedStaffRecord,
+        email: 'changed@clinic.example',
+        loginStatus: {
+          ...invitedStaffRecord.loginStatus,
+          loginEmail: 'changed@clinic.example',
+        },
+      },
+      'Photo could not be removed.',
+    );
+    expect(detailVoidedAndPhoto.kind).toBe('warn');
+    expect(detailVoidedAndPhoto.text).toContain('Resend invite');
+    expect(detailVoidedAndPhoto.text).toContain('Photo could not be removed.');
   });
 });

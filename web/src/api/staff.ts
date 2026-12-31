@@ -1,24 +1,28 @@
 import {
   createStaffResponseSchema,
   deactivateStaffResponseSchema,
+  deleteStaffPhotoResponseSchema,
   reactivateStaffResponseSchema,
   resetStaffLoginResponseSchema,
+  staffDetailSchema,
   staffListResponseSchema,
   staffLoginInviteResponseSchema,
-  staffSchema,
+  staffPhotoMetadataSchema,
   type CreateStaffLoginRequest,
   type CreateStaffRequest,
   type CreateStaffResponse,
   type DeactivateStaffRequest,
   type DeactivateStaffResponse,
+  type DeleteStaffPhotoResponse,
   type ReactivateStaffRequest,
   type ReactivateStaffResponse,
   type ResetStaffLoginRequest,
   type ResetStaffLoginResponse,
+  type StaffDetail,
   type StaffListQuery,
   type StaffListResponse,
   type StaffLoginInviteResponse,
-  type StaffSummary,
+  type StaffPhotoMetadata,
   type UpdateStaffRequest,
 } from '@eye-clinic/shared';
 import { apiRequest } from './client.js';
@@ -61,10 +65,10 @@ export function fetchStaffList(
 export function fetchStaffById(
   staffId: string,
   options?: RequestOpts,
-): Promise<StaffSummary> {
+): Promise<StaffDetail> {
   return apiRequest(`/staff/${encodeURIComponent(staffId)}`, {
     method: 'GET',
-    schema: staffSchema,
+    schema: staffDetailSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
   });
@@ -87,11 +91,11 @@ export function updateStaff(
   staffId: string,
   input: UpdateStaffRequest,
   options?: RequestOpts,
-): Promise<StaffSummary> {
+): Promise<StaffDetail> {
   return apiRequest(`/staff/${encodeURIComponent(staffId)}`, {
     method: 'PATCH',
     body: input,
-    schema: staffSchema,
+    schema: staffDetailSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
   });
@@ -160,6 +164,37 @@ export function resetStaffLogin(
     method: 'POST',
     body: input,
     schema: resetStaffLoginResponseSchema,
+    signal: options?.signal,
+    fetchImpl: options?.fetchImpl,
+  });
+}
+
+export function getStaffPhotoUrl(staffId: string, photoVersion: string): string {
+  return `/api/v1/staff/${encodeURIComponent(staffId)}/photo?v=${encodeURIComponent(photoVersion)}`;
+}
+
+export function uploadStaffPhoto(
+  staffId: string,
+  file: Blob,
+  options?: RequestOpts & { contentType?: string },
+): Promise<StaffPhotoMetadata> {
+  return apiRequest(`/staff/${encodeURIComponent(staffId)}/photo`, {
+    method: 'PUT',
+    rawBody: file,
+    contentType: options?.contentType ?? (file.type || 'image/jpeg'),
+    schema: staffPhotoMetadataSchema,
+    signal: options?.signal,
+    fetchImpl: options?.fetchImpl,
+  });
+}
+
+export function deleteStaffPhoto(
+  staffId: string,
+  options?: RequestOpts,
+): Promise<DeleteStaffPhotoResponse> {
+  return apiRequest(`/staff/${encodeURIComponent(staffId)}/photo`, {
+    method: 'DELETE',
+    schema: deleteStaffPhotoResponseSchema,
     signal: options?.signal,
     fetchImpl: options?.fetchImpl,
   });

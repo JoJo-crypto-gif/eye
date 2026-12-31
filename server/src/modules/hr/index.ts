@@ -7,6 +7,17 @@ import { hrRoutesPlugin } from './routes.js';
 import { createStaffService } from './staff-service.js';
 
 export {
+  hasSupportedImageMagicBytes,
+  processStaffPhoto,
+  type ProcessedStaffPhoto,
+} from './photo-processor.js';
+export {
+  createPostgresStaffPhotoStore,
+  type StaffPhotoStore,
+  type StoredStaffPhoto,
+  type UpsertStaffPhotoInput,
+} from './photo-store.js';
+export {
   createHrBranchStaffService,
   type HrBranchStaffService,
   type StaffUserHomeBranch,
